@@ -33,21 +33,43 @@ _SCOPED_DELETE_STATEMENTS = (
     "DELETE FROM file_similarity_signatures",
     "DELETE FROM app_events",
     "DELETE FROM job_items",
+    "DELETE FROM rescan_checkpoint_dirs",
     "DELETE FROM jobs",
     "DELETE FROM files",
     "DELETE FROM directories",
 )
 
 
-def switch_active_source(engine, new_row) -> dict:
+class PreviousSourceBackupError(Exception):
+    """Backing up the outgoing source failed (typically it is unreachable or
+    its saved credentials no longer work). Nothing has been changed yet when
+    this is raised, so the caller can report it and let the user retry or
+    explicitly switch anyway with `skip_backup=True`."""
+
+    def __init__(self, source_name: str, reason: str):
+        super().__init__(reason)
+        self.source_name = source_name
+        self.reason = reason
+
+
+def switch_active_source(engine, new_row, *, skip_backup: bool = False) -> dict:
     """Activate `new_row` (an existing `sources` table row). Returns
-    `{"row": <refreshed row>, "detected_backups": [...], "auto_restored": {...} | None}`."""
+    `{"row": <refreshed row>, "detected_backups": [...], "auto_restored": {...} | None}`.
+
+    The outgoing source is backed up first. If that fails and `skip_backup`
+    is false, `PreviousSourceBackupError` is raised before anything is
+    modified; with `skip_backup=True` the failure is ignored and the
+    outgoing source's local metadata is discarded (user request: a broken
+    old source must never block switching away from it)."""
     with engine.connect() as conn:
         old_row = conn.execute(text("SELECT * FROM sources WHERE is_active = 1 LIMIT 1")).fetchone()
 
     already_active = old_row is not None and old_row.id == new_row.id
-    if not already_active and old_row is not None:
-        backup.create_backup(engine, get_source_access(old_row), old_row)
+    if not already_active and old_row is not None and not skip_backup:
+        try:
+            backup.create_backup(engine, get_source_access(old_row), old_row)
+        except Exception as exc:  # noqa: BLE001 - any failure reaching/writing the old source
+            raise PreviousSourceBackupError(old_row.name, str(exc) or type(exc).__name__) from exc
 
     now = datetime.now(timezone.utc).isoformat()
     if not already_active:

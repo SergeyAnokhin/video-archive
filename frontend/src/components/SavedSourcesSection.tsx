@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useJobs } from '../context/JobsContext'
 import { useSource } from '../context/SourceContext'
-import { api, tryApi } from '../api/client'
+import { api, ApiError, tryApi } from '../api/client'
 import type { SavedSource, SourceConfig } from '../types/api'
 
 function formatSize(bytes: number): string {
@@ -36,15 +36,27 @@ export function SavedSourcesSection() {
     void loadSources()
   }, [])
 
-  async function handleActivate(sourceId: string) {
+  async function handleActivate(sourceId: string, skipBackup = false) {
     setBusyId(sourceId)
     setError(null)
     try {
-      const json = await api<SourceConfig>(`/api/sources/${sourceId}/activate`, { method: 'POST' })
+      const json = await api<SourceConfig>(
+        `/api/sources/${sourceId}/activate${skipBackup ? '?skip_backup=true' : ''}`,
+        { method: 'POST' },
+      )
       setSource(json)
       await refreshJobs()
       await loadSources()
     } catch (err) {
+      if (
+        !skipBackup &&
+        err instanceof ApiError &&
+        err.code === 'previous_source_backup_failed' &&
+        window.confirm(t('settings.confirmSwitchWithoutBackup', { message: err.message }))
+      ) {
+        await handleActivate(sourceId, true)
+        return
+      }
       setError(err instanceof Error ? err.message : String(err))
     } finally {
       setBusyId(null)

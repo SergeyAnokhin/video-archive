@@ -82,6 +82,7 @@
     "sourceSmbLockRelease": "Release lock",
     "detectedBackupsHint": "Found {{count}} backup(s) on this source.",
     "restoreDetected": "Restore",
+    "confirmSwitchWithoutBackup": "{{message}}\n\nSwitch without backing it up? The current source's local data (tags etc.) will be discarded. Cancel keeps the current source so you can retry later.",
     "confirmRestoreDetected": "Restoring replaces the current library metadata with this backup's contents. Continue?",
     "restoreStarted": "Restore started — see Jobs for progress.",
     "searchLimitsTitle": "Search",
@@ -235,6 +236,7 @@
     "rescanWithMediaInfo": "Rescan folder + media info",
     "generateScript": "Generate conversion script…",
     "deleteOrphanedPreviews": "Delete orphaned previews…",
+    "splitByDate": "Split by date…",
     "convert": "Convert folder",
     "convertFile": "Convert file",
     "tuneFile": "Tune",
@@ -402,6 +404,24 @@
     "copy": "Copy",
     "copied": "Copied!",
     "download": "Download .ps1"
+  },
+  "splitByDateDialog": {
+    "title": "Split folder by date",
+    "scopePath": "Folder: {{path}} (only files directly in it; subfolders are not touched)",
+    "checking": "Analyzing file dates…",
+    "summary": "{{count}} file(s), from {{from}} to {{to}}",
+    "sources": "Date taken from the file name: {{name}}, from the modification time: {{mtime}}",
+    "undated": "{{count}} file(s) have no known date and stay where they are.",
+    "nothingToSplit": "All files are from a single day, there is nothing to split.",
+    "choose": "Split into folders by",
+    "level": {
+      "year": "Years",
+      "month": "Months",
+      "day": "Days"
+    },
+    "optionDetail": "{{folders}} folder(s), up to {{largest}} file(s) in one",
+    "note": "Files are moved into nested folders (e.g. 2024/05/12); previews and tags go with them. A file whose name already exists at the destination is skipped.",
+    "run": "Split"
   },
   "orphanedPreviewsDialog": {
     "title": "Delete orphaned previews",
@@ -727,6 +747,8 @@
       "current": "{{name}}",
       "eta": "Remaining: ~{{time}}",
       "itemEta": "File remaining: ~{{time}}",
+      "discoverEta": "Folder walk remaining: ~{{time}}",
+      "discovering": "Walking folders: {{message}}",
       "elapsed": "In progress: {{time}}",
       "took": "Took: {{time}}",
       "finishedAt": "Finished: {{time}}",
@@ -756,6 +778,7 @@
       "preview": "Preview",
       "tag": "Tag",
       "cleanup": "Cleanup",
+      "split_by_date": "Split by date",
       "migrate_legacy_previews": "Migrate legacy previews",
       "optimize_db": "Optimize database",
       "backup": "Backup",

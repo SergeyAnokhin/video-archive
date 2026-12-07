@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useJobs } from '../context/JobsContext'
 import { useSource } from '../context/SourceContext'
-import { api, rawApi, tryApi } from '../api/client'
+import { api, ApiError, rawApi, tryApi } from '../api/client'
 import { useBackendStatus } from '../hooks/useBackendStatus'
 import { formatElapsedCompact, type DurationUnitLabels } from '../utils/format'
 import type {
@@ -142,7 +142,7 @@ export function SourceSection() {
     }
   }
 
-  async function handleSave() {
+  async function handleSave(skipBackup = false) {
     if (source && !confirmingReplace && !isConnectionOnlyEdit) {
       setConfirmingReplace(true)
       return
@@ -153,7 +153,7 @@ export function SourceSection() {
     try {
       const json = await api<SourceConfig & { detected_backups: BackupSummary[] }>('/api/source', {
         method: 'PUT',
-        body: buildPayload(),
+        body: skipBackup ? { ...buildPayload(), skip_backup: true } : buildPayload(),
       })
       setSource(json)
       setConfirmingReplace(false)
@@ -166,6 +166,15 @@ export function SourceSection() {
         setStatus(await tryApi<SourceStatus>('/api/source/status'))
       }
     } catch (err) {
+      if (
+        !skipBackup &&
+        err instanceof ApiError &&
+        err.code === 'previous_source_backup_failed' &&
+        window.confirm(t('settings.confirmSwitchWithoutBackup', { message: err.message }))
+      ) {
+        await handleSave(true)
+        return
+      }
       setSaveError(err instanceof Error ? err.message : String(err))
     } finally {
       setSaving(false)
@@ -444,7 +453,7 @@ export function SourceSection() {
         <button
           type="button"
           className="settings-modal__option"
-          onClick={handleSave}
+          onClick={() => void handleSave()}
           disabled={saving || !canSubmit}
         >
           <Save size={14} /> {confirmingReplace ? t('settings.confirmReplace') : t('settings.saveSource')}

@@ -14,8 +14,8 @@ backend:
   replicas: 1 # stateful (SQLite on the PVC) -> keep at 1, strategy Recreate
   service: { port: 8000 }
   # Node placement: soft preference, not a hard requirement. When true, the
-  # backend *prefers* the powerful node (`ubuntu-server`, label role=compute)
-  # at scheduling time, and falls back to the general-purpose node (`k3s`)
+  # backend *prefers* the powerful node (label role=compute)
+  # at scheduling time, and falls back to any other node
   # automatically if the compute node isn't schedulable right then — no
   # manual flag flip needed. Set false for no preference either way.
   # CAUTION: this only affects *scheduling decisions* (pod/PVC creation).
@@ -30,7 +30,7 @@ backend:
   # only respond by starving the whole *node*, not the pod's own cgroup).
   # `limits.memory` is a starter value with headroom above the ~5.9Gi RSS
   # observed via k9s during a heavy convert/preview job -- verify against
-  # `kubectl describe node ubuntu-server` (Allocatable) and tune once the
+  # `kubectl describe node <compute-node>` (Allocatable) and tune once the
   # resource-monitor samples in backend.log (see app/resource_monitor.py)
   # show the real steady-state profile.
   resources:

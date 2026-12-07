@@ -15,7 +15,7 @@ from sqlalchemy import text
 from app import secrets_store
 from app.config import BACKEND_DIR
 from app.db import get_engine
-from app.source_switch import switch_active_source
+from app.source_switch import PreviousSourceBackupError, switch_active_source
 from app.sources import get_source_access, smb_backend
 from app.sources.smb_backend import test_connection as smb_test_connection
 from app.sources.webdav_backend import test_connection as webdav_test_connection
@@ -35,6 +35,24 @@ class SourceRequest(BaseModel):
     password: str | None = None
     direct_access_enabled: bool = False
     verify_ssl: bool = True
+    # Retry of a switch that stopped on `previous_source_backup_failed`: the
+    # user chose to leave the (broken) outgoing source without backing it up.
+    skip_backup: bool = False
+
+
+def previous_source_backup_http_error(exc: PreviousSourceBackupError) -> HTTPException:
+    """409 for a switch stopped because the outgoing source could not be
+    backed up (shared with `POST /sources/{id}/activate`). The frontend keys
+    off `code` to offer "retry" / "switch without backup"."""
+    return HTTPException(
+        status_code=409,
+        detail={
+            "error": {
+                "code": "previous_source_backup_failed",
+                "message": f"Could not back up the current source \"{exc.source_name}\": {exc.reason}",
+            }
+        },
+    )
 
 
 def _resolve_local_path(root_path: str) -> Path:
@@ -136,7 +154,10 @@ def put_source(body: SourceRequest):
     credentials refreshed. Switching itself (backup of whatever was active,
     wipe, auto-restore of the new source's own data, enqueuing the
     reconciling rescan job when it's a genuine switch) is handled by
-    `switch_active_source()`, shared with `POST /sources/{id}/activate`."""
+    `switch_active_source()`, shared with `POST /sources/{id}/activate`. If
+    the outgoing source can't be backed up (unreachable/stale credentials)
+    the switch stops with 409 `previous_source_backup_failed`; resending with
+    `skip_backup: true` switches anyway and discards its local metadata."""
     if body.protocol not in SUPPORTED_PROTOCOLS:
         raise _unsupported_protocol_error()
 
@@ -271,7 +292,10 @@ def put_source(body: SourceRequest):
     with engine.connect() as conn:
         new_row = conn.execute(text("SELECT * FROM sources WHERE id = :id"), {"id": source_id}).fetchone()
 
-    result = switch_active_source(engine, new_row)
+    try:
+        result = switch_active_source(engine, new_row, skip_backup=body.skip_backup)
+    except PreviousSourceBackupError as exc:
+        raise previous_source_backup_http_error(exc) from exc
     return {
         **_source_row_to_dict(result["row"]),
         "detected_backups": result["detected_backups"],

@@ -37,7 +37,7 @@ spec:
           effect: NoSchedule
       {{- if .Values.backend.preferComputeNode }}
       # Soft preference (see values.yaml backend.preferComputeNode): try
-      # ubuntu-server first, fall back to any other node automatically if
+      # the compute node first, fall back to any other node automatically if
       # it isn't schedulable right now.
       affinity:
         nodeAffinity:

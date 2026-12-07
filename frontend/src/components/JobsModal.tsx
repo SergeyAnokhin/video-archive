@@ -5,6 +5,7 @@ import {
   Clock,
   Eraser,
   FileVideo,
+  FolderSearch,
   Hourglass,
   Layers,
   Loader2,
@@ -45,7 +46,15 @@ const DEFAULT_ETA_WINDOW_MS = 5 * 60 * 1000
 // Mirrors `PAUSABLE_JOB_TYPES` in `backend/app/jobs/service.py`: only job
 // types with a per-item loop can honor a pause request between items --
 // `optimize_db`/`backup`/`restore` run one atomic action with no checkpoint.
-const PAUSABLE_JOB_TYPES = new Set(['rescan', 'rescan_with_media_info', 'convert', 'preview', 'tag', 'cleanup'])
+const PAUSABLE_JOB_TYPES = new Set([
+  'rescan',
+  'rescan_with_media_info',
+  'convert',
+  'preview',
+  'tag',
+  'cleanup',
+  'split_by_date',
+])
 
 // Prefer an icon over a text label for status (per CLAUDE.md UI conventions):
 // the shape + color read at a glance, the full word is still available via `title` on hover.
@@ -334,11 +343,16 @@ function JobRow({
     second: t('jobs.unitShort.second'),
   }
 
-  const done = items.filter((item) => DONE_ITEM_STATUSES.has(item.status)).length
+  // The rescan folder-walk ("discover") item has its own progress bar and
+  // is not one of the `total_items` files, so it never counts toward `done`.
+  const done = items.filter(
+    (item) => item.step_name !== 'discover' && DONE_ITEM_STATUSES.has(item.status),
+  ).length
   const total = job.total_items
   const currentItem = isRunning
     ? [...items].reverse().find((item) => item.status === 'running')
     : undefined
+  const isDiscovering = currentItem?.step_name === 'discover'
   const progressPct = total && total > 0 ? Math.min(100, Math.round((done / total) * 100)) : null
 
   const etaSeconds = useEtaSeconds(job.id, isRunning, done, total, etaWindowMs)
@@ -495,7 +509,20 @@ function JobRow({
         </div>
       )}
 
+      {currentItem && isDiscovering && (
+        <div
+          className="jobs-modal__row-message jobs-modal__row-message--with-icon"
+          title={currentItem.message ?? (currentItem.item_key || undefined)}
+        >
+          <FolderSearch size={12} className="jobs-modal__row-message-icon" aria-hidden="true" />
+          <span className="jobs-modal__row-message-text">
+            {t('jobs.progress.discovering', { message: currentItem.message ?? '…' })}
+          </span>
+        </div>
+      )}
+
       {currentItem &&
+        !isDiscovering &&
         (currentItem.item_key && onNavigate ? (
           <button
             type="button"
@@ -534,7 +561,9 @@ function JobRow({
           {itemEtaSeconds !== null && (
             <span
               className="jobs-modal__progress-eta"
-              title={t('jobs.progress.itemEta', { time: formatElapsed(itemEtaSeconds, units) })}
+              title={t(isDiscovering ? 'jobs.progress.discoverEta' : 'jobs.progress.itemEta', {
+                time: formatElapsed(itemEtaSeconds, units),
+              })}
             >
               <Hourglass size={12} /> {formatElapsedCompact(itemEtaSeconds, compactUnits)}
             </span>

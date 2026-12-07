@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
   ArrowDownAZ,
+  CalendarDays,
   FileSearch2,
   FolderPlus,
   HardDrive,
@@ -32,6 +33,7 @@ import { ImageViewerModal } from './ImageViewerModal'
 import { FileCard, FolderCard } from './LibraryCards'
 import { MoveFileDialog } from './MoveFileDialog'
 import { OrphanedPreviewsDialog } from './OrphanedPreviewsDialog'
+import { SplitByDateDialog } from './SplitByDateDialog'
 import { PlaybackModal } from './PlaybackModal'
 import { PreviewDirectoryDialog } from './PreviewDirectoryDialog'
 import { SearchResults } from './SearchResults'
@@ -59,6 +61,9 @@ interface LibraryViewProps {
 // that steps through a small fixed set of options on click, rather than a
 // dropdown -- avoids sitting a dropdown right next to the job-creating icon
 // buttons (convert/preview/tag).
+// "Split by date" appears in the folder menu once a folder holds more files than this.
+const DATE_SPLIT_MIN_FILES = 100
+
 const SORT_ICON: Record<SortBy, typeof ArrowDownAZ> = {
   name: ArrowDownAZ,
   size: HardDrive,
@@ -92,6 +97,7 @@ export function LibraryView({ path, onNavigate, activeSearch, onSearch, onClearS
   const [overflowOpen, setOverflowOpen] = useState(false)
   const [generateScriptOpen, setGenerateScriptOpen] = useState(false)
   const [orphanedPreviewsOpen, setOrphanedPreviewsOpen] = useState(false)
+  const [splitByDateOpen, setSplitByDateOpen] = useState(false)
   const [historyOpen, setHistoryOpen] = useState(false)
   const [sortBy, setSortBy] = useState<SortBy>('name')
   const [reloadTick, setReloadTick] = useState(0)
@@ -492,6 +498,18 @@ export function LibraryView({ path, onNavigate, activeSearch, onSearch, onClearS
       icon: <ScrollText size={16} />,
       onClick: () => setGenerateScriptOpen(true),
     },
+    // Offered only for a crowded folder: below this a split just adds
+    // folders to click through.
+    ...(!activeSearch && (data?.files.length ?? 0) > DATE_SPLIT_MIN_FILES
+      ? [
+          {
+            key: 'splitByDate',
+            label: t('library.splitByDate'),
+            icon: <CalendarDays size={16} />,
+            onClick: () => setSplitByDateOpen(true),
+          },
+        ]
+      : []),
     {
       key: 'deleteOrphanedPreviews',
       label: t('library.deleteOrphanedPreviews'),
@@ -886,6 +904,14 @@ export function LibraryView({ path, onNavigate, activeSearch, onSearch, onClearS
 
       {generateScriptOpen && (
         <GenerateScriptDialog path={path} onClose={() => setGenerateScriptOpen(false)} />
+      )}
+
+      {splitByDateOpen && (
+        <SplitByDateDialog
+          path={path}
+          onClose={() => setSplitByDateOpen(false)}
+          onStarted={refreshJobs}
+        />
       )}
 
       {orphanedPreviewsOpen && (

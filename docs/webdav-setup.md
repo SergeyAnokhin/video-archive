@@ -48,7 +48,7 @@ Synology's WebDAV Server exposes each shared folder the connecting user has acce
 
 You'll need:
 
-- **Host** — the NAS's IP or hostname, e.g. `192.168.1.50` or `nas.local`. You may include the scheme directly (`https://192.168.1.50`); if you don't, the app assumes `https://`.
+- **Host** — the NAS's IP or hostname, e.g. `192.0.2.10` or `nas.local`. You may include the scheme directly (`https://192.0.2.10`); if you don't, the app assumes `https://`.
 - **Port** — `5005` (HTTP) or `5006` (HTTPS) unless you changed it in step 2.
 - **Path** — the shared folder name, optionally with a subpath, e.g. `video` or `video/archive`.
 - **Username / Password** — the dedicated user created in step 3.

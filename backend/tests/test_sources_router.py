@@ -115,6 +115,47 @@ def test_activate_switches_source_and_reflects_its_own_files(engine, source, tmp
         assert [f["file_name"] for f in r.json()["files"]] == ["other.mp4"]
 
 
+def _break_backups(monkeypatch):
+
+    def _boom(*_a, **_k):
+        raise PermissionError("The attempted logon is invalid")
+
+    monkeypatch.setattr("app.source_switch.backup.create_backup", _boom)
+
+
+def test_activate_stops_with_409_when_old_source_cannot_be_backed_up(engine, source, tmp_path, monkeypatch):
+    root_b = tmp_path / "b"
+    root_b.mkdir()
+    b_id = _insert_source(engine, "B", root_b, is_active=False)
+    _break_backups(monkeypatch)
+
+    with TestClient(app) as client:
+        r = client.post(f"/api/sources/{b_id}/activate")
+        assert r.status_code == 409
+        error = r.json()["detail"]["error"]
+        assert error["code"] == "previous_source_backup_failed"
+        assert "Test" in error["message"] and "logon" in error["message"]
+
+        # Nothing was switched or wiped.
+        assert client.get("/api/source").json()["id"] == source["id"]
+
+
+def test_activate_with_skip_backup_switches_even_if_old_source_is_broken(engine, source, tmp_path, monkeypatch):
+    root_b = tmp_path / "b"
+    root_b.mkdir()
+    (root_b / "other.mp4").write_bytes(b"0")
+    b_id = _insert_source(engine, "B", root_b, is_active=False)
+    _break_backups(monkeypatch)
+
+    with TestClient(app) as client:
+        r = client.post(f"/api/sources/{b_id}/activate?skip_backup=true")
+        assert r.status_code == 200
+        assert r.json()["id"] == b_id
+        _wait_for_job(engine, r.json()["scan_job"]["id"])
+        assert client.get("/api/source").json()["id"] == b_id
+        assert [f["file_name"] for f in client.get("/api/files").json()["files"]] == ["other.mp4"]
+
+
 def test_activate_already_active_source_is_a_noop(engine, source):
     service.create_job(engine, "cleanup", "maintenance", None, {})
 

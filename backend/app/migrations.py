@@ -911,4 +911,17 @@ MIGRATIONS: dict[int, list[str]] = {
         "ALTER TABLE preview_settings DROP COLUMN aspect_ratio_custom_width",
         "ALTER TABLE preview_settings DROP COLUMN aspect_ratio_custom_height",
     ],
+    # Folder listings a rescan job has already obtained, so a restarted or
+    # resumed job does not re-list them (see app/jobs/rescan_checkpoint.py).
+    52: [
+        """
+        CREATE TABLE rescan_checkpoint_dirs (
+            job_id TEXT NOT NULL,
+            dir_rel TEXT NOT NULL,
+            entries TEXT NOT NULL,
+            scanned_at TEXT NOT NULL,
+            PRIMARY KEY (job_id, dir_rel)
+        )
+        """,
+    ],
 }

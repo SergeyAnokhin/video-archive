@@ -164,7 +164,10 @@ def test_rescan_job_runs_to_completion_via_worker(engine, source):
 
     assert current["status"] == "completed"
     items = service.get_job_items(engine, job["id"])
-    assert len(items) == 25
+    # One "discover" item for the folder walk, then one per file.
+    assert [i["step_name"] for i in items].count("discover") == 1
+    file_items = [i for i in items if i["step_name"] == "rescan_file"]
+    assert len(file_items) == 25
     assert all(item["status"] == "completed" for item in items)
 
 

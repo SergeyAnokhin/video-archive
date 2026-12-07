@@ -30,19 +30,25 @@ class SourceAccess:
     def scandir(self, rel_dir: str) -> list[Entry]:
         return self._backend.scandir(rel_dir)
 
-    def walk(self, subtree_rel: str = "") -> Iterator[tuple[str, str | None, list[Entry]]]:
+    def walk(
+        self, subtree_rel: str = "", scandir: Callable[[str], list[Entry]] | None = None
+    ) -> Iterator[tuple[str, str | None, list[Entry]]]:
         """Recursive walk of `subtree_rel` (default: the whole source),
         yielding `(dir_rel, parent_rel, entries)` for that directory and
         every descendant, built generically on `scandir()` so both backends
         share this logic (mirrors `os.walk`'s shape closely enough to drop
-        into the existing scan/rescan code)."""
+        into the existing scan/rescan code).
+
+        `scandir` replaces the directory lister -- how a resumed rescan
+        replays checkpointed listings instead of re-listing the source."""
+        lister = scandir or self.scandir
         subtree_rel = subtree_rel.strip("/")
         parent_rel = None if not subtree_rel else (subtree_rel.rsplit("/", 1)[0] if "/" in subtree_rel else "")
         stack: list[tuple[str, str | None]] = [(subtree_rel, parent_rel)]
 
         while stack:
             dir_rel, parent = stack.pop()
-            entries = self.scandir(dir_rel)
+            entries = lister(dir_rel)
             yield dir_rel, parent, entries
             for entry in entries:
                 if entry.is_dir and entry.name != ".video-archive":

@@ -53,6 +53,7 @@ from app.jobs.optimize_db import run_optimize_db_job
 from app.jobs.preview import run_preview_job
 from app.jobs.rescan import run_rescan_job
 from app.jobs.restore import run_restore_job
+from app.jobs.split_by_date import run_split_by_date_job
 from app.jobs.tag import run_tag_job
 
 _POLL_INTERVAL_SECONDS = 0.3
@@ -70,6 +71,7 @@ _HANDLERS = {
     "optimize_db": run_optimize_db_job,
     "backup": run_backup_job,
     "restore": run_restore_job,
+    "split_by_date": run_split_by_date_job,
 }
 
 _NETWORK_JOB_TYPES = frozenset({"tag"})

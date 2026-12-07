@@ -9,7 +9,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel
 from sqlalchemy import text
 
-from app import directory_ops, orphan_previews
+from app import date_split, directory_ops, orphan_previews
 from app.db import get_engine
 from app.media import (
     compute_variant_tags,
@@ -221,6 +221,19 @@ def get_orphaned_previews(path: str = Query(default="")):
         "count": len(orphans),
         "sample": [PurePosixPath(rel_path).name for rel_path in orphans[:10]],
     }
+
+
+@router.get("/directories/date-split-preview")
+def get_date_split_preview(path: str = Query(default="")):
+    """Dry-run for "split by date": how many of this directory's own files
+    have a date (from the name, else the modification time), the period they
+    cover, and the splitting depths worth offering. Nothing is moved."""
+    engine = get_engine()
+    with engine.connect() as conn:
+        source = get_active_source_or_404(conn)
+        directory_row = _get_directory_or_404(conn, source.id, path)
+        rows = date_split.list_split_candidates(conn, directory_row.id)
+    return date_split.analyze([(row.file_name, row.modified_at) for row in rows])
 
 
 class DeleteOrphanedPreviewsRequest(BaseModel):

@@ -79,7 +79,8 @@ def test_rescan_directory_job_lifecycle_over_http(tmp_path, monkeypatch):
         assert final_job["status"] == "completed"
 
         r = client.get(f"/api/jobs/{job['id']}/items")
-        assert len(r.json()["items"]) == 1
+        # One "discover" item for the folder walk plus one per file.
+        assert [i["step_name"] for i in r.json()["items"]] == ["discover", "rescan_file"]
 
         r = client.get("/api/logs", params={"job_id": job["id"]})
         event_types = [e["event_type"] for e in r.json()["events"]]

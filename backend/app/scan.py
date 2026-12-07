@@ -11,6 +11,7 @@ subtree with per-file job-item granularity instead of one whole-source scan.
 from __future__ import annotations
 
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -19,6 +20,7 @@ from sqlalchemy import Engine, text
 
 from app.media import FOLDER_PREVIEW_FILENAME, SUPPORTED_IMAGE_EXTENSIONS, SUPPORTED_VIDEO_EXTENSIONS
 from app.sources import SourceAccess
+from app.sources.entries import Entry
 from app.sources.local_backend import LocalBackend
 
 
@@ -41,17 +43,51 @@ class ScanResult:
     video_files_count: int
 
 
+@dataclass(frozen=True)
+class DiscoveryProgress:
+    """Snapshot handed to `discover_filesystem`'s `on_dir` callback after each
+    directory. `fraction` (0..1) is a weighted-DFS estimate: the walked
+    subtree root weighs 1.0, a directory's weight is split evenly among its
+    subdirectories, and a directory with no subdirectories adds its weight to
+    the finished share -- monotonic, exactly 1.0 once the walk is done, and
+    needs no up-front count (which a slow SMB share can't give cheaply).
+    `top_index`/`top_total`/`top_name` identify the first-level branch under
+    the walked root currently being scanned (`top_index` 0 = files directly in
+    the root); branches are numbered in the order the walk first reaches them."""
+
+    dirs_scanned: int
+    files_found: int
+    fraction: float
+    top_index: int
+    top_total: int
+    top_name: str
+
+
 def discover_filesystem(
-    access: SourceAccess, subtree_rel: str = ""
+    access: SourceAccess,
+    subtree_rel: str = "",
+    on_dir: Callable[[DiscoveryProgress], None] | None = None,
+    scandir: Callable[[str], list[Entry]] | None = None,
 ) -> tuple[dict[str, tuple[str, str | None, bool]], dict[str, dict]]:
     """Walk `subtree_rel` (the source root by default, or a subtree of it via
     `access`) and return the directories/files found there, keyed by path
     relative to the source root.
+
+    `on_dir`, when given, is called after every directory with a
+    `DiscoveryProgress`; an exception it raises aborts the walk (how a
+    rescan job honors cancel/pause during discovery). `scandir` replaces the
+    source's directory lister (see `SourceAccess.walk`).
     """
     touched_dirs: dict[str, tuple[str, str | None, bool]] = {}
     touched_files: dict[str, dict] = {}
 
-    for rel_dir, parent_rel, entries in access.walk(subtree_rel):
+    root = subtree_rel.strip("/")
+    weights: dict[str, float] = {root: 1.0}
+    finished_weight = 0.0
+    top_order: dict[str, int] = {}
+    top_total = 0
+
+    for rel_dir, parent_rel, entries in access.walk(subtree_rel, scandir=scandir):
         filenames = [e.name for e in entries if not e.is_dir]
         lower_names = {name.lower() for name in filenames}
         video_stems_lower = {
@@ -92,6 +128,38 @@ def discover_filesystem(
                 "is_image_supported": is_image,
                 "has_preview_asset": has_preview,
             }
+
+        if on_dir is None:
+            continue
+
+        # Same child filter as `SourceAccess.walk`.
+        subdirs = [e.name for e in entries if e.is_dir and e.name != ".video-archive"]
+        weight = weights.pop(rel_dir, 0.0)
+        if subdirs:
+            share = weight / len(subdirs)
+            for name in subdirs:
+                weights[f"{rel_dir}/{name}" if rel_dir else name] = share
+        else:
+            finished_weight += weight
+        if rel_dir == root:
+            top_total = len(subdirs)
+
+        top_name = ""
+        if rel_dir != root:
+            below_root = rel_dir[len(root) + 1:] if root else rel_dir
+            top_name = below_root.split("/", 1)[0]
+            top_order.setdefault(top_name, len(top_order) + 1)
+        fraction = 1.0 if not weights else min(finished_weight, 1.0)
+        on_dir(
+            DiscoveryProgress(
+                dirs_scanned=len(touched_dirs),
+                files_found=len(touched_files),
+                fraction=fraction,
+                top_index=top_order.get(top_name, 0),
+                top_total=top_total,
+                top_name=top_name,
+            )
+        )
 
     return touched_dirs, touched_files
 

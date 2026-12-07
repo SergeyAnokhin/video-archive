@@ -137,3 +137,82 @@ def test_upsert_file_clears_cached_media_info_when_file_changed(engine, source):
     assert row.bit_rate is None
     assert row.duration_seconds is None
     assert row.media_probed_at is None
+
+
+# --- folder-walk progress (`on_dir`) -------------------------------------------
+
+
+def _progress_walk(root, subtree=""):
+    access = SourceAccess(LocalBackend(root), "local")
+    seen = []
+    result = discover_filesystem(access, subtree, on_dir=seen.append)
+    return result, seen
+
+
+def test_discover_progress_is_monotonic_and_ends_at_one(tmp_path):
+    for top in ("a", "b", "c"):
+        (tmp_path / top / "x" / "y").mkdir(parents=True)
+        (tmp_path / top / "x" / "y" / "clip.mp4").write_bytes(b"0")
+    (tmp_path / "b" / "other").mkdir()
+
+    _result, seen = _progress_walk(tmp_path)
+
+    fractions = [p.fraction for p in seen]
+    assert fractions == sorted(fractions)
+    assert fractions[-1] == 1.0
+    assert all(f < 1.0 for f in fractions[:-1])
+    assert seen[-1].dirs_scanned == 3 + 3 + 3 + 1 + 1  # root, a/b/c, x per top, y per top, b/other
+    assert seen[-1].files_found == 3
+
+
+def test_discover_progress_reports_top_level_branches(tmp_path):
+    for top in ("a", "b", "c"):
+        (tmp_path / top).mkdir()
+        (tmp_path / top / "clip.mp4").write_bytes(b"0")
+
+    _result, seen = _progress_walk(tmp_path)
+
+    assert seen[0].top_index == 0 and seen[0].top_total == 3  # the root itself
+    branches = [(p.top_index, p.top_name) for p in seen[1:]]
+    assert sorted(i for i, _ in branches) == [1, 2, 3]
+    assert {n for _, n in branches} == {"a", "b", "c"}
+    assert all(p.top_total == 3 for p in seen)
+
+
+def test_discover_progress_under_a_subtree_root(tmp_path):
+    (tmp_path / "root" / "one").mkdir(parents=True)
+    (tmp_path / "root" / "two").mkdir()
+    (tmp_path / "root" / "one" / "clip.mp4").write_bytes(b"0")
+
+    _result, seen = _progress_walk(tmp_path, "root")
+
+    assert seen[-1].fraction == 1.0
+    assert seen[0].top_total == 2
+    assert {p.top_name for p in seen[1:]} == {"one", "two"}
+
+
+def test_discover_without_callback_returns_same_result(tmp_path):
+    (tmp_path / "a").mkdir()
+    (tmp_path / "a" / "clip.mp4").write_bytes(b"0")
+
+    with_cb, _seen = _progress_walk(tmp_path)
+    without_cb = _discover(tmp_path)
+
+    assert with_cb == without_cb
+
+
+def test_discover_callback_exception_aborts_walk(tmp_path):
+    import pytest
+
+    for top in ("a", "b"):
+        (tmp_path / top).mkdir()
+    access = SourceAccess(LocalBackend(tmp_path), "local")
+    calls = []
+
+    def _stop(progress):
+        calls.append(progress)
+        raise RuntimeError("stop")
+
+    with pytest.raises(RuntimeError):
+        discover_filesystem(access, on_dir=_stop)
+    assert len(calls) == 1

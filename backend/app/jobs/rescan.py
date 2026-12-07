@@ -9,14 +9,41 @@ own progress, and the loop checks for cooperative cancellation between files
 
 from __future__ import annotations
 
+import time
 from datetime import datetime, timezone
 
 from sqlalchemy import text
 
 from app import media_probe
-from app.jobs import service
-from app.scan import discover_filesystem, upsert_directory, upsert_file
+from app.jobs import rescan_checkpoint, service
+from app.scan import DiscoveryProgress, discover_filesystem, upsert_directory, upsert_file
 from app.sources import get_source_access
+
+# Minimum gap between folder-walk progress writes to `job_items`; the stop
+# check still runs after every directory (it's an in-memory lookup).
+_DISCOVERY_PROGRESS_INTERVAL_S = 1.0
+
+
+class _DiscoveryStopped(Exception):
+    """Raised from the folder-walk callback to abort discovery on cancel/pause."""
+
+    def __init__(self, stop: str, progress: DiscoveryProgress | None):
+        super().__init__(stop)
+        self.stop = stop
+        self.progress = progress
+
+
+def _discovery_message(progress: DiscoveryProgress, reused: int = 0) -> str:
+    parts = []
+    if progress.top_total and progress.top_index:
+        parts.append(f"{progress.top_index}/{progress.top_total}")
+    if progress.top_name:
+        parts.append(progress.top_name)
+    parts.append(f"{progress.dirs_scanned} folders")
+    parts.append(f"{progress.files_found} files")
+    if reused:
+        parts.append(f"{reused} folders reused")
+    return " · ".join(parts)
 
 
 def _now() -> str:
@@ -52,7 +79,90 @@ def run_rescan_job(engine, job: dict) -> tuple[str, str]:
     if relative_path and not access.is_dir(relative_path):
         raise RuntimeError(f"Directory not found on source: {relative_path}")
 
-    touched_dirs, touched_files = discover_filesystem(access, relative_path)
+    # The walk can take a long time on a big SMB share, so it is its own job
+    # item ("discover"): its progress_pct is the weighted-DFS estimate from
+    # `scan.DiscoveryProgress`, its message the current top-level branch, and
+    # cancel/pause is honored between directories instead of only after the
+    # whole tree has been listed.
+    discover_item_id = service.create_job_item(
+        engine, job["id"], item_key=relative_path, step_name="discover"
+    )
+    service.start_job_item(engine, discover_item_id)
+    last_write = 0.0
+    last_top: tuple[int, str] | None = None
+    last_progress: DiscoveryProgress | None = None
+
+    # Folder listings are saved as they arrive (rescan_checkpoint.py), so a
+    # restart/resume of this job replays them instead of re-listing the
+    # source -- the hours-long part of a big share. Saving is best-effort: a
+    # failed write must never abort the scan.
+    reused = 0
+    save_failed = False
+    checkpointed = rescan_checkpoint.count(engine, job["id"])
+    if checkpointed:
+        service.log_event(
+            engine, job["id"], None, "info", "job_item_progress",
+            f"Resuming folder walk: {checkpointed} folder listing(s) saved by the earlier run are reused.",
+        )
+
+    def _list_dir(rel_dir: str):
+        nonlocal reused, save_failed
+        saved = rescan_checkpoint.load_listing(engine, job["id"], rel_dir)
+        if saved is not None:
+            reused += 1
+            return saved
+        entries = access.scandir(rel_dir)
+        try:
+            rescan_checkpoint.save_listing(engine, job["id"], rel_dir, entries)
+        except Exception as exc:  # noqa: BLE001
+            if not save_failed:
+                save_failed = True
+                service.log_event(
+                    engine, job["id"], None, "warning", "job_item_progress",
+                    f"Could not save folder-walk checkpoint ({exc}); continuing without.",
+                )
+        return entries
+
+    def _on_dir(progress: DiscoveryProgress) -> None:
+        nonlocal last_write, last_top, last_progress
+        last_progress = progress
+        stop = service.check_stop_requested(job["id"])
+        if stop:
+            raise _DiscoveryStopped(stop, progress)
+        top = (progress.top_index, progress.top_name)
+        if top != last_top and progress.top_name:
+            last_top = top
+            service.log_event(
+                engine, job["id"], None, "info", "job_item_progress",
+                f"Walking folders: {_discovery_message(progress)}",
+            )
+        now_mono = time.monotonic()
+        if now_mono - last_write >= _DISCOVERY_PROGRESS_INTERVAL_S:
+            last_write = now_mono
+            service.update_job_item_progress(
+                engine, discover_item_id, progress.fraction * 100, _discovery_message(progress, reused)
+            )
+
+    try:
+        touched_dirs, touched_files = discover_filesystem(access, relative_path, on_dir=_on_dir, scandir=_list_dir)
+    except _DiscoveryStopped as stopped:
+        verb = "Cancelled" if stopped.stop == "cancel" else "Paused"
+        status = "cancelled" if stopped.stop == "cancel" else "paused"
+        scanned = stopped.progress.dirs_scanned if stopped.progress else 0
+        message = f"{verb} while walking folders ({scanned} folder(s) listed)."
+        service.skip_job_item(engine, discover_item_id, message)
+        service.log_event(engine, job["id"], None, "info", f"job_{stopped.stop}_honored", message)
+        return status, message
+    except Exception as exc:
+        service.fail_job_item(engine, discover_item_id, str(exc))
+        raise
+
+    service.update_job_item_progress(engine, discover_item_id, 100.0)
+    service.complete_job_item(
+        engine, discover_item_id,
+        message=f"Found {len(touched_dirs)} folders, {len(touched_files)} files"
+        + (f" ({reused} folder listings reused)." if reused else "."),
+    )
     now = _now()
 
     # Directories aren't individually meaningful job items; sync them as one

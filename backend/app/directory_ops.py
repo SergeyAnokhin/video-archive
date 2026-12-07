@@ -82,6 +82,47 @@ def create_directory(engine, parent_path: str, name: str):
         return _directory_row(conn, source.id, new_rel)
 
 
+def ensure_directory(engine, parent_path: str, name: str) -> tuple[object, bool]:
+    """Get-or-create: returns `(row, created)` for the subdirectory `name`
+    under the already-known `parent_path`. An existing `directories` row is
+    returned as-is; a folder that exists on the source but has no row yet
+    (e.g. made outside the app) just gets its row; otherwise it is created on
+    the source and in the table, like `create_directory`."""
+    name = name.strip()
+    if not name or "/" in name or "\\" in name or name in (".", ".."):
+        raise DirectoryOperationError("invalid_name", "Folder name is empty or contains invalid characters.")
+
+    with engine.begin() as conn:
+        source = _active_source(conn)
+        if source is None:
+            raise DirectoryOperationError("directory_not_found", f"Directory not found: {parent_path}")
+        if parent_path and _directory_row(conn, source.id, parent_path) is None:
+            raise DirectoryOperationError("directory_not_found", f"Directory not found: {parent_path}")
+
+        new_rel = f"{parent_path}/{name}" if parent_path else name
+        existing = _directory_row(conn, source.id, new_rel)
+        if existing is not None:
+            return existing, False
+
+        access = get_source_access(source)
+        created = not access.exists(new_rel)
+        if created:
+            access.remote_mkdir(new_rel)
+
+        now = _now()
+        conn.execute(
+            text(
+                """
+                INSERT INTO directories
+                    (id, source_id, relative_path, name, parent_relative_path, created_at, updated_at)
+                VALUES (:id, :sid, :path, :name, :parent, :now, :now)
+                """
+            ),
+            {"id": str(uuid.uuid4()), "sid": source.id, "path": new_rel, "name": name, "parent": parent_path, "now": now},
+        )
+        return _directory_row(conn, source.id, new_rel), created
+
+
 def delete_directory(engine, path: str):
     """Removes an empty directory (no files, no subdirectories) from both the
     source and the `directories` table. Non-empty directories are rejected

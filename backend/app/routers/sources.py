@@ -14,8 +14,8 @@ from sqlalchemy import text
 
 from app import preview_assets, secrets_store
 from app.db import get_engine
-from app.routers.source import _source_row_to_dict
-from app.source_switch import switch_active_source
+from app.routers.source import _source_row_to_dict, previous_source_backup_http_error
+from app.source_switch import PreviousSourceBackupError, switch_active_source
 from app.sources import get_source_access
 
 router = APIRouter()
@@ -56,12 +56,15 @@ def list_sources():
 
 
 @router.post("/sources/{source_id}/activate")
-def activate_source(source_id: str):
+def activate_source(source_id: str, skip_backup: bool = False):
     engine = get_engine()
     with engine.connect() as conn:
         row = _get_source_or_404(conn, source_id)
 
-    result = switch_active_source(engine, row)
+    try:
+        result = switch_active_source(engine, row, skip_backup=skip_backup)
+    except PreviousSourceBackupError as exc:
+        raise previous_source_backup_http_error(exc) from exc
     return {
         **_source_row_to_dict(result["row"]),
         "detected_backups": result["detected_backups"],

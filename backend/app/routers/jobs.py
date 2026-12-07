@@ -16,7 +16,7 @@ from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel
 from sqlalchemy import text
 
-from app import batch_submissions, conversion_profiles, conversion_script, preview_layouts, provider_entries, tags as tags_service
+from app import batch_submissions, conversion_profiles, conversion_script, date_split, preview_layouts, provider_entries, tags as tags_service
 from app.db import get_engine
 from app.jobs import service
 from app.source_access import get_active_source_or_404
@@ -201,6 +201,45 @@ def rescan_directory(body: RescanDirectoryRequest):
         scope_type="directory" if body.path else "source",
         scope_ref=body.path or None,
         parameters={"path": body.path},
+    )
+
+
+class SplitByDateRequest(BaseModel):
+    path: str = ""
+    levels: list[Literal["year", "month", "day"]]
+
+
+@router.post("/jobs/split-by-date")
+def split_directory_by_date(body: SplitByDateRequest):
+    if tuple(body.levels) not in date_split.VALID_LEVEL_SETS:
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "error": {
+                    "code": "invalid_levels",
+                    "message": "levels must be a consecutive part of year, month, day.",
+                }
+            },
+        )
+    engine = get_engine()
+    with engine.connect() as conn:
+        source = get_active_source_or_404(conn)
+        dir_row = conn.execute(
+            text("SELECT id FROM directories WHERE source_id = :sid AND relative_path = :path"),
+            {"sid": source.id, "path": body.path},
+        ).fetchone()
+        if dir_row is None:
+            raise HTTPException(
+                status_code=404,
+                detail={"error": {"code": "directory_not_found", "message": f"Directory not found: {body.path}"}},
+            )
+
+    return service.create_job(
+        engine,
+        job_type="split_by_date",
+        scope_type="directory" if body.path else "source",
+        scope_ref=body.path or None,
+        parameters={"path": body.path, "levels": body.levels},
     )
 
 

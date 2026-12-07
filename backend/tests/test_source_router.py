@@ -372,6 +372,37 @@ def test_switching_sources_backs_up_and_auto_restores_from_saved_backup(tmp_path
             assert conn.execute(text("SELECT COUNT(*) FROM file_tags")).scalar() == 1
 
 
+def test_put_source_reports_409_when_old_source_backup_fails_and_skip_backup_overrides(tmp_path, monkeypatch):
+    monkeypatch.setattr(db_module, "DATABASE_PATH", tmp_path / "test.db")
+    monkeypatch.setattr(db_module, "_engine", None)
+
+    root_a = tmp_path / "library_a"
+    root_a.mkdir()
+    root_b = tmp_path / "library_b"
+    root_b.mkdir()
+    payload_b = {"name": "B", "protocol": "local", "root_path": str(root_b)}
+
+    with TestClient(app) as client:
+        r = client.put("/api/source", json={"name": "A", "protocol": "local", "root_path": str(root_a)})
+        assert r.status_code == 200
+        _wait_for_job(client, r.json()["scan_job"]["id"])
+
+        def _boom(*_a, **_k):
+            raise PermissionError("old source is gone")
+
+        monkeypatch.setattr("app.source_switch.backup.create_backup", _boom)
+
+        r = client.put("/api/source", json=payload_b)
+        assert r.status_code == 409
+        assert r.json()["detail"]["error"]["code"] == "previous_source_backup_failed"
+        assert client.get("/api/source").json()["root_path"] == str(root_a.resolve())
+
+        r = client.put("/api/source", json={**payload_b, "skip_backup": True})
+        assert r.status_code == 200
+        assert r.json()["root_path"] == str(root_b.resolve())
+        _wait_for_job(client, r.json()["scan_job"]["id"])
+
+
 def test_resubmitting_the_active_source_is_a_noop(tmp_path, monkeypatch):
     """Resubmitting the identical (protocol, host, port, root_path) while
     it's already the active source is how a saved source is renamed or has

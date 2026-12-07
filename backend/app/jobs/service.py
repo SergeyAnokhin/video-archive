@@ -18,6 +18,8 @@ from pathlib import PurePosixPath
 
 from sqlalchemy import bindparam, text
 
+from app.jobs import rescan_checkpoint
+
 logger = logging.getLogger(__name__)
 
 FINISHED_STATUSES = ("completed", "failed", "cancelled")
@@ -150,7 +152,16 @@ _pause_lock = threading.Lock()
 # single action finishes anyway -- excluded here so `pause_job` rejects them
 # with a clear error instead of silently no-op'ing.
 PAUSABLE_JOB_TYPES = frozenset(
-    {"rescan", "rescan_with_media_info", "convert", "preview", "tag", "cleanup", "migrate_legacy_previews"}
+    {
+        "rescan",
+        "rescan_with_media_info",
+        "convert",
+        "preview",
+        "tag",
+        "cleanup",
+        "migrate_legacy_previews",
+        "split_by_date",
+    }
 )
 
 
@@ -611,6 +622,10 @@ def finish_job(
     level = "error" if status == "failed" else "info"
     log_event(engine, job_id, None, level, _FINISH_EVENT_TYPES[status], summary_message or status)
     _forget_file_indices(job_id)
+    if status == "completed":
+        # Only a job that can still be restarted (failed/cancelled) needs its
+        # folder-walk checkpoints.
+        rescan_checkpoint.clear(engine, job_id)
 
 
 def reap_orphaned_jobs(engine) -> int:
@@ -757,7 +772,11 @@ def restart_job(engine, job_id: str) -> dict | None:
             f"Only failed or cancelled jobs can be restarted (status: {job['status']}).",
         )
 
-    return create_job(engine, job["job_type"], job["scope_type"], job["scope_ref"], job["parameters"])
+    restarted = create_job(engine, job["job_type"], job["scope_type"], job["scope_ref"], job["parameters"])
+    # A restarted rescan continues from the folder listings its predecessor
+    # already saved instead of walking the source again.
+    rescan_checkpoint.move(engine, job_id, restarted["id"])
+    return restarted
 
 
 def delete_job(engine, job_id: str) -> bool:
@@ -771,6 +790,7 @@ def delete_job(engine, job_id: str) -> bool:
     with engine.begin() as conn:
         conn.execute(text("DELETE FROM app_events WHERE job_id = :id"), {"id": job_id})
         conn.execute(text("DELETE FROM job_items WHERE job_id = :id"), {"id": job_id})
+        conn.execute(text("DELETE FROM rescan_checkpoint_dirs WHERE job_id = :id"), {"id": job_id})
         conn.execute(text("DELETE FROM jobs WHERE id = :id"), {"id": job_id})
     return True
 
@@ -784,13 +804,15 @@ def delete_finished_jobs(engine) -> int:
         if ids:
             conn.execute(text("DELETE FROM app_events WHERE job_id = :id"), ids)
             conn.execute(text("DELETE FROM job_items WHERE job_id = :id"), ids)
+            conn.execute(text("DELETE FROM rescan_checkpoint_dirs WHERE job_id = :id"), ids)
             conn.execute(text("DELETE FROM jobs WHERE id = :id"), ids)
     return len(ids)
 
 
 def run_retention_sweep(engine, older_than_hours: int = 24) -> int:
     """Delete finished jobs (and their items/events) older than the retention
-    window (Job Model "Retention")."""
+    window (Job Model "Retention"), plus any rescan checkpoints left without a
+    usable job."""
     cutoff = (datetime.now(timezone.utc) - timedelta(hours=older_than_hours)).isoformat()
     with engine.begin() as conn:
         rows = conn.execute(
@@ -807,7 +829,9 @@ def run_retention_sweep(engine, older_than_hours: int = 24) -> int:
         if ids:
             conn.execute(text("DELETE FROM app_events WHERE job_id = :id"), ids)
             conn.execute(text("DELETE FROM job_items WHERE job_id = :id"), ids)
+            conn.execute(text("DELETE FROM rescan_checkpoint_dirs WHERE job_id = :id"), ids)
             conn.execute(text("DELETE FROM jobs WHERE id = :id"), ids)
+    rescan_checkpoint.purge_orphans(engine)
     return len(ids)
 
 
@@ -843,16 +867,21 @@ def start_job_item(engine, item_id: str) -> None:
         )
 
 
-def update_job_item_progress(engine, item_id: str, progress_pct: float) -> None:
+def update_job_item_progress(
+    engine, item_id: str, progress_pct: float, message: str | None = None
+) -> None:
     """Live within-file encode progress (post-V1, user request), parsed from
     ffmpeg's own `-progress` output (`app/conversion.py::run_ffmpeg`) and
     throttled by the caller -- a plain column write with no `app_events` row,
     so a slow encode reporting progress every second or so doesn't flood the
-    event log/Log Viewer the way a `log_event` call for each update would."""
+    event log/Log Viewer the way a `log_event` call for each update would.
+
+    `message`, when given, also replaces the item's status line (the rescan
+    folder-walk item reports "branch 5/30 · name · counts" this way)."""
     with engine.begin() as conn:
         conn.execute(
-            text("UPDATE job_items SET progress_pct = :pct WHERE id = :id"),
-            {"pct": max(0.0, min(100.0, progress_pct)), "id": item_id},
+            text("UPDATE job_items SET progress_pct = :pct, message = COALESCE(:message, message) WHERE id = :id"),
+            {"pct": max(0.0, min(100.0, progress_pct)), "message": message, "id": item_id},
         )
 
 
