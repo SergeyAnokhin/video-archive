@@ -52,6 +52,22 @@ class PreviousSourceBackupError(Exception):
         self.reason = reason
 
 
+def _needs_first_scan(engine, source_id: str) -> bool:
+    with engine.connect() as conn:
+        has_dirs = conn.execute(
+            text("SELECT 1 FROM directories WHERE source_id = :sid LIMIT 1"), {"sid": source_id}
+        ).fetchone()
+        if has_dirs:
+            return False
+        pending = conn.execute(
+            text(
+                "SELECT 1 FROM jobs WHERE job_type = 'rescan' "
+                "AND status IN ('queued', 'running', 'pausing', 'paused') LIMIT 1"
+            )
+        ).fetchone()
+    return pending is None
+
+
 def switch_active_source(engine, new_row, *, skip_backup: bool = False) -> dict:
     """Activate `new_row` (an existing `sources` table row). Returns
     `{"row": <refreshed row>, "detected_backups": [...], "auto_restored": {...} | None}`.
@@ -108,9 +124,13 @@ def switch_active_source(engine, new_row, *, skip_backup: bool = False) -> dict:
     # (protocol, root_path) as what was already active -- e.g. a user request
     # to reconnect the same source with new connection parameters (host,
     # credentials, direct-access toggle) -- so the data on disk hasn't
-    # changed and there's nothing to reconcile.
+    # changed and there's nothing to reconcile. Exception: a reconnect to a
+    # source that has no directory rows at all (its first scan never ran or
+    # was lost, e.g. the job was wiped) would otherwise stay empty forever
+    # (`GET /directories/children` 404s), so it gets the first-time scan unless
+    # a rescan is already queued/running.
     scan_job = None
-    if not already_active:
+    if not already_active or _needs_first_scan(engine, new_row.id):
         scan_job = service.create_job(
             engine, job_type="rescan", scope_type="source", scope_ref=None, parameters={"path": ""}
         )

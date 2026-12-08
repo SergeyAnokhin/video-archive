@@ -486,6 +486,37 @@ def test_active_smb_source_reconnect_updates_connection_params_without_rescan(tm
         assert secrets_store.get_source_credentials_for(row.username_ref, row.secret_ref) == ("user2", "pass2")
 
 
+def test_reconnect_of_active_source_with_empty_library_runs_first_scan(tmp_path, monkeypatch, fake_smb):
+    """An active source whose first scan never ran / was lost (no directory
+    rows) must not stay empty forever: reconnecting it enqueues a rescan."""
+    monkeypatch.setattr(db_module, "DATABASE_PATH", tmp_path / "test.db")
+    monkeypatch.setattr(db_module, "_engine", None)
+
+    fake_smb.seed("clips/movie.mp4", b"0" * 42)
+    payload = {
+        "name": "NAS", "protocol": "smb", "host": fake_smb.host, "port": 445,
+        "root_path": fake_smb.share, "username": "user", "password": "pass",
+    }
+
+    with TestClient(app) as client:
+        r = client.put("/api/source", json=payload)
+        _wait_for_job(client, r.json()["scan_job"]["id"])
+
+        # Reconnect with a populated library: no new scan.
+        assert client.put("/api/source", json=payload).json()["scan_job"] is None
+
+        engine = db_module.get_engine()
+        with engine.begin() as conn:
+            conn.execute(text("DELETE FROM files"))
+            conn.execute(text("DELETE FROM directories"))
+
+        r = client.put("/api/source", json=payload)
+        assert r.status_code == 200
+        assert r.json()["scan_job"] is not None
+        _wait_for_job(client, r.json()["scan_job"]["id"])
+        assert client.get("/api/directories/children", params={"path": ""}).status_code == 200
+
+
 def test_active_smb_source_reconnect_rejects_bad_connection(tmp_path, monkeypatch, fake_smb):
     """A pre-flight `smb_test_connection()` check runs before an in-place
     reconnect is committed, so a bad host/password surfaces as a clean 400
