@@ -751,6 +751,50 @@ def test_preview_job_skip_processed_regenerates_when_gif_missing(engine, source)
     assert (source["root"] / preview_gif_relative_path("clips/movie.mp4")).exists()
 
 
+def test_preview_job_skip_processed_leaves_existing_folder_previews_alone(engine, source):
+    """User report: re-running a preview job regenerated every folder GIF
+    even though they already existed (and the DB flag had been reset by a
+    rescan). With skip-processed on, an existing GIF is kept and the flag
+    adopted; with it off, the GIF is rewritten."""
+    make_video(source["root"] / "clips" / "movie.mp4", duration=2.0, size="320x240")
+    scan_source(engine, source["id"], source["root"])
+
+    job1 = service.create_job(engine, "preview", "source", None, {"path": "", "skip_processed": True})
+    service.start_job(engine, job1["id"])
+    preview_job.run_preview_job(engine, job1)
+    folder_gif = source["root"] / folder_gif_relative_path("clips")
+    assert folder_gif.exists()
+    first_mtime = folder_gif.stat().st_mtime_ns
+
+    # A fresh scan now sees the GIF in the technical folder and keeps the flag.
+    scan_source(engine, source["id"], source["root"])
+    with engine.connect() as conn:
+        flag = conn.execute(text("SELECT has_folder_preview FROM directories WHERE relative_path = 'clips'")).scalar()
+    assert flag == 1
+
+    # Even if the flag was lost, the existing GIF is adopted, not re-rendered.
+    with engine.begin() as conn:
+        conn.execute(text("UPDATE directories SET has_folder_preview = 0"))
+    job2 = service.create_job(engine, "preview", "source", None, {"path": "", "skip_processed": True})
+    service.start_job(engine, job2["id"])
+    status, message = preview_job.run_preview_job(engine, job2)
+
+    assert status == "completed"
+    assert "0 folder preview(s) updated" in message
+    assert "already present" in message
+    assert folder_gif.stat().st_mtime_ns == first_mtime
+    with engine.connect() as conn:
+        flag = conn.execute(text("SELECT has_folder_preview FROM directories WHERE relative_path = 'clips'")).scalar()
+    assert flag == 1
+
+    job3 = service.create_job(engine, "preview", "source", None, {"path": "", "skip_processed": False})
+    service.start_job(engine, job3["id"])
+    status, message = preview_job.run_preview_job(engine, job3)
+
+    assert status == "completed"
+    assert folder_gif.stat().st_mtime_ns != first_mtime
+
+
 def test_preview_job_excludes_test_artifacts(engine, source):
     make_video(source["root"] / "clips" / "movie.mp4", duration=2.0, size="320x240")
     make_video(source["root"] / "clips" / "movie.original.mov", duration=2.0, size="320x240")

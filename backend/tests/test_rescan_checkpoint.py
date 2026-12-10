@@ -33,6 +33,10 @@ def _count_scandir(monkeypatch, fail_on_call: int | None = None):
     original = LocalBackend.scandir
 
     def wrapper(self, rel_dir):
+        if rel_dir.startswith(".video-archive"):
+            # The folder-preview lookup walks the mirrored preview tree; that
+            # is not a listing of the source's own folders.
+            return original(self, rel_dir)
         calls.append(rel_dir)
         if fail_on_call is not None and len(calls) == fail_on_call:
             raise RuntimeError("network down")

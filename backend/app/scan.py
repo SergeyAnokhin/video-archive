@@ -18,7 +18,12 @@ from pathlib import Path
 
 from sqlalchemy import Engine, text
 
-from app.media import FOLDER_PREVIEW_FILENAME, SUPPORTED_IMAGE_EXTENSIONS, SUPPORTED_VIDEO_EXTENSIONS
+from app.media import (
+    FOLDER_PREVIEW_FILENAME,
+    PREVIEW_GIF_DIR,
+    SUPPORTED_IMAGE_EXTENSIONS,
+    SUPPORTED_VIDEO_EXTENSIONS,
+)
 from app.sources import SourceAccess
 from app.sources.entries import Entry
 from app.sources.local_backend import LocalBackend
@@ -63,6 +68,25 @@ class DiscoveryProgress:
     top_name: str
 
 
+def discover_folder_previews(access: SourceAccess, subtree_rel: str = "") -> set[str]:
+    """Directories (paths relative to the source root, within `subtree_rel`)
+    that already have a `folder-preview.gif` on the source.
+
+    The GIF lives in the mirrored tree under `PREVIEW_GIF_DIR`
+    (`media.folder_gif_relative_path()`), which the main walk never enters, so
+    it is found by walking that mirror instead. This is what lets a rescan --
+    or a different backend instance pointed at the same source -- adopt
+    folder previews generated elsewhere instead of resetting the DB flag."""
+    subtree_rel = subtree_rel.strip("/")
+    mirror_root = f"{PREVIEW_GIF_DIR}/{subtree_rel}" if subtree_rel else PREVIEW_GIF_DIR
+    prefix = f"{PREVIEW_GIF_DIR}/"
+    found: set[str] = set()
+    for mirror_dir, _parent, entries in access.walk(mirror_root):
+        if any(not e.is_dir and e.name.lower() == FOLDER_PREVIEW_FILENAME for e in entries):
+            found.add(mirror_dir[len(prefix):] if mirror_dir != PREVIEW_GIF_DIR else "")
+    return found
+
+
 def discover_filesystem(
     access: SourceAccess,
     subtree_rel: str = "",
@@ -95,10 +119,10 @@ def discover_filesystem(
             for name in filenames
             if _extension_of(name) in SUPPORTED_VIDEO_EXTENSIONS
         }
-        has_folder_preview = FOLDER_PREVIEW_FILENAME in lower_names
 
         dir_name = rel_dir.rsplit("/", 1)[-1] if rel_dir else access.root_name()
-        touched_dirs[rel_dir] = (dir_name, parent_rel, has_folder_preview)
+        # Folder-preview flag is filled in after the walk (see below).
+        touched_dirs[rel_dir] = (dir_name, parent_rel, False)
 
         for entry in entries:
             if entry.is_dir:
@@ -161,6 +185,10 @@ def discover_filesystem(
             )
         )
 
+    previewed = discover_folder_previews(access, subtree_rel)
+    touched_dirs = {
+        rel: (name, parent, rel in previewed) for rel, (name, parent, _flag) in touched_dirs.items()
+    }
     return touched_dirs, touched_files
 
 

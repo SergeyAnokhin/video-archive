@@ -386,9 +386,10 @@ def _run_directory_scope(
     stop_status = "cancelled" if stop == "cancel" else "paused" if stop == "pause" else None
 
     folder_count = 0
+    folders_skipped = 0
     if stop_status is None:
-        folder_count, stop_status = _generate_folder_previews(
-            engine, job, source_id, access, relative_path, layout, settings
+        folder_count, folders_skipped, stop_status = _generate_folder_previews(
+            engine, job, source_id, access, relative_path, layout, settings, skip_processed
         )
 
     if stop_status is not None:
@@ -403,21 +404,34 @@ def _run_directory_scope(
         summary += f", {skipped} skipped"
     if failed:
         summary += f", {failed} failed"
-    summary += f"; {folder_count} folder preview(s) updated."
+    summary += f"; {folder_count} folder preview(s) updated"
+    if folders_skipped:
+        summary += f", {folders_skipped} already present"
+    summary += "."
 
     status = "failed" if failed and processed == 0 and total > 0 else "completed"
     return status, summary
 
 
 def _generate_folder_previews(
-    engine, job: dict, source_id: str, access: SourceAccess, relative_path: str, layout: dict, settings: dict
-) -> tuple[int, str | None]:
+    engine,
+    job: dict,
+    source_id: str,
+    access: SourceAccess,
+    relative_path: str,
+    layout: dict,
+    settings: dict,
+    skip_processed: bool = False,
+) -> tuple[int, int, str | None]:
     """Refresh folder-preview.gif for the target directory and every
     descendant directory that contains at least one supported video or
     standalone image (Specification §9.5; image-only folders, user request
     -- previously skipped entirely since candidate selection was video-only).
-    Returns `(updated_count, stop_status)`, where `stop_status` is
-    `None`/`"cancelled"`/`"paused"`."""
+    With `skip_processed`, a directory whose GIF already exists on the source
+    is left alone (and its DB flag adopted if missing), the same rule as for
+    per-file previews -- otherwise every run re-rendered every folder.
+    Returns `(updated_count, skipped_count, stop_status)`, where
+    `stop_status` is `None`/`"cancelled"`/`"paused"`."""
     with engine.connect() as conn:
         dir_clauses = ["source_id = :sid"]
         dir_params: dict = {"sid": source_id}
@@ -437,6 +451,7 @@ def _generate_folder_previews(
     gif_max_width = settings["gif_max_width"]
     frame_seek_mode = settings["frame_seek_mode"]
     updated = 0
+    skipped = 0
 
     # Once per sweep, not once per directory (post-V1, user request "make it
     # visible when hardware acceleration is actually used").
@@ -501,7 +516,7 @@ def _generate_folder_previews(
         for directory in directories:
             stop = service.check_stop_requested(job["id"])
             if stop:
-                return updated, ("cancelled" if stop == "cancel" else "paused")
+                return updated, skipped, ("cancelled" if stop == "cancel" else "paused")
 
             with engine.connect() as conn:
                 if directory.relative_path:
@@ -527,6 +542,17 @@ def _generate_folder_previews(
             candidate_rels = [row.relative_path for row in candidate_rows]
             if not candidate_rels:
                 continue
+
+            if skip_processed and access.exists(folder_gif_relative_path(directory.relative_path)):
+                if not directory.has_folder_preview:
+                    _mark_folder_previewed(engine, directory.id)
+                service.log_event(
+                    engine, job["id"], None, "debug", "job_item_skipped",
+                    f"Skipped folder preview for {directory.relative_path or '(root)'} (already exists).",
+                )
+                skipped += 1
+                continue
+
             is_image_by_rel = {row.relative_path: bool(row.is_image_supported) for row in candidate_rows}
 
             # Frame plan is computed on paths relative to *this* directory (not
@@ -595,4 +621,4 @@ def _generate_folder_previews(
                     f"Failed folder preview for {directory.relative_path or '(root)'}: {exc}",
                 )
 
-    return updated, None
+    return updated, skipped, None
