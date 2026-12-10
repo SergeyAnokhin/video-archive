@@ -484,12 +484,14 @@
 }
 
 .library-card__folder-label-text {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  line-clamp: 2;
+  display: block;
   overflow: hidden;
-  overflow-wrap: anywhere;
+  /* One line by default: a name that doesn't fit is cut with its last
+     ~1.5em fading out to transparent instead of an ellipsis. A short name
+     never reaches the fade zone, so it renders unchanged. */
+  white-space: nowrap;
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 1.5em), transparent);
+  mask-image: linear-gradient(to right, #000 calc(100% - 1.5em), transparent);
   font-family: 'Unbounded Variable', var(--font-family);
   font-size: var(--folder-label-size, 16px);
   font-weight: 700;
@@ -500,6 +502,18 @@
     0 0 6px rgba(0, 0, 0, 0.9),
     0 0 14px rgba(0, 0, 0, 0.75),
     0 1px 2px rgba(0, 0, 0, 0.9);
+}
+
+/* Settings -> Interface "two lines" option (utils/folderLabelSize.ts). */
+:root[data-folder-label-wrap='true'] .library-card__folder-label-text {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  -webkit-mask-image: none;
+  mask-image: none;
 }
 
 .library-card__meta {

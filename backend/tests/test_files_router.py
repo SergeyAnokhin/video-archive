@@ -512,6 +512,132 @@ def test_move_file_rejects_destination_collision(engine, source):
     assert res.status_code == 409
 
 
+def test_move_collision_reports_the_existing_file(engine, source):
+    root_id = _insert_directory(engine, source["id"], "", None)
+    dest_id = _insert_directory(engine, source["id"], "dest", "")
+    (source["root"] / "dest").mkdir()
+    (source["root"] / "clip.mp4").write_bytes(b"data")
+    (source["root"] / "dest" / "clip.mp4").write_bytes(b"existing")
+    file_id = _insert_file(engine, source["id"], root_id, "clip.mp4", "clip.mp4")
+    existing_id = _insert_file(engine, source["id"], dest_id, "dest/clip.mp4", "clip.mp4")
+
+    with TestClient(app) as client:
+        res = client.post(f"/api/files/{file_id}/move", json={"target_directory": "dest"})
+    assert res.status_code == 409
+    error = res.json()["detail"]["error"]
+    assert error["code"] == "destination_collision"
+    assert error["existing_file_id"] == existing_id
+    assert error["existing_size_bytes"] == len(b"existing")
+    assert (source["root"] / "clip.mp4").exists()  # nothing was touched
+
+
+def test_move_collision_with_unscanned_file_on_disk_is_not_overwritten(engine, source):
+    root_id = _insert_directory(engine, source["id"], "", None)
+    _insert_directory(engine, source["id"], "dest", "")
+    (source["root"] / "dest").mkdir()
+    (source["root"] / "clip.mp4").write_bytes(b"data")
+    (source["root"] / "dest" / "clip.mp4").write_bytes(b"not in the library")
+    file_id = _insert_file(engine, source["id"], root_id, "clip.mp4", "clip.mp4")
+
+    with TestClient(app) as client:
+        res = client.post(f"/api/files/{file_id}/move", json={"target_directory": "dest"})
+    assert res.status_code == 409
+    assert res.json()["detail"]["error"]["existing_file_id"] is None
+    assert (source["root"] / "dest" / "clip.mp4").read_bytes() == b"not in the library"
+
+
+def test_move_collision_replace_swaps_in_the_moved_file(engine, source):
+    root_id = _insert_directory(engine, source["id"], "", None)
+    dest_id = _insert_directory(engine, source["id"], "dest", "")
+    (source["root"] / "dest").mkdir()
+    (source["root"] / "clip.mp4").write_bytes(b"new")
+    (source["root"] / "clip.jpg").write_bytes(b"new-jpg")
+    (source["root"] / "dest" / "clip.mp4").write_bytes(b"old")
+    (source["root"] / "dest" / "clip.jpg").write_bytes(b"old-jpg")
+    previews_dir = source["root"] / ".video-archive" / "previews"
+    (previews_dir / "dest").mkdir(parents=True)
+    (previews_dir / "dest" / "clip.gif").write_bytes(b"old-gif")
+    file_id = _insert_file(engine, source["id"], root_id, "clip.mp4", "clip.mp4")
+    existing_id = _insert_file(engine, source["id"], dest_id, "dest/clip.mp4", "clip.mp4")
+
+    with TestClient(app) as client:
+        res = client.post(
+            f"/api/files/{file_id}/move", json={"target_directory": "dest", "on_conflict": "replace"}
+        )
+    assert res.status_code == 200
+    assert res.json()["id"] == file_id
+    assert res.json()["source_discarded"] is False
+
+    assert (source["root"] / "dest" / "clip.mp4").read_bytes() == b"new"
+    assert (source["root"] / "dest" / "clip.jpg").read_bytes() == b"new-jpg"
+    assert not (source["root"] / "clip.mp4").exists()
+    assert not (previews_dir / "dest" / "clip.gif").exists()  # the replaced file's stale GIF
+    with engine.connect() as conn:
+        assert conn.execute(text("SELECT COUNT(*) FROM files WHERE id = :id"), {"id": existing_id}).scalar() == 0
+        row = conn.execute(
+            text("SELECT relative_path, directory_id FROM files WHERE id = :id"), {"id": file_id}
+        ).fetchone()
+    assert (row.relative_path, row.directory_id) == ("dest/clip.mp4", dest_id)
+
+
+def test_move_collision_replace_overwrites_an_unscanned_file(engine, source):
+    root_id = _insert_directory(engine, source["id"], "", None)
+    _insert_directory(engine, source["id"], "dest", "")
+    (source["root"] / "dest").mkdir()
+    (source["root"] / "clip.mp4").write_bytes(b"new")
+    (source["root"] / "dest" / "clip.mp4").write_bytes(b"old")
+    file_id = _insert_file(engine, source["id"], root_id, "clip.mp4", "clip.mp4")
+
+    with TestClient(app) as client:
+        res = client.post(
+            f"/api/files/{file_id}/move", json={"target_directory": "dest", "on_conflict": "replace"}
+        )
+    assert res.status_code == 200
+    assert (source["root"] / "dest" / "clip.mp4").read_bytes() == b"new"
+
+
+def test_move_collision_keep_existing_discards_the_moved_file(engine, source):
+    root_id = _insert_directory(engine, source["id"], "", None)
+    dest_id = _insert_directory(engine, source["id"], "dest", "")
+    (source["root"] / "dest").mkdir()
+    (source["root"] / "clip.mp4").write_bytes(b"new")
+    (source["root"] / "clip.jpg").write_bytes(b"new-jpg")
+    (source["root"] / "dest" / "clip.mp4").write_bytes(b"old")
+    file_id = _insert_file(engine, source["id"], root_id, "clip.mp4", "clip.mp4")
+    existing_id = _insert_file(engine, source["id"], dest_id, "dest/clip.mp4", "clip.mp4")
+
+    with TestClient(app) as client:
+        res = client.post(
+            f"/api/files/{file_id}/move", json={"target_directory": "dest", "on_conflict": "keep_existing"}
+        )
+    assert res.status_code == 200
+    assert res.json()["source_discarded"] is True
+    assert res.json()["id"] == existing_id
+
+    assert not (source["root"] / "clip.mp4").exists()
+    assert not (source["root"] / "clip.jpg").exists()
+    assert (source["root"] / "dest" / "clip.mp4").read_bytes() == b"old"
+    with engine.connect() as conn:
+        assert conn.execute(text("SELECT COUNT(*) FROM files WHERE id = :id"), {"id": file_id}).scalar() == 0
+        assert conn.execute(text("SELECT COUNT(*) FROM files WHERE id = :id"), {"id": existing_id}).scalar() == 1
+
+
+def test_move_with_on_conflict_but_no_conflict_just_moves(engine, source):
+    root_id = _insert_directory(engine, source["id"], "", None)
+    _insert_directory(engine, source["id"], "dest", "")
+    (source["root"] / "dest").mkdir()
+    (source["root"] / "clip.mp4").write_bytes(b"data")
+    file_id = _insert_file(engine, source["id"], root_id, "clip.mp4", "clip.mp4")
+
+    with TestClient(app) as client:
+        res = client.post(
+            f"/api/files/{file_id}/move", json={"target_directory": "dest", "on_conflict": "keep_existing"}
+        )
+    assert res.status_code == 200
+    assert res.json()["source_discarded"] is False
+    assert (source["root"] / "dest" / "clip.mp4").exists()
+
+
 def test_move_file_rejects_unknown_directory(engine, source):
     root_id = _insert_directory(engine, source["id"], "", None)
     (source["root"] / "clip.mp4").write_bytes(b"data")

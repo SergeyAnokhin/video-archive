@@ -1,10 +1,13 @@
-// Font size of the folder name drawn over a folder card's preview
-// (LibraryCards.tsx `FolderCard`). Exposed as the `--folder-label-size` CSS
-// variable on the document root and remembered in localStorage (device-local
-// display preference, like the collage aspect) so a reload doesn't flash the
-// fallback size first.
+// Font size and line mode of the folder name drawn over a folder card's
+// preview (LibraryCards.tsx `FolderCard`). The size is exposed as the
+// `--folder-label-size` CSS variable on the document root; the line mode as a
+// `data-folder-label-wrap` attribute there (`true` = up to two lines, absent =
+// one line fading out at the right edge). Both are remembered in localStorage
+// (device-local display preferences, like the collage aspect) so a reload
+// doesn't flash the fallback first.
 
 const STORAGE_KEY = 'video-archive:folder-label-size'
+const WRAP_STORAGE_KEY = 'video-archive:folder-label-wrap'
 
 export const FOLDER_LABEL_SIZE_MIN = 10
 export const FOLDER_LABEL_SIZE_MAX = 36
@@ -42,3 +45,31 @@ export function saveFolderLabelSize(size: number): number {
 }
 
 applySize(loadFolderLabelSize())
+
+function applyWrap(wrap: boolean) {
+  if (wrap) {
+    document.documentElement.dataset.folderLabelWrap = 'true'
+  } else {
+    delete document.documentElement.dataset.folderLabelWrap
+  }
+}
+
+export function loadFolderLabelWrap(): boolean {
+  try {
+    return window.localStorage.getItem(WRAP_STORAGE_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+
+export function saveFolderLabelWrap(wrap: boolean): boolean {
+  applyWrap(wrap)
+  try {
+    window.localStorage.setItem(WRAP_STORAGE_KEY, wrap ? '1' : '0')
+  } catch {
+    // Not remembered across reloads; still applied for this page.
+  }
+  return wrap
+}
+
+applyWrap(loadFolderLabelWrap())

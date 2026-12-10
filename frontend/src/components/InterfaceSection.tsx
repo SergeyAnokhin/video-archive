@@ -12,7 +12,9 @@ import {
   FOLDER_LABEL_SIZE_MAX,
   FOLDER_LABEL_SIZE_MIN,
   loadFolderLabelSize,
+  loadFolderLabelWrap,
   saveFolderLabelSize,
+  saveFolderLabelWrap,
 } from '../utils/folderLabelSize'
 import { DEFAULT_PREVIEW_PROFILE_A, previewFilterCss, type PreviewStyleProfile } from '../utils/previewStyle'
 
@@ -107,6 +109,7 @@ export function InterfaceSection() {
     useInterfaceSettings()
   const [sampleFileIds, setSampleFileIds] = useState<string[]>([])
   const [folderLabelSize, setFolderLabelSize] = useState(loadFolderLabelSize)
+  const [folderLabelWrap, setFolderLabelWrap] = useState(loadFolderLabelWrap)
 
   useEffect(() => {
     let cancelled = false
@@ -224,6 +227,15 @@ export function InterfaceSection() {
           </button>
         </div>
       </div>
+      <label className="settings-modal__field">
+        <span className="settings-modal__field-label">{t('settings.folderLabelWrap')}</span>
+        <input
+          type="checkbox"
+          checked={folderLabelWrap}
+          onChange={(event) => setFolderLabelWrap(saveFolderLabelWrap(event.target.checked))}
+        />
+      </label>
+      <p className="settings-modal__hint">{t('settings.folderLabelWrapHint')}</p>
 
       <p className="settings-modal__hint">{t('settings.previewStyleHint')}</p>
       <PreviewProfileEditor

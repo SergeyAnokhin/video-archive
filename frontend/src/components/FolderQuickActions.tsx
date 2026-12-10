@@ -6,6 +6,7 @@ import type { DirectoryEntry, FavoriteDirectory } from '../types/api'
 import { getRecentFolders, recordFolderVisit } from '../utils/recentFolders'
 import { DirectoryMoveMenu } from './DirectoryMoveMenu'
 import { HistoryFolderMenu } from './HistoryFolderMenu'
+import { getMoveConflict, MoveConflictDialog, type MoveConflict } from './MoveConflictDialog'
 import './FolderQuickActions.css'
 
 interface FolderQuickActionsProps {
@@ -22,6 +23,7 @@ export function FolderQuickActions({ fileId, onMoved }: FolderQuickActionsProps)
   const [openMenu, setOpenMenu] = useState<string | null>(null) // a favorite's path, 'history', or null
   const [checkingPath, setCheckingPath] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [conflict, setConflict] = useState<{ path: string; conflict: MoveConflict } | null>(null)
   const containerRef = useRef<HTMLDivElement | null>(null)
   const history = getRecentFolders()
 
@@ -62,6 +64,11 @@ export function FolderQuickActions({ fileId, onMoved }: FolderQuickActionsProps)
       setOpenMenu(null)
       onMoved()
     } catch (err) {
+      const moveConflict = getMoveConflict(err)
+      if (moveConflict) {
+        setConflict({ path, conflict: moveConflict })
+        return
+      }
       setError(err instanceof Error ? err.message : String(err))
     }
   }
@@ -130,6 +137,20 @@ export function FolderQuickActions({ fileId, onMoved }: FolderQuickActionsProps)
       ))}
 
       {error && <div className="folder-quick-actions__error">{error}</div>}
+
+      {conflict && (
+        <MoveConflictDialog
+          fileId={fileId}
+          targetDirectory={conflict.path}
+          conflict={conflict.conflict}
+          onResolved={() => {
+            recordFolderVisit(conflict.path)
+            setOpenMenu(null)
+            onMoved()
+          }}
+          onCancel={() => setConflict(null)}
+        />
+      )}
     </div>
   )
 }

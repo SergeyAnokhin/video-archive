@@ -50,7 +50,7 @@ _FILE_OP_STATUS = {
 def _file_op_http_error(err: file_ops.FileOperationError) -> HTTPException:
     return HTTPException(
         status_code=_FILE_OP_STATUS[err.code],
-        detail={"error": {"code": err.code, "message": err.message}},
+        detail={"error": {"code": err.code, "message": err.message, **err.details}},
     )
 
 
@@ -644,16 +644,26 @@ def delete_file(file_id: str):
 
 class MoveFileRequest(BaseModel):
     target_directory: str = ""
+    # What to do when the destination already has a file of this name: "ask"
+    # answers 409 `destination_collision` (carrying `existing_file_id` /
+    # `existing_size_bytes`), "replace" overwrites it, "keep_existing" deletes
+    # the file being moved instead. See `file_ops.OnConflict`.
+    on_conflict: file_ops.OnConflict = "ask"
 
 
 @router.post("/files/{file_id}/move")
 def move_file(file_id: str, body: MoveFileRequest):
     try:
-        updated = file_ops.move_file(get_engine(), file_id, body.target_directory)
+        outcome = file_ops.move_file(get_engine(), file_id, body.target_directory, body.on_conflict)
     except file_ops.FileOperationError as err:
         raise _file_op_http_error(err)
 
+    updated = outcome.row
+    if updated is None:  # source discarded; the kept destination file isn't in the library
+        return {"source_discarded": True}
+
     return {
+        "source_discarded": outcome.source_discarded,
         "id": updated.id,
         "relative_path": updated.relative_path,
         "directory_path": updated.directory_path,

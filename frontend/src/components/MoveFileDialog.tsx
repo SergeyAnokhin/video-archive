@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { api, ApiError, tryApi } from '../api/client'
 import type { DirectoryEntry, FileEntry } from '../types/api'
 import { recordFolderVisit } from '../utils/recentFolders'
+import { getMoveConflict, MoveConflictDialog, type MoveConflict } from './MoveConflictDialog'
 import './ConvertDialog.css'
 import './MoveFileDialog.css'
 
@@ -19,6 +20,7 @@ export function MoveFileDialog({ file, currentPath, onClose, onMoved }: MoveFile
   const [selected, setSelected] = useState(currentPath)
   const [moving, setMoving] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [conflict, setConflict] = useState<MoveConflict | null>(null)
 
   async function handleMove() {
     setMoving(true)
@@ -31,13 +33,13 @@ export function MoveFileDialog({ file, currentPath, onClose, onMoved }: MoveFile
       recordFolderVisit(selected)
       onMoved()
     } catch (rawErr) {
+      const moveConflict = getMoveConflict(rawErr)
+      if (moveConflict) {
+        setConflict(moveConflict)
+        return
+      }
       const code = rawErr instanceof ApiError ? rawErr.code : undefined
-      const err =
-        code === 'same_location'
-          ? new Error(t('library.moveFileSameLocation'))
-          : code === 'destination_collision'
-            ? new Error(t('library.moveFileCollision'))
-            : rawErr
+      const err = code === 'same_location' ? new Error(t('library.moveFileSameLocation')) : rawErr
       setError(err instanceof Error ? err.message : String(err))
     } finally {
       setMoving(false)
@@ -80,6 +82,18 @@ export function MoveFileDialog({ file, currentPath, onClose, onMoved }: MoveFile
           </button>
         </div>
       </div>
+      {conflict && (
+        <MoveConflictDialog
+          fileId={file.id}
+          targetDirectory={selected}
+          conflict={conflict}
+          onResolved={() => {
+            recordFolderVisit(selected)
+            onMoved()
+          }}
+          onCancel={() => setConflict(null)}
+        />
+      )}
     </div>
   )
 }

@@ -73,3 +73,5 @@ backend/preview_cache/*
 
 # Private platform notes (cluster/network specifics) -- kept locally, never published
 /docs/spec/k3s-platform-deployment.md
+backend/preview-cache/*
+

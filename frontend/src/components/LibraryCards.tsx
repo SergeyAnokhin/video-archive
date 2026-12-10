@@ -57,7 +57,7 @@ export function FolderCard({
         }
       }}
     >
-      <div className="library-card__thumb-frame">
+      <div className="library-card__thumb-frame" title={dir.name}>
         <div className="library-card__thumb">
           {showThumbnail ? (
             <img
@@ -119,7 +119,7 @@ export function FolderCard({
             )}
           </div>
         )}
-        <div className="library-card__folder-label" title={dir.name}>
+        <div className="library-card__folder-label">
           <span className="library-card__folder-label-text">{dir.name}</span>
         </div>
       </div>
