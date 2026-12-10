@@ -96,10 +96,18 @@ class SourceAccess:
 
     # -- playback --
 
-    def read_bytes(self, rel_path: str) -> bytes:
+    def read_bytes(self, rel_path: str, *, wait_timeout: float | None = None) -> bytes:
+        """`wait_timeout` only matters for SMB (queueing for a free
+        connection); other backends have no such queue and ignore it."""
+        if self.protocol == "smb":
+            return self._backend.read_bytes(rel_path, wait_timeout=wait_timeout)
         return self._backend.read_bytes(rel_path)
 
-    def open_range(self, rel_path: str, start: int = 0, end: int | None = None) -> Iterator[bytes]:
+    def open_range(
+        self, rel_path: str, start: int = 0, end: int | None = None, *, wait_timeout: float | None = None
+    ) -> Iterator[bytes]:
+        if self.protocol == "smb":
+            return self._backend.open_range(rel_path, start, end, wait_timeout=wait_timeout)
         return self._backend.open_range(rel_path, start, end)
 
     def size_of(self, rel_path: str) -> int:

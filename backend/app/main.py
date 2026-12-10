@@ -2,7 +2,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
-from app import batch_submissions
+from app import batch_submissions, source_io_settings
 from app.config import APP_VERSION
 from app.db import get_engine, init_db
 from app.ffmpeg import check_ffmpeg
@@ -38,6 +38,7 @@ from app.routers import (
     providers,
     resource_monitor_history,
     resource_monitor_settings,
+    source_io_settings as source_io_settings_router,
     source,
     sources,
     system_stats,
@@ -69,6 +70,7 @@ async def lifespan(app: FastAPI):
     # has seeded/loaded the row.
     _rotation_settings = get_log_rotation_settings(get_engine())
     apply_rotation_settings(_rotation_settings["max_bytes"], _rotation_settings["backup_count"])
+    source_io_settings.apply_runtime_settings(get_engine())
     app.state.app_version = APP_VERSION
     app.state.ffmpeg_status = check_ffmpeg()
     app.state.hardware_accel_status = check_hardware_accel()
@@ -125,6 +127,7 @@ app.include_router(log_rotation_settings.router, prefix="/api")
 app.include_router(backups.router, prefix="/api")
 app.include_router(backup_settings.router, prefix="/api")
 app.include_router(performance_settings.router, prefix="/api")
+app.include_router(source_io_settings_router.router, prefix="/api")
 app.include_router(resource_monitor_settings.router, prefix="/api")
 app.include_router(resource_monitor_history.router, prefix="/api")
 app.include_router(app_settings.router, prefix="/api")

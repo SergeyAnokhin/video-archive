@@ -16,6 +16,7 @@ import type {
 } from '../types/api'
 
 const SMB_LOCK_POLL_INTERVAL_MS = 5000
+const SMB_LOCK_WARN_AFTER_SECONDS = 20
 
 export function SourceSection() {
   const { t } = useTranslation()
@@ -99,6 +100,16 @@ export function SourceSection() {
       window.clearInterval(timer)
     }
   }, [source?.protocol])
+
+  // A lock held for a few seconds is just a normal operation in flight --
+  // calling it a problem (and offering "release", which makes things worse
+  // while a healthy operation is running) only makes sense once every
+  // connection has been busy for a while.
+  const saturated = Boolean(
+    lockStatus?.held &&
+      (lockStatus.busy_lanes ?? 1) >= (lockStatus.pool_size ?? 1) &&
+      (lockStatus.seconds_held ?? 0) >= SMB_LOCK_WARN_AFTER_SECONDS,
+  )
 
   async function handleReleaseLock() {
     setReleasingLock(true)
@@ -279,15 +290,19 @@ export function SourceSection() {
 
       {source?.protocol === 'smb' && lockStatus && (
         <p
-          className={`settings-modal__hint settings-modal__hint--smb-lock${lockStatus.held ? ' settings-modal__hint--warning' : ''}`}
+          className={`settings-modal__hint settings-modal__hint--smb-lock${saturated ? ' settings-modal__hint--warning' : ''}`}
         >
           {lockStatus.held ? <Lock size={13} /> : <Unlock size={13} />}
-          {lockStatus.held
+          {saturated
             ? t('settings.sourceSmbLockHeld', {
                 duration: formatElapsedCompact(lockStatus.seconds_held ?? 0, durationUnits),
               })
-            : t('settings.sourceSmbLockFree')}
-          {lockStatus.held && (
+            : lockStatus.held
+              ? t('settings.sourceSmbLockWorking', {
+                  duration: formatElapsedCompact(lockStatus.seconds_held ?? 0, durationUnits),
+                })
+              : t('settings.sourceSmbLockFree')}
+          {saturated && (
             <button
               type="button"
               className="settings-modal__option"

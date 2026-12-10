@@ -15,5 +15,11 @@ BACKEND_DIR = Path(__file__).resolve().parent.parent
 _STATE_DIR_ENV = os.environ.get("VIDEO_ARCHIVE_STATE_DIR")
 STATE_DIR = Path(_STATE_DIR_ENV) if _STATE_DIR_ENV else BACKEND_DIR
 
+# Optional separate location for the opt-in preview cache (Settings -> Source
+# access): a cache can be big and is disposable, so on a server it is better on
+# its own disk/volume than inside the state dir. Unset -> `<state dir>/preview-cache`.
+_PREVIEW_CACHE_DIR_ENV = os.environ.get("VIDEO_ARCHIVE_PREVIEW_CACHE_DIR")
+PREVIEW_CACHE_DIR = Path(_PREVIEW_CACHE_DIR_ENV) if _PREVIEW_CACHE_DIR_ENV else None
+
 DATABASE_PATH = STATE_DIR / "video_archive.db"
 SECRETS_PATH = STATE_DIR / "secrets.env"

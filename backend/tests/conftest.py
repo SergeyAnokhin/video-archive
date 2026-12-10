@@ -130,6 +130,8 @@ class FakeSMBFS:
     def stat(self, unc_path: str, **kwargs):
         self._maybe_fail()
         rel_path = self._to_rel(unc_path)
+        if rel_path not in self.files:
+            raise FileNotFoundError(2, "No such file or directory", unc_path)
         content, mtime = self.files[rel_path]
         return _FakeStat(len(content), mtime)
 
@@ -202,6 +204,8 @@ class _FakeSMBFile:
         self._fs = fs
         self._rel_path = rel_path
         self._writing = "w" in mode
+        if not self._writing and rel_path not in fs.files:
+            raise FileNotFoundError(2, "No such file or directory", rel_path)
         content = b"" if self._writing else fs.files[rel_path][0]
         import io
 
@@ -236,6 +240,9 @@ def fake_smb(monkeypatch):
     import smbclient
     import smbclient.path
 
+    from app.sources import smb_backend
+
+    smb_backend._registered_sessions.clear()
     fs = FakeSMBFS(host="testnas", share="testshare")
     monkeypatch.setattr(smbclient, "register_session", fs.register_session)
     monkeypatch.setattr(smbclient, "reset_connection_cache", fs.reset_connection_cache)

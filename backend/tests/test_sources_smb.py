@@ -250,6 +250,8 @@ def test_get_lock_status_reports_idle_when_not_held():
         "description": None,
         "waiters": 0,
         "orphaned_waiters": 0,
+        "pool_size": 1,
+        "busy_lanes": 0,
     }
 
 

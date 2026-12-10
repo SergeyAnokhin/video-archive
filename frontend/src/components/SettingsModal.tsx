@@ -3,6 +3,7 @@ import { useEffect, useState, type ComponentType } from 'react'
 import { useTranslation } from 'react-i18next'
 import { SourceSection } from './SourceSection'
 import { SavedSourcesSection } from './SavedSourcesSection'
+import { SourceAccessSection } from './SourceAccessSection'
 import { ConversionProfilesSection } from './ConversionProfilesSection'
 import { PreviewSettingsSection } from './PreviewSettingsSection'
 import { TaggingSettingsSection } from './TaggingSettingsSection'
@@ -48,6 +49,7 @@ function SourceSettingsSection() {
   return (
     <>
       <SourceSection />
+      <SourceAccessSection />
       <SavedSourcesSection />
     </>
   )

@@ -637,6 +637,8 @@ def test_smb_lock_status_and_release(tmp_path, monkeypatch):
             "description": None,
             "waiters": 0,
             "orphaned_waiters": 0,
+            "pool_size": 1,
+            "busy_lanes": 0,
         }
 
         with smb_backend._locked("test operation"):

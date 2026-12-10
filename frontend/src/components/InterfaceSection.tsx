@@ -7,6 +7,13 @@ import { THEME_PRESETS } from '../types/api'
 import { THEME_ICON } from '../themeIcons'
 import type { SearchLimits } from '../types/api'
 import { loadPreviewSampleFileIds } from '../utils/recentlyViewed'
+import {
+  FOLDER_LABEL_SIZE_DEFAULT,
+  FOLDER_LABEL_SIZE_MAX,
+  FOLDER_LABEL_SIZE_MIN,
+  loadFolderLabelSize,
+  saveFolderLabelSize,
+} from '../utils/folderLabelSize'
 import { DEFAULT_PREVIEW_PROFILE_A, previewFilterCss, type PreviewStyleProfile } from '../utils/previewStyle'
 
 const SLIDER_FIELDS: { key: keyof PreviewStyleProfile; labelKey: string; min: number; max: number; unit: string }[] = [
@@ -99,6 +106,7 @@ export function InterfaceSection() {
   const { language, setLanguage, theme, setTheme, previewProfiles, setPreviewProfile, searchLimits, setSearchLimits } =
     useInterfaceSettings()
   const [sampleFileIds, setSampleFileIds] = useState<string[]>([])
+  const [folderLabelSize, setFolderLabelSize] = useState(loadFolderLabelSize)
 
   useEffect(() => {
     let cancelled = false
@@ -187,6 +195,34 @@ export function InterfaceSection() {
             />
           </label>
         ))}
+      </div>
+
+      <h4 className="settings-modal__subheading">{t('settings.folderLabelSizeTitle')}</h4>
+      <p className="settings-modal__hint">{t('settings.folderLabelSizeHint')}</p>
+      <div className="settings-modal__field settings-modal__field--column">
+        <span className="settings-modal__field-label">{t('settings.folderLabelSize')}</span>
+        <div className="settings-modal__slider-row">
+          <input
+            type="range"
+            min={FOLDER_LABEL_SIZE_MIN}
+            max={FOLDER_LABEL_SIZE_MAX}
+            value={folderLabelSize}
+            className="settings-modal__slider"
+            aria-label={t('settings.folderLabelSize')}
+            onChange={(event) => setFolderLabelSize(saveFolderLabelSize(Number(event.target.value)))}
+          />
+          <span className="settings-modal__slider-value">{folderLabelSize}px</span>
+          <button
+            type="button"
+            className="settings-modal__option settings-modal__option--icon"
+            onClick={() => setFolderLabelSize(saveFolderLabelSize(FOLDER_LABEL_SIZE_DEFAULT))}
+            disabled={folderLabelSize === FOLDER_LABEL_SIZE_DEFAULT}
+            aria-label={t('settings.resetToDefault')}
+            title={t('settings.resetToDefault')}
+          >
+            <RotateCcw size={14} />
+          </button>
+        </div>
       </div>
 
       <p className="settings-modal__hint">{t('settings.previewStyleHint')}</p>

@@ -17,6 +17,7 @@ from sqlalchemy import text
 from app.db import get_engine
 from app.playback_settings import get_settings as get_playback_settings
 from app.sources import get_source_access
+from app.sources.errors import INTERACTIVE_WAIT_SECONDS, http_error_for_source_failure, is_not_found
 
 router = APIRouter()
 
@@ -90,11 +91,15 @@ def stream_file(file_id: str, request: Request):
     if row is None:
         raise _file_not_found_error(file_id)
 
-    access = get_source_access(row)
-    if not access.exists(row.relative_path):
-        raise _file_not_found_error(file_id)
-
-    size = access.size_of(row.relative_path)
+    # One stat instead of `exists()` + `size_of()`: on SMB each is a queued
+    # round trip, and `exists()` turned a connection hiccup into a false 404.
+    try:
+        access = get_source_access(row)
+        size = access.size_of(row.relative_path)
+    except Exception as exc:  # noqa: BLE001 - classified (and re-raised as HTTP) below
+        if is_not_found(exc):
+            raise _file_not_found_error(file_id) from exc
+        raise http_error_for_source_failure(exc, "") from exc
     media_type = mimetypes.guess_type(row.file_name)[0] or "application/octet-stream"
     start, end, is_partial = _parse_range(request.headers.get("range"), size)
 
@@ -103,7 +108,7 @@ def stream_file(file_id: str, request: Request):
         headers["Content-Range"] = f"bytes {start}-{end}/{size}"
 
     return StreamingResponse(
-        access.open_range(row.relative_path, start, end),
+        access.open_range(row.relative_path, start, end, wait_timeout=INTERACTIVE_WAIT_SECONDS),
         status_code=206 if is_partial else 200,
         media_type=media_type,
         headers=headers,

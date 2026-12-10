@@ -5,17 +5,15 @@ from __future__ import annotations
 from pathlib import PurePosixPath
 
 from fastapi import APIRouter, HTTPException, Query
-from fastapi.responses import Response
 from pydantic import BaseModel
 from sqlalchemy import text
 
-from app import date_split, directory_ops, orphan_previews
+from app import date_split, directory_ops, orphan_previews, preview_cache
 from app.db import get_engine
 from app.media import (
     compute_variant_tags,
     file_row_to_dict,
     folder_gif_relative_path,
-    preview_cache_headers,
     resolve_variant_preview_flags,
 )
 from app.source_access import get_active_source_or_404
@@ -258,18 +256,22 @@ def delete_orphaned_previews(body: DeleteOrphanedPreviewsRequest):
 
 
 @router.get("/directories/preview.gif")
-def get_directory_preview_gif(path: str = Query(default=""), v: str | None = Query(default=None)):
+def get_directory_preview_gif(
+    path: str = Query(default=""), v: str | None = Query(default=None), r: str | None = Query(default=None)
+):
     engine = get_engine()
     with engine.connect() as conn:
         source = get_active_source_or_404(conn)
 
     # Lives in the source's own technical folder, same as the collage
     # (`app/media.py`'s `folder_gif_relative_path`).
-    access = get_source_access(source)
     gif_rel = folder_gif_relative_path(path)
-    if not access.exists(gif_rel):
-        raise HTTPException(
-            status_code=404,
-            detail={"error": {"code": "preview_not_found", "message": "No folder preview for this directory."}},
-        )
-    return Response(content=access.read_bytes(gif_rel), media_type="image/gif", headers=preview_cache_headers(v))
+    return preview_cache.serve_preview_asset(
+        engine,
+        source,
+        rel_path=gif_rel,
+        media_type="image/gif",
+        version=v,
+        refresh=r,
+        not_found_message="No folder preview for this directory.",
+    )

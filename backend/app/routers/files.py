@@ -8,11 +8,10 @@ from math import gcd
 from pathlib import PurePosixPath
 
 from fastapi import APIRouter, HTTPException, Query
-from fastapi.responses import Response
 from pydantic import BaseModel
 from sqlalchemy import text
 
-from app import file_ops, media_probe, similarity
+from app import file_ops, media_probe, preview_cache, similarity
 from app.conversion_profiles import get_profile
 from app.db import get_engine
 from app.media import (
@@ -20,7 +19,6 @@ from app.media import (
     VARIANT_MARKER,
     compute_variant_tags,
     file_row_to_dict,
-    preview_cache_headers,
     preview_gif_relative_path,
     resolve_variant_preview_flags,
     variant_base_stem,
@@ -438,25 +436,29 @@ def get_file_preview_metadata(file_id: str):
 
 
 @router.get("/files/{file_id}/preview.jpg")
-def get_file_preview_image(file_id: str, v: str | None = Query(default=None)):
+def get_file_preview_image(file_id: str, v: str | None = Query(default=None), r: str | None = Query(default=None)):
     with get_engine().connect() as conn:
         row = _preview_lookup(conn, file_id)
         if row is None:
             raise _file_not_found_error(file_id)
         source_row = _preview_source_row(conn, row)
 
-    access = get_source_access(row)
     collage_rel = str(PurePosixPath(source_row.relative_path).with_suffix(".jpg"))
-    if not access.exists(collage_rel):
-        raise HTTPException(
-            status_code=404,
-            detail={"error": {"code": "preview_not_found", "message": "No preview asset for this file."}},
-        )
-    return Response(content=access.read_bytes(collage_rel), media_type="image/jpeg", headers=preview_cache_headers(v))
+    # No separate `exists()` first: on SMB that is a second queued round trip,
+    # and it conflated "connection hiccup" with "file missing" (-> false 404).
+    return preview_cache.serve_preview_asset(
+        get_engine(),
+        row,
+        rel_path=collage_rel,
+        media_type="image/jpeg",
+        version=v,
+        refresh=r,
+        not_found_message="No preview asset for this file.",
+    )
 
 
 @router.get("/files/{file_id}/preview.gif")
-def get_file_preview_gif(file_id: str, v: str | None = Query(default=None)):
+def get_file_preview_gif(file_id: str, v: str | None = Query(default=None), r: str | None = Query(default=None)):
     """Animated GIF companion to the JPEG collage (user request), used for
     grid/list-view hover previews. Lives in the source's own technical
     folder, same as the collage (`app/media.py`'s `preview_gif_relative_path`)."""
@@ -466,14 +468,16 @@ def get_file_preview_gif(file_id: str, v: str | None = Query(default=None)):
             raise _file_not_found_error(file_id)
         source_row = _preview_source_row(conn, row)
 
-    access = get_source_access(row)
     gif_rel = preview_gif_relative_path(source_row.relative_path)
-    if not access.exists(gif_rel):
-        raise HTTPException(
-            status_code=404,
-            detail={"error": {"code": "preview_not_found", "message": "No GIF preview for this file."}},
-        )
-    return Response(content=access.read_bytes(gif_rel), media_type="image/gif", headers=preview_cache_headers(v))
+    return preview_cache.serve_preview_asset(
+        get_engine(),
+        row,
+        rel_path=gif_rel,
+        media_type="image/gif",
+        version=v,
+        refresh=r,
+        not_found_message="No GIF preview for this file.",
+    )
 
 
 @router.get("/files/{file_id}/similar")

@@ -924,4 +924,18 @@ MIGRATIONS: dict[int, list[str]] = {
         )
         """,
     ],
+    # Opt-in remedies for slow/unstable previews on SMB sources (see
+    # app/source_io_settings.py). Defaults keep today's behavior.
+    53: [
+        """
+        CREATE TABLE IF NOT EXISTS source_io_settings (
+            id INTEGER PRIMARY KEY CHECK (id = 1),
+            smb_pool_size INTEGER NOT NULL DEFAULT 1,
+            preview_cache_enabled INTEGER NOT NULL DEFAULT 0,
+            preview_cache_max_mb INTEGER NOT NULL DEFAULT 1024,
+            preview_cache_max_age_days INTEGER NOT NULL DEFAULT 30,
+            updated_at TEXT NOT NULL
+        )
+        """,
+    ],
 }

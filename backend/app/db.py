@@ -123,6 +123,11 @@ def init_db() -> int:
 
             seed_default_conversion_settings(conn)
 
+        if current_version < 53 <= SCHEMA_VERSION:
+            from app.source_io_settings import seed_default_settings as seed_default_source_io_settings
+
+            seed_default_source_io_settings(conn)
+
         if current_version < 34 <= SCHEMA_VERSION:
             from app.backend_health_settings import seed_default_settings as seed_default_backend_health_settings
 

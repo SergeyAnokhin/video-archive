@@ -5,6 +5,7 @@ import { useConversionProfiles } from '../context/ConversionProfilesContext'
 import { api, ApiError, tryApi } from '../api/client'
 import type { FileEntry, FileMediaInfo, JobItem, TunePreviewClip, VariantOverride } from '../types/api'
 import { estimateFullSize, fragmentSeconds } from '../utils/sizeEstimate'
+import { loadTuneSettings, saveTuneSettings } from '../utils/tuneSettings'
 import { TunePreviewCompare, type TuneTileData } from './TunePreviewCompare'
 import './ConvertDialog.css'
 
@@ -76,7 +77,8 @@ const PRESET_LABEL_KEY: Record<string, string> = {
   veryslow: 'conversionProfiles.presetVeryslow',
 }
 
-type SweepParameter = 'dimension' | 'crf' | 'codec' | 'preset'
+const SWEEP_PARAMETERS = ['dimension', 'crf', 'codec', 'preset'] as const
+type SweepParameter = (typeof SWEEP_PARAMETERS)[number]
 
 // Centered on the app's own defaults (h265 CRF 26, Specification §7): a
 // band around "good enough to archive" so the sweep still finishes
@@ -99,14 +101,27 @@ export function FileTuneModal({ file, onClose, onStarted }: FileTuneModalProps) 
   const { profiles, loading, refresh: refreshProfiles, ensureDefaultProfile } = useConversionProfiles()
   const [profileId, setProfileId] = useState(profiles.find((p) => p.is_default)?.id ?? profiles[0]?.id ?? '')
   const [rows, setRows] = useState<VariantRow[]>([])
-  const [sweepParameter, setSweepParameter] = useState<SweepParameter>('crf')
-  const [sweepMin, setSweepMin] = useState(String(DEFAULT_SWEEP_RANGES.crf.min))
-  const [sweepMax, setSweepMax] = useState(String(DEFAULT_SWEEP_RANGES.crf.max))
-  const [sweepStep, setSweepStep] = useState(String(DEFAULT_SWEEP_RANGES.crf.step))
-  const [sweepCodecs, setSweepCodecs] = useState<string[]>([])
-  const [sweepDimensions, setSweepDimensions] = useState<number[]>(DIMENSION_PRESETS)
-  const [sweepPresetA, setSweepPresetA] = useState('fast')
-  const [sweepPresetB, setSweepPresetB] = useState('slow')
+  // Last-used inputs (utils/tuneSettings.ts) are the defaults; each field is
+  // saved as the user edits it, so the next window opens with the same values.
+  const [saved] = useState(loadTuneSettings)
+  const [sweepParameter, setSweepParameter] = useState<SweepParameter>(
+    SWEEP_PARAMETERS.find((option) => option === saved.sweepParameter) ?? 'crf',
+  )
+  const [sweepMin, setSweepMin] = useState(saved.sweepMin ?? String(DEFAULT_SWEEP_RANGES.crf.min))
+  const [sweepMax, setSweepMax] = useState(saved.sweepMax ?? String(DEFAULT_SWEEP_RANGES.crf.max))
+  const [sweepStep, setSweepStep] = useState(saved.sweepStep ?? String(DEFAULT_SWEEP_RANGES.crf.step))
+  const [sweepCodecs, setSweepCodecs] = useState<string[]>(
+    saved.sweepCodecs?.filter((codec) => CODEC_OPTIONS.includes(codec)) ?? [],
+  )
+  const [sweepDimensions, setSweepDimensions] = useState<number[]>(
+    saved.sweepDimensions?.filter((value) => DIMENSION_PRESETS.includes(value)) ?? DIMENSION_PRESETS,
+  )
+  const [sweepPresetA, setSweepPresetA] = useState<string>(
+    PRESET_OPTIONS.find((option) => option === saved.sweepPresetA) ?? 'fast',
+  )
+  const [sweepPresetB, setSweepPresetB] = useState<string>(
+    PRESET_OPTIONS.find((option) => option === saved.sweepPresetB) ?? 'slow',
+  )
   const [generateError, setGenerateError] = useState<string | null>(null)
   const [starting, setStarting] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -119,12 +134,23 @@ export function FileTuneModal({ file, onClose, onStarted }: FileTuneModalProps) 
   // synced players instead of full variant files written to the library.
   const hasDuration = (file.duration_seconds ?? 0) > 0
   const [mode, setMode] = useState<TuneMode>('preview')
-  const [clipStart, setClipStart] = useState(
-    String(hasDuration && (file.duration_seconds as number) < DEFAULT_CLIP_START + DEFAULT_CLIP_LENGTH ? 0 : DEFAULT_CLIP_START),
-  )
-  const [clipLength, setClipLength] = useState(
-    String(hasDuration ? Math.min(DEFAULT_CLIP_LENGTH, Math.floor(file.duration_seconds as number)) || 1 : DEFAULT_CLIP_LENGTH),
-  )
+  // A remembered fragment is kept as typed unless it doesn't fit this file
+  // (starts past its end, or is longer than it): then the file-fitting
+  // built-in default is used for this window only (the saved value stays).
+  const [clipStart, setClipStart] = useState(() => {
+    const fallback = String(hasDuration && (file.duration_seconds as number) < DEFAULT_CLIP_START + DEFAULT_CLIP_LENGTH ? 0 : DEFAULT_CLIP_START)
+    const remembered = Number(saved.clipStart)
+    const fits = saved.clipStart && Number.isFinite(remembered) && remembered >= 0 && (!hasDuration || remembered < (file.duration_seconds as number))
+    return fits ? (saved.clipStart as string) : fallback
+  })
+  const [clipLength, setClipLength] = useState(() => {
+    const fallback = String(hasDuration ? Math.min(DEFAULT_CLIP_LENGTH, Math.floor(file.duration_seconds as number)) || 1 : DEFAULT_CLIP_LENGTH)
+    const remembered = Number(saved.clipLength)
+    if (!saved.clipLength || !Number.isFinite(remembered) || remembered < 1) {
+      return fallback
+    }
+    return String(hasDuration ? Math.min(remembered, Math.floor(file.duration_seconds as number)) || 1 : remembered)
+  })
   const [previewJobId, setPreviewJobId] = useState<string | null>(null)
   const [previewOverrides, setPreviewOverrides] = useState<VariantOverride[]>([])
   const [previewRange, setPreviewRange] = useState({ start: 0, length: DEFAULT_CLIP_LENGTH })
@@ -388,15 +414,15 @@ export function FileTuneModal({ file, onClose, onStarted }: FileTuneModalProps) 
   }
 
   function toggleSweepCodec(codec: string) {
-    setSweepCodecs((current) =>
-      current.includes(codec) ? current.filter((c) => c !== codec) : [...current, codec],
-    )
+    const next = sweepCodecs.includes(codec) ? sweepCodecs.filter((c) => c !== codec) : [...sweepCodecs, codec]
+    setSweepCodecs(next)
+    saveTuneSettings({ sweepCodecs: next })
   }
 
   function toggleSweepDimension(value: number) {
-    setSweepDimensions((current) =>
-      current.includes(value) ? current.filter((v) => v !== value) : [...current, value],
-    )
+    const next = sweepDimensions.includes(value) ? sweepDimensions.filter((v) => v !== value) : [...sweepDimensions, value]
+    setSweepDimensions(next)
+    saveTuneSettings({ sweepDimensions: next })
   }
 
   function handleGenerate() {
@@ -526,12 +552,7 @@ export function FileTuneModal({ file, onClose, onStarted }: FileTuneModalProps) 
                   onChange={(event) => {
                     const next = event.target.value as SweepParameter
                     setSweepParameter(next)
-                    if (next === 'crf') {
-                      const defaults = DEFAULT_SWEEP_RANGES.crf
-                      setSweepMin(String(defaults.min))
-                      setSweepMax(String(defaults.max))
-                      setSweepStep(String(defaults.step))
-                    }
+                    saveTuneSettings({ sweepParameter: next })
                   }}
                 >
                   <option value="dimension">{t('convertDialog.variantsParameterDimension')}</option>
@@ -548,7 +569,10 @@ export function FileTuneModal({ file, onClose, onStarted }: FileTuneModalProps) 
                     <select
                       className="convert-dialog__input"
                       value={sweepPresetA}
-                      onChange={(event) => setSweepPresetA(event.target.value)}
+                      onChange={(event) => {
+                        setSweepPresetA(event.target.value)
+                        saveTuneSettings({ sweepPresetA: event.target.value })
+                      }}
                     >
                       {PRESET_OPTIONS.map((preset) => (
                         <option key={preset} value={preset}>
@@ -562,7 +586,10 @@ export function FileTuneModal({ file, onClose, onStarted }: FileTuneModalProps) 
                     <select
                       className="convert-dialog__input"
                       value={sweepPresetB}
-                      onChange={(event) => setSweepPresetB(event.target.value)}
+                      onChange={(event) => {
+                        setSweepPresetB(event.target.value)
+                        saveTuneSettings({ sweepPresetB: event.target.value })
+                      }}
                     >
                       {PRESET_OPTIONS.map((preset) => (
                         <option key={preset} value={preset}>
@@ -604,19 +631,28 @@ export function FileTuneModal({ file, onClose, onStarted }: FileTuneModalProps) 
                     type="number"
                     placeholder={t('convertDialog.variantsMin')}
                     value={sweepMin}
-                    onChange={(event) => setSweepMin(event.target.value)}
+                    onChange={(event) => {
+                      setSweepMin(event.target.value)
+                      saveTuneSettings({ sweepMin: event.target.value })
+                    }}
                   />
                   <input
                     type="number"
                     placeholder={t('convertDialog.variantsMax')}
                     value={sweepMax}
-                    onChange={(event) => setSweepMax(event.target.value)}
+                    onChange={(event) => {
+                      setSweepMax(event.target.value)
+                      saveTuneSettings({ sweepMax: event.target.value })
+                    }}
                   />
                   <input
                     type="number"
                     placeholder={t('convertDialog.variantsStep')}
                     value={sweepStep}
-                    onChange={(event) => setSweepStep(event.target.value)}
+                    onChange={(event) => {
+                      setSweepStep(event.target.value)
+                      saveTuneSettings({ sweepStep: event.target.value })
+                    }}
                   />
                 </div>
               )}
@@ -664,7 +700,10 @@ export function FileTuneModal({ file, onClose, onStarted }: FileTuneModalProps) 
                       type="number"
                       min={0}
                       value={clipStart}
-                      onChange={(event) => setClipStart(event.target.value)}
+                      onChange={(event) => {
+                        setClipStart(event.target.value)
+                        saveTuneSettings({ clipStart: event.target.value })
+                      }}
                     />
                   </label>
                   <label className="convert-dialog__label">
@@ -674,7 +713,10 @@ export function FileTuneModal({ file, onClose, onStarted }: FileTuneModalProps) 
                       min={1}
                       max={60}
                       value={clipLength}
-                      onChange={(event) => setClipLength(event.target.value)}
+                      onChange={(event) => {
+                        setClipLength(event.target.value)
+                        saveTuneSettings({ clipLength: event.target.value })
+                      }}
                     />
                   </label>
                 </div>

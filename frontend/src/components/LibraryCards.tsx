@@ -1,8 +1,8 @@
-import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Archive, File as FileIcon, Film, Folder, Image as ImageIcon, Info, SlidersHorizontal, Star, Trash2 } from 'lucide-react'
 import type { DirectoryEntry, FileEntry, VariantTag } from '../types/api'
 import { formatDuration, formatSize } from '../utils/format'
+import { useRetryingImage } from '../hooks/useRetryingImage'
 import { fileCollageUrl, fileGifUrl, folderGifUrl } from '../utils/previewUrl'
 import { TagBadge } from './TagBadge'
 import './LibraryView.css'
@@ -41,6 +41,8 @@ export function FolderCard({
   const showConversionDot = Boolean(status && !status.conversion_complete)
   const showPreviewDot = Boolean(status && !status.preview_complete)
   const showThumbnail = dir.has_folder_preview
+  const folderGif = useRetryingImage(folderGifUrl(dir))
+  const hasBody = Boolean(status || (dir.top_tags && dir.top_tags.length > 0))
 
   return (
     <div
@@ -59,9 +61,11 @@ export function FolderCard({
         <div className="library-card__thumb">
           {showThumbnail ? (
             <img
-              src={folderGifUrl(dir)}
+              src={folderGif.src}
               alt=""
               className="library-card__thumb-img"
+              loading="lazy"
+              onError={folderGif.onError}
             />
           ) : (
             <Folder size={28} />
@@ -115,36 +119,38 @@ export function FolderCard({
             )}
           </div>
         )}
-      </div>
-      <div className="library-card__body">
-        <div className="library-card__name" title={dir.name}>
-          {dir.name}
+        <div className="library-card__folder-label" title={dir.name}>
+          <span className="library-card__folder-label-text">{dir.name}</span>
         </div>
-        {status && (
-          <div className="library-card__meta">
-            {t('library.folderFileCount', { count: status.total_supported_files })} • {formatSize(status.total_size_bytes)}
-          </div>
-        )}
-        {status && status.top_variant_tags.length > 0 && (
-          <div className="library-card__tag-row">
-            {status.top_variant_tags.map((tag, index) => (
-              <VariantTagChip key={index} tag={tag} />
-            ))}
-          </div>
-        )}
-        {dir.top_tags && dir.top_tags.length > 0 && (
-          <div className="library-card__tag-row">
-            {dir.top_tags.map((tag) => (
-              <TagBadge
-                key={tag.tag_id}
-                displayName={tag.display_name}
-                color={tag.color}
-                title={`${tag.display_name} (${tag.usage_count})`}
-              />
-            ))}
-          </div>
-        )}
       </div>
+      {hasBody && (
+        <div className="library-card__body">
+          {status && (
+            <div className="library-card__meta">
+              {t('library.folderFileCount', { count: status.total_supported_files })} • {formatSize(status.total_size_bytes)}
+            </div>
+          )}
+          {status && status.top_variant_tags.length > 0 && (
+            <div className="library-card__tag-row">
+              {status.top_variant_tags.map((tag, index) => (
+                <VariantTagChip key={index} tag={tag} />
+              ))}
+            </div>
+          )}
+          {dir.top_tags && dir.top_tags.length > 0 && (
+            <div className="library-card__tag-row">
+              {dir.top_tags.map((tag) => (
+                <TagBadge
+                  key={tag.tag_id}
+                  displayName={tag.display_name}
+                  color={tag.color}
+                  title={`${tag.display_name} (${tag.usage_count})`}
+                />
+              ))}
+            </div>
+          )}
+        </div>
+      )}
     </div>
   )
 }
@@ -158,8 +164,12 @@ interface FileCardProps {
 
 export function FileCard({ file, onPlay, onInfo, onDelete }: FileCardProps) {
   const { t } = useTranslation()
-  const [gifFailed, setGifFailed] = useState(false)
-  const [imageFailed, setImageFailed] = useState(false)
+  // Each thumbnail source retries on its own before the card falls back to the
+  // next one (GIF -> static collage -> icon); see `useRetryingImage`.
+  const gif = useRetryingImage(fileGifUrl(file))
+  const collage = useRetryingImage(fileCollageUrl(file))
+  const image = useRetryingImage(`/api/files/${file.id}/stream`)
+  const thumb = gif.failed ? collage : gif
   const showConversionDot = file.is_video_supported && !file.converted_at
   const showPreviewDot = file.is_video_supported && !file.has_preview_asset
   const showThumbnail = file.is_video_supported && file.has_preview_asset
@@ -168,19 +178,21 @@ export function FileCard({ file, onPlay, onInfo, onDelete }: FileCardProps) {
     <div className="library-card">
       <div className="library-card__thumb-frame">
         <button type="button" className="library-card__thumb" aria-label={t('library.play')} title={t('library.play')} onClick={onPlay}>
-          {file.is_image_supported && !imageFailed ? (
+          {file.is_image_supported && !image.failed ? (
             <img
-              src={`/api/files/${file.id}/stream`}
+              src={image.src}
               alt=""
               className="library-card__thumb-img"
-              onError={() => setImageFailed(true)}
+              loading="lazy"
+              onError={image.onError}
             />
-          ) : showThumbnail ? (
+          ) : showThumbnail && !(gif.failed && collage.failed) ? (
             <img
-              src={gifFailed ? fileCollageUrl(file) : fileGifUrl(file)}
+              src={thumb.src}
               alt=""
               className="library-card__thumb-img"
-              onError={() => setGifFailed(true)}
+              loading="lazy"
+              onError={thumb.onError}
             />
           ) : file.is_video_supported ? (
             <Film size={28} />

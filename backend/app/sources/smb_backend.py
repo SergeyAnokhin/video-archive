@@ -52,6 +52,7 @@ from smbprotocol.exceptions import SMBException
 
 from app.sources import smb_stats, windows_unc
 from app.sources.entries import Entry, EntryStat
+from app.sources.errors import SourceBusyError, is_definitive_error
 
 _RETRYABLE = (SMBException, ConnectionError, TimeoutError, OSError)
 # 4 MiB (user request, chat 2026-07-25 -- slow preview generation on a
@@ -74,6 +75,13 @@ _CHUNK_SIZE = 4 * 1024 * 1024
 # only guards `smbclient`'s shared connection pool, not a specific share, so
 # splitting it per-host wouldn't actually stop two hosts' calls from racing
 # the same pool internals.
+#
+# `_smb_lock` is "lane 0". With `smb_pool_size` > 1 (Settings -> Source
+# access, off by default) extra lanes exist, each with its OWN lock and its
+# OWN `smbclient` connection cache (a separate TCP session), so operations on
+# different lanes really run in parallel without sharing a socket. At size 1
+# no extra lane exists and every call uses the default connection cache
+# exactly as before.
 _smb_lock = threading.Lock()
 
 # Separate, always-fast lock guarding *metadata about* `_smb_lock` (who's
@@ -92,6 +100,42 @@ _lock_description: str | None = None
 # never wake again -- see its docstring.
 _waiters_by_lock: dict[threading.Lock, int] = {}
 
+MAX_POOL_SIZE = 8
+_POLL_INTERVAL = 0.02
+
+
+class _Lane:
+    """One independent SMB connection slot. Lane 0 (`_LANE0`) has no lock or
+    cache of its own: it IS `_smb_lock` plus smbclient's default connection
+    cache, so default behavior is unchanged. Extra lanes own both."""
+
+    def __init__(self, extra: bool):
+        self.extra = extra
+        self.lock = threading.Lock() if extra else None
+        self.cache: dict | None = {} if extra else None
+        self.registered_hosts: set[str] = set()
+
+
+_LANE0 = _Lane(extra=False)
+# (host, port, username, hash(password)) of sessions this process registered on
+# the default connection cache; see `SMBBackend.__init__`.
+_registered_sessions: set[tuple] = set()
+_pool_size = 1
+_extra_lanes: list[_Lane] = []
+_busy_extra_lanes = 0
+
+
+def set_pool_size(size: int) -> None:
+    """Applies `source_io_settings.smb_pool_size`. Growing adds lanes lazily
+    (their connections are opened on first use); shrinking just stops handing
+    out the surplus lanes -- an operation already running on one finishes."""
+    global _pool_size
+    size = max(1, min(MAX_POOL_SIZE, int(size)))
+    with _state_lock:
+        while len(_extra_lanes) < size - 1:
+            _extra_lanes.append(_Lane(extra=True))
+        _pool_size = size
+
 
 def _note_waiter(lock: threading.Lock, delta: int) -> None:
     with _state_lock:
@@ -102,10 +146,55 @@ def _note_waiter(lock: threading.Lock, delta: int) -> None:
             _waiters_by_lock.pop(lock, None)
 
 
+def _acquire_lock(lock: threading.Lock, deadline: float | None) -> None:
+    _note_waiter(lock, 1)
+    try:
+        if deadline is None:
+            lock.acquire()
+        elif not lock.acquire(timeout=max(0.0, deadline - time.monotonic())):
+            raise SourceBusyError("Timed out waiting for a free SMB connection")
+    finally:
+        _note_waiter(lock, -1)
+
+
+def _acquire_any_lane(deadline: float | None) -> tuple[threading.Lock, _Lane]:
+    """Pool mode: take whichever lane is free first (lane 0 preferred),
+    polling until `deadline`. Polling rather than a condition variable keeps
+    the lane-0 lock exactly the plain `threading.Lock` the rest of this
+    module (and its status reporting) already assumes."""
+    waiting_on: threading.Lock | None = None
+    try:
+        while True:
+            with _state_lock:
+                lanes = [_LANE0, *_extra_lanes[: _pool_size - 1]]
+                lock0 = _smb_lock
+            for lane in lanes:
+                lock = lane.lock if lane.extra else lock0
+                if lock.acquire(blocking=False):
+                    return lock, lane
+            if waiting_on is None:
+                waiting_on = lock0
+                _note_waiter(waiting_on, 1)
+            if deadline is not None and time.monotonic() >= deadline:
+                raise SourceBusyError("Timed out waiting for a free SMB connection")
+            time.sleep(_POLL_INTERVAL)
+    finally:
+        if waiting_on is not None:
+            _note_waiter(waiting_on, -1)
+
+
 @contextmanager
-def _locked(description: str):
-    """Acquires the current `_smb_lock` while recording why, for
-    `get_lock_status()`.
+def _locked(description: str, *, wait_timeout: float | None = None, lane: _Lane | None = None):
+    """Acquires a lane (by default the current `_smb_lock`, or any free lane
+    in pool mode) while recording why, for `get_lock_status()`. Yields the
+    lane so the caller can address that lane's own connection cache.
+
+    `wait_timeout` (seconds) bounds only the *wait*: an interactive caller (a
+    preview image the browser is waiting for) raises `SourceBusyError` instead
+    of parking a request thread behind, say, a multi-minute conversion
+    download. `None` (every job) waits as long as it takes, as before. `lane`
+    re-takes a specific lane -- a stream's file handle belongs to one
+    connection, so its later chunk reads must run on that same lane.
 
     Note the limit of `force_release_lock()`: it swaps in a new lock, so
     callers arriving *afterwards* proceed immediately, but a thread already
@@ -114,30 +203,37 @@ def _locked(description: str):
     are reported as `orphaned_waiters` rather than being silently invisible
     (user-reported: a convert job stayed wedged while the Settings indicator
     read "not held", because a release had already cleared the metadata)."""
-    global _lock_held_since, _lock_description
-    lock = _smb_lock
-    _note_waiter(lock, 1)
-    try:
-        lock.acquire()
-    finally:
-        _note_waiter(lock, -1)
+    global _lock_held_since, _lock_description, _busy_extra_lanes
+    deadline = None if wait_timeout is None else time.monotonic() + wait_timeout
+    if lane is None and _pool_size > 1:
+        lock, chosen = _acquire_any_lane(deadline)
+    else:
+        chosen = lane if lane is not None else _LANE0
+        lock = chosen.lock if chosen.extra else _smb_lock
+        _acquire_lock(lock, deadline)
     try:
         with _state_lock:
+            if chosen.extra:
+                if chosen in _extra_lanes:  # a retired (force-released) lane isn't counted
+                    _busy_extra_lanes += 1
             # Same `is` guard as the clear below: a caller that finally won a
             # lock a release has already retired is not the current lock's
             # holder, and must not report itself as one.
-            if _smb_lock is lock:
+            elif _smb_lock is lock:
                 _lock_held_since = time.monotonic()
                 _lock_description = description
         try:
-            yield
+            yield chosen
         finally:
             with _state_lock:
+                if chosen.extra:
+                    if chosen in _extra_lanes:
+                        _busy_extra_lanes -= 1
                 # Only clear if nobody force-released (and thus already
                 # cleared/reassigned) while we were running -- otherwise a
                 # slow caller finishing after a force-release would wipe out
                 # a newer, unrelated holder's state.
-                if _smb_lock is lock:
+                elif _smb_lock is lock:
                     _lock_held_since = None
                     _lock_description = None
     finally:
@@ -152,13 +248,19 @@ def get_lock_status() -> dict:
     number while a big download is in flight). `orphaned_waiters` counts
     threads stranded on a lock a previous "release lock" retired: those are
     wedged for the life of the process and pressing the button again will not
-    help them, so a non-zero value means the backend needs a restart."""
+    help them, so a non-zero value means the backend needs a restart.
+
+    `pool_size`/`busy_lanes` describe the optional connection pool: `held`
+    and `seconds_held` are lane 0's, so the UI should only call the NAS
+    saturated when `busy_lanes >= pool_size`."""
     with _state_lock:
         held_since = _lock_held_since
         description = _lock_description
         current = _smb_lock
         waiters = _waiters_by_lock.get(current, 0)
         orphaned_waiters = sum(n for lock, n in _waiters_by_lock.items() if lock is not current)
+        pool_size = _pool_size
+        busy_lanes = _busy_extra_lanes + (1 if held_since is not None else 0)
     if held_since is None:
         return {
             "held": False,
@@ -167,6 +269,8 @@ def get_lock_status() -> dict:
             "description": None,
             "waiters": waiters,
             "orphaned_waiters": orphaned_waiters,
+            "pool_size": pool_size,
+            "busy_lanes": busy_lanes,
         }
     seconds_held = time.monotonic() - held_since
     held_since_iso = (datetime.now(timezone.utc) - timedelta(seconds=seconds_held)).isoformat()
@@ -177,6 +281,8 @@ def get_lock_status() -> dict:
         "description": description,
         "waiters": waiters,
         "orphaned_waiters": orphaned_waiters,
+        "pool_size": pool_size,
+        "busy_lanes": busy_lanes,
     }
 
 
@@ -188,12 +294,14 @@ def force_release_lock() -> None:
     blocking socket call -- but that thread is now abandoned rather than
     blocking the rest of the process. Threads that were already *waiting* on
     the old lock stay stuck with it; `get_lock_status()` reports them as
-    `orphaned_waiters`."""
-    global _smb_lock, _lock_held_since, _lock_description
+    `orphaned_waiters`. Extra pool lanes are replaced the same way."""
+    global _smb_lock, _lock_held_since, _lock_description, _busy_extra_lanes
     with _state_lock:
         _smb_lock = threading.Lock()
         _lock_held_since = None
         _lock_description = None
+        _busy_extra_lanes = 0
+        _extra_lanes[:] = [_Lane(extra=True) for _ in _extra_lanes]
 
 
 def _copy_and_count(src, dst) -> None:
@@ -251,11 +359,23 @@ class SMBBackend:
         # caches one connection per host process-wide, so an unsynchronized
         # `register_session()` here can race a concurrent request's SMB
         # traffic on that shared socket (see `_smb_lock` above).
-        with _locked(f"{host}: register_session"):
-            self._register_session()
+        #
+        # Skipped when this process already registered the very same session
+        # (host/port/credentials): every preview request builds a backend, and
+        # re-registering meant queueing on the lock behind whatever was running
+        # (a multi-minute download) before the request could even start. The
+        # retry path in `_call_on_lane()` re-registers whenever a call fails.
+        key = (host, self.port, username, hash(password))
+        if key not in _registered_sessions:
+            with _locked(f"{host}: register_session"):
+                self._register_session()
+            _registered_sessions.add(key)
 
-    def _register_session(self) -> None:
-        smbclient.register_session(self.host, username=self.username, password=self.password, port=self.port)
+    def _register_session(self, lane: _Lane | None = None) -> None:
+        extra = {"connection_cache": lane.cache} if lane is not None and lane.cache is not None else {}
+        smbclient.register_session(self.host, username=self.username, password=self.password, port=self.port, **extra)
+        if lane is not None:
+            lane.registered_hosts.add(self.host)
 
     def root_name(self) -> str:
         if self.share_subpath:
@@ -267,20 +387,39 @@ class SMBBackend:
         tail = "\\".join(p.strip("/\\").replace("/", "\\") for p in parts)
         return f"\\\\{self.host}\\{tail}"
 
-    def _with_retry(self, func, *args, **kwargs):
-        description = f"{self.host}: {getattr(func, '__name__', 'smb_operation')}"
-        with _locked(description):
-            try:
-                return func(*args, **kwargs)
-            except _RETRYABLE:
+    def _call_on_lane(self, lane: _Lane, func, *args, **kwargs):
+        """Runs `func` on the connection belonging to `lane` (the caller
+        already holds that lane), reconnecting and retrying once on a
+        connection-level failure. A *definitive* failure (file not found,
+        access denied...) is re-raised as is: it says nothing about the
+        connection, and the reset below would tear down the shared session
+        under every other in-flight operation (observed: one missing file
+        turned a whole page of previews into 404s)."""
+        if lane.cache is not None:
+            if self.host not in lane.registered_hosts:
+                self._register_session(lane)
+            kwargs = {**kwargs, "connection_cache": lane.cache}
+        try:
+            return func(*args, **kwargs)
+        except _RETRYABLE as exc:
+            if is_definitive_error(exc):
+                raise
+            if lane.cache is None:
                 smbclient.reset_connection_cache()
-                self._register_session()
-                return func(*args, **kwargs)
+            else:
+                smbclient.reset_connection_cache(connection_cache=lane.cache)
+            self._register_session(lane)
+            return func(*args, **kwargs)
+
+    def _with_retry(self, func, *args, _wait_timeout: float | None = None, **kwargs):
+        description = f"{self.host}: {getattr(func, '__name__', 'smb_operation')}"
+        with _locked(description, wait_timeout=_wait_timeout) as lane:
+            return self._call_on_lane(lane, func, *args, **kwargs)
 
     def scandir(self, rel_dir: str) -> list[Entry]:
-        def _do() -> list[Entry]:
+        def _do(**kw) -> list[Entry]:
             entries: list[Entry] = []
-            for e in smbclient.scandir(self._unc(rel_dir)):
+            for e in smbclient.scandir(self._unc(rel_dir), **kw):
                 if e.is_dir():
                     entries.append(Entry(name=e.name, is_dir=True, stat=None))
                 else:
@@ -336,9 +475,9 @@ class SMBBackend:
         tmp_dir = Path(tempfile.mkdtemp(prefix="va_smb_"))
         local_path = tmp_dir / PureWindowsPath(rel_path).name
         try:
-            def _download() -> None:
+            def _download(**kw) -> None:
                 with smbclient.open_file(
-                    self._unc(rel_path), mode="rb", share_access="rwd"
+                    self._unc(rel_path), mode="rb", share_access="rwd", **kw
                 ) as remote_f, open(local_path, "wb") as local_f:
                     _copy_and_count(remote_f, local_f)
 
@@ -365,15 +504,15 @@ class SMBBackend:
             except OSError:
                 windows_unc.report_failure(self.host, self.username)
 
-        def _upload() -> None:
+        def _upload(**kw) -> None:
             # Unlike a same-volume local move, the destination's parent
             # directory chain (e.g. `.video-archive/backups/`) may not exist
             # yet on the share -- smbclient.open_file() doesn't create it.
             parent = PureWindowsPath(dest_rel_path).parent
             if str(parent) not in ("", "."):
-                smbclient.makedirs(self._unc(str(parent)), exist_ok=True)
+                smbclient.makedirs(self._unc(str(parent)), exist_ok=True, **kw)
             with open(local_path, "rb") as local_f, smbclient.open_file(
-                self._unc(dest_rel_path), mode="wb", share_access="rwd"
+                self._unc(dest_rel_path), mode="wb", share_access="rwd", **kw
             ) as remote_f:
                 _copy_and_count(local_f, remote_f)
 
@@ -409,20 +548,28 @@ class SMBBackend:
     def remote_rmdir(self, rel_path: str) -> None:
         self._with_retry(smbclient.rmdir, self._unc(rel_path))
 
-    def read_bytes(self, rel_path: str) -> bytes:
-        def _read() -> bytes:
-            with smbclient.open_file(self._unc(rel_path), mode="rb", share_access="rwd") as f:
+    def read_bytes(self, rel_path: str, *, wait_timeout: float | None = None) -> bytes:
+        def _read(**kwargs) -> bytes:
+            with smbclient.open_file(self._unc(rel_path), mode="rb", share_access="rwd", **kwargs) as f:
                 return f.read()
 
-        data = self._with_retry(_read)
+        data = self._with_retry(_read, _wait_timeout=wait_timeout)
         smb_stats.add_bytes_transferred(len(data))
         return data
 
-    def open_range(self, rel_path: str, start: int = 0, end: int | None = None) -> Iterator[bytes]:
-        def _open():
-            return smbclient.open_file(self._unc(rel_path), mode="rb", share_access="rwd")
-
-        f = self._with_retry(_open)
+    def open_range(
+        self, rel_path: str, start: int = 0, end: int | None = None, *, wait_timeout: float | None = None
+    ) -> Iterator[bytes]:
+        description = f"{self.host}: read_range"
+        with _locked(description, wait_timeout=wait_timeout) as lane:
+            f = self._call_on_lane(
+                lane, smbclient.open_file, self._unc(rel_path), mode="rb", share_access="rwd"
+            )
+        # Only the *open* is serialized. The chunk reads below deliberately
+        # run outside any lane: holding one for the whole stream would let a
+        # slow browser block every other request, and re-taking it per chunk
+        # would stall playback for the full length of any conversion download
+        # (which holds lane 0 for the whole transfer).
         try:
             size = f.seek(0, 2)
             real_end = size - 1 if end is None else min(end, size - 1)

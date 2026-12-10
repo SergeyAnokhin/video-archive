@@ -148,6 +148,10 @@ export interface SmbLockStatus {
    * reach them, only a backend restart can.
    */
   orphaned_waiters: number
+  /** Configured number of parallel SMB connections (1 = single shared one). */
+  pool_size?: number
+  /** Connections busy right now; the NAS is saturated only at `busy_lanes >= pool_size`. */
+  busy_lanes?: number
 }
 
 export interface PreviewCacheStats {
@@ -543,6 +547,16 @@ export interface PerformanceSettings {
   parallel_workers: number
   convert_workers: number
   eta_window_minutes: number
+  updated_at: string
+}
+
+export interface SourceIoSettings {
+  smb_pool_size: number
+  preview_cache_enabled: boolean
+  preview_cache_max_mb: number
+  preview_cache_max_age_days: number
+  cache_dir: string
+  cache_stats: { entries: number; bytes: number }
   updated_at: string
 }
 
