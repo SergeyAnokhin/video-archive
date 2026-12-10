@@ -34,6 +34,7 @@ def compute_directory_status(conn, source_id: str, relative_path: str) -> dict:
             FROM files
             WHERE source_id = :sid AND (is_video_supported = 1 OR is_image_supported = 1) {clause}
               AND file_name NOT LIKE '%.original.%' AND file_name NOT LIKE '%.variant-%'
+              AND file_name NOT LIKE 'tune-preview\\_%' ESCAPE '\\'
             """
         ),
         params,

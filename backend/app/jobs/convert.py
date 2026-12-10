@@ -178,9 +178,14 @@ def _probe_params(probe: dict | None) -> dict:
 
 def _encode_and_validate(
     engine, job_id: str, file_id: str, item_id: str, source_path: Path, temp_path: Path, params: dict,
-    *, min_size_reduction_percent: float | None = None,
+    *, min_size_reduction_percent: float | None = None, clip: tuple[float, float] | None = None,
 ) -> dict:
-    """Returns `{"duration", "source_size", "output_size", "source_probe",
+    """`clip=(start, duration)` (tuning preview fragments) encodes only that
+    stretch of the source; progress and the returned `duration` then refer to
+    the clip, and a `start` at or past the source's end raises
+    `ConversionError`.
+
+    Returns `{"duration", "source_size", "output_size", "source_probe",
     "output_probe"}`: the source's duration in seconds (from the ffprobe call
     this already performs for max-dimension resolution), so callers can
     persist it without a second probe (re-encoding does not change a video's
@@ -215,6 +220,16 @@ def _encode_and_validate(
     source_info = conversion.probe_media(source_path)
     source_size = source_path.stat().st_size
     max_dim = conversion.effective_max_dimension(source_info, params["max_dimension"])
+
+    clip_start, clip_duration = clip if clip else (None, None)
+    clip_length: float | None = None
+    if clip:
+        source_duration = source_info.get("duration") if source_info else None
+        if source_duration is not None and clip_start >= source_duration:
+            raise ConversionError(
+                f"Clip start {clip_start:g}s is past the end of the source ({source_duration:.1f}s)."
+            )
+        clip_length = clip_duration if source_duration is None else min(clip_duration, source_duration - clip_start)
 
     # Upfront availability gate (user's requested hardware_accel may not have
     # a mapping for this codec, or the cached startup probe -- app/hardware_accel.py
@@ -251,6 +266,8 @@ def _encode_and_validate(
         extra_encoder_args=params["extra_encoder_args"],
         hardware_accel=effective_hw,
         preset=params["preset"],
+        clip_start=clip_start,
+        clip_duration=clip_duration,
     )
     progress(f"Probed source in {time.monotonic() - t0:.2f}s")
     # Source resolution/size up front (user request): so the log identifies
@@ -297,7 +314,7 @@ def _encode_and_validate(
 
     t0 = time.monotonic()
     progress(f"Encoding with ffmpeg (codec={params['video_codec']}, crf={params['crf']})")
-    duration = source_info.get("duration") if source_info else None
+    duration = clip_length if clip else (source_info.get("duration") if source_info else None)
     timeout = conversion_settings.get_settings(engine)["ffmpeg_timeout_seconds"]
     # Tripped only if this attempt's hardware decode crashes ffmpeg outright
     # (vs. failing cleanly) -- flagged via a mutable cell instead of reading
@@ -345,6 +362,8 @@ def _encode_and_validate(
             hardware_accel="off",
             decode_hw=False,
             preset=params["preset"],
+            clip_start=clip_start,
+            clip_duration=clip_duration,
         )
         progress(f"ffmpeg command (software fallback): {_format_command_for_log(args)}")
         ok, error = conversion.run_ffmpeg(
@@ -580,41 +599,27 @@ def _replace_test_mode(
     }
 
 
-def _create_variant(
-    engine, job_id: str, item_id: str, access: SourceAccess, old_path: Path, file_row, profile: dict,
-    overrides: dict,
-) -> dict:
-    directory = old_path.parent
-    stem = old_path.stem
-    params = _effective_params(profile, overrides)
-    suffix = conversion.encode_variant_suffix(profile, overrides)
+def _upsert_output_file_row(
+    engine, file_row, rel: str, name: str, ext: str, stat, has_preview: bool, duration: float | None,
+    output_probe: dict | None,
+) -> str:
+    """Inserts (or, when the path already has a row, updates in place) the
+    `files` row of a freshly committed variant / tuning-preview clip next to
+    `file_row`, and returns its id.
 
-    temp_path = _temp_output_path(directory, stem, params["container"])
-    encode_result = _encode_and_validate(engine, job_id, file_row.id, item_id, old_path, temp_path, params)
-    duration_seconds = encode_result["duration"]
-
-    variant_name = f"{stem}.variant-{suffix}.{params['container']}"
-    variant_rel = sibling_relative_path(file_row.relative_path, variant_name)
-    access.commit_new_file(temp_path, variant_rel)
-
-    stat = access.stat_rel(variant_rel)
+    A row with this exact path may already exist -- e.g. re-running a sweep
+    with a combination an earlier sweep already produced. `commit_new_file()`
+    overwrote the file on disk unconditionally, so the DB side must follow the
+    same overwrite-in-place semantics (UPDATE) instead of blindly INSERTing a
+    second row for the same `(source_id, relative_path)`, which violates that
+    pair's UNIQUE constraint."""
     now = _now()
-    has_preview = _has_preview(access, file_row.relative_path, stem)
-
     with engine.begin() as conn:
-        # A variant with this exact suffix may already have a `files` row --
-        # e.g. re-running a tuning sweep with a combination (dimension+crf)
-        # that an earlier sweep already produced for this source file.
-        # `commit_new_file()` above already overwrote the file on disk
-        # unconditionally, so the DB side must follow the same
-        # overwrite-in-place semantics (UPDATE) instead of blindly INSERTing
-        # a second row for the same `(source_id, relative_path)`, which
-        # violates that pair's UNIQUE constraint.
         existing = conn.execute(
             text("SELECT id FROM files WHERE source_id = :sid AND relative_path = :rel"),
-            {"sid": file_row.source_id, "rel": variant_rel},
+            {"sid": file_row.source_id, "rel": rel},
         ).fetchone()
-        variant_id = existing.id if existing is not None else str(uuid.uuid4())
+        output_id = existing.id if existing is not None else str(uuid.uuid4())
         if existing is not None:
             conn.execute(
                 text(
@@ -633,10 +638,10 @@ def _create_variant(
                     "id": existing.id,
                     "size": stat.size,
                     "modified_at": stat.modified_at,
-                    "duration": duration_seconds,
+                    "duration": duration,
                     "has_preview": has_preview,
                     "now": now,
-                    **_probe_params(encode_result["output_probe"]),
+                    **_probe_params(output_probe),
                 },
             )
         else:
@@ -658,20 +663,47 @@ def _create_variant(
                     """
                 ),
                 {
-                    "id": variant_id,
+                    "id": output_id,
                     "sid": file_row.source_id,
                     "dir_id": file_row.directory_id,
-                    "rel": variant_rel,
-                    "file_name": variant_name,
-                    "ext": params["container"],
+                    "rel": rel,
+                    "file_name": name,
+                    "ext": ext,
                     "size": stat.size,
                     "modified_at": stat.modified_at,
-                    "duration": duration_seconds,
+                    "duration": duration,
                     "has_preview": has_preview,
                     "now": now,
-                    **_probe_params(encode_result["output_probe"]),
+                    **_probe_params(output_probe),
                 },
             )
+    return output_id
+
+
+def _create_variant(
+    engine, job_id: str, item_id: str, access: SourceAccess, old_path: Path, file_row, profile: dict,
+    overrides: dict,
+) -> dict:
+    directory = old_path.parent
+    stem = old_path.stem
+    params = _effective_params(profile, overrides)
+    suffix = conversion.encode_variant_suffix(profile, overrides)
+
+    temp_path = _temp_output_path(directory, stem, params["container"])
+    encode_result = _encode_and_validate(engine, job_id, file_row.id, item_id, old_path, temp_path, params)
+    duration_seconds = encode_result["duration"]
+
+    variant_name = f"{stem}.variant-{suffix}.{params['container']}"
+    variant_rel = sibling_relative_path(file_row.relative_path, variant_name)
+    access.commit_new_file(temp_path, variant_rel)
+
+    stat = access.stat_rel(variant_rel)
+    has_preview = _has_preview(access, file_row.relative_path, stem)
+
+    variant_id = _upsert_output_file_row(
+        engine, file_row, variant_rel, variant_name, params["container"], stat, has_preview,
+        duration_seconds, encode_result["output_probe"],
+    )
 
     # Every tuning-produced file carries its effective encode parameters as
     # ordinary removable tags (user request): codec and CRF always, the

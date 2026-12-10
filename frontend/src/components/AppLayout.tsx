@@ -2,7 +2,7 @@ import { Settings } from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { TopBar } from './TopBar'
-import { SettingsModal } from './SettingsModal'
+import { SettingsModal, type TabId } from './SettingsModal'
 import { JobsModal } from './JobsModal'
 import { DirectoryTree } from './DirectoryTree'
 import { LibraryView } from './LibraryView'
@@ -16,6 +16,7 @@ export function AppLayout() {
   const { source, loading } = useSource()
   const [navOpen, setNavOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const [settingsTab, setSettingsTab] = useState<TabId>('source')
   const [jobsOpen, setJobsOpen] = useState(false)
   const [selectedPath, setSelectedPath] = useState('')
   const [activeSearch, setActiveSearch] = useState<ActiveSearch | null>(null)
@@ -29,7 +30,14 @@ export function AppLayout() {
     <div className="app-shell">
       <TopBar
         onMenuToggle={() => setNavOpen((open) => !open)}
-        onSettingsToggle={() => setSettingsOpen((open) => !open)}
+        onSettingsToggle={() => {
+          setSettingsTab('source')
+          setSettingsOpen((open) => !open)
+        }}
+        onLeftoversClick={() => {
+          setSettingsTab('backup')
+          setSettingsOpen(true)
+        }}
         onJobsToggle={() => setJobsOpen((open) => !open)}
         activeSearch={activeSearch}
         onSearch={setActiveSearch}
@@ -80,7 +88,7 @@ export function AppLayout() {
         </main>
       </div>
 
-      {settingsOpen && <SettingsModal onClose={() => setSettingsOpen(false)} />}
+      {settingsOpen && <SettingsModal key={settingsTab} initialTab={settingsTab} onClose={() => setSettingsOpen(false)} />}
       {jobsOpen && (
         <JobsModal onClose={() => setJobsOpen(false)} onNavigate={handleSelectPath} />
       )}

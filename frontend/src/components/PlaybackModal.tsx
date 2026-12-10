@@ -243,6 +243,9 @@ export function PlaybackModal({
           className="playback-overlay__video"
           controls
           autoPlay
+          // Always start silent (user request); `muted` also keeps autoplay
+          // allowed by browser policy. The user can unmute per video.
+          muted
           onClick={(event) => event.stopPropagation()}
         >
           <source src={info.stream_url} />

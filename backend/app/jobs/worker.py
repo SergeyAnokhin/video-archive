@@ -1,10 +1,10 @@
 """Concurrency-lane job worker (Job Model "Concurrency Model", extended
 post-V1 by user request for pause/resume + limited parallelism).
 
-Two independent lanes run concurrently, each behaving like the original
+Three independent lanes run concurrently, each behaving like the original
 single sequential worker (poll for the oldest queued job among its own set
-of job types, run it to completion, repeat) so at most one CPU-bound job and
-one network-bound job run at the same time:
+of job types, run it to completion, repeat) so at most one CPU-bound job, one
+network-bound job and one interactive tuning-preview job run at the same time:
 
 - the CPU lane: rescan/rescan_with_media_info/convert/preview/cleanup/
   migrate_legacy_previews/optimize_db/backup/restore --
@@ -13,6 +13,8 @@ one network-bound job run at the same time:
 - the network lane: tag -- calls out to an external AI provider API, so it
   doesn't compete with the CPU lane for local resources and can run
   alongside it.
+- the interactive lane: tune_preview -- short clips for the tuning window,
+  kept off the CPU lane so they don't wait behind a bulk conversion.
 
 Pausing a running job frees its lane immediately once the handler notices
 the request between items (see `service.check_stop_requested` call sites in
@@ -55,6 +57,7 @@ from app.jobs.rescan import run_rescan_job
 from app.jobs.restore import run_restore_job
 from app.jobs.split_by_date import run_split_by_date_job
 from app.jobs.tag import run_tag_job
+from app.jobs.tune_preview import run_tune_preview_job
 
 _POLL_INTERVAL_SECONDS = 0.3
 _RETENTION_INTERVAL_SECONDS = 60.0
@@ -72,10 +75,15 @@ _HANDLERS = {
     "backup": run_backup_job,
     "restore": run_restore_job,
     "split_by_date": run_split_by_date_job,
+    "tune_preview": run_tune_preview_job,
 }
 
 _NETWORK_JOB_TYPES = frozenset({"tag"})
-_CPU_JOB_TYPES = frozenset(_HANDLERS) - _NETWORK_JOB_TYPES
+# Tuning-window preview clips: someone is staring at the window waiting for
+# them, so they get their own lane instead of queueing behind a long
+# directory-wide conversion on the CPU lane (they then share the CPU with it).
+_INTERACTIVE_JOB_TYPES = frozenset({"tune_preview"})
+_CPU_JOB_TYPES = frozenset(_HANDLERS) - _NETWORK_JOB_TYPES - _INTERACTIVE_JOB_TYPES
 
 
 class _Lane:
@@ -192,6 +200,7 @@ class JobWorker:
         self._lanes = [
             _Lane("cpu", _CPU_JOB_TYPES, run_retention=True),
             _Lane("network", _NETWORK_JOB_TYPES, run_retention=False),
+            _Lane("interactive", _INTERACTIVE_JOB_TYPES, run_retention=False),
         ]
 
     def start(self) -> None:

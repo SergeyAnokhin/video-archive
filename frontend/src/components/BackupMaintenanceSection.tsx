@@ -3,7 +3,9 @@ import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useJobs } from '../context/JobsContext'
 import { api, tryApi } from '../api/client'
+import { useTuneLeftovers } from '../hooks/useTuneLeftovers'
 import type { BackupSettings, BackupSummary } from '../types/api'
+import { formatSize } from '../utils/format'
 
 function postJob(url: string, body?: unknown): Promise<{ id: string }> {
   return api<{ id: string }>(url, { method: 'POST', body })
@@ -22,6 +24,19 @@ export function BackupMaintenanceSection() {
   const [error, setError] = useState<string | null>(null)
   const [maintenanceBusy, setMaintenanceBusy] = useState<string | null>(null)
   const [maintenanceMessage, setMaintenanceMessage] = useState<string | null>(null)
+  const { leftovers, refresh: refreshLeftovers } = useTuneLeftovers()
+  const [deletingLeftovers, setDeletingLeftovers] = useState(false)
+
+  async function deleteLeftovers() {
+    setDeletingLeftovers(true)
+    try {
+      await tryApi('/api/tune-previews/leftovers/delete', { method: 'POST' })
+      await refreshLeftovers()
+      window.dispatchEvent(new Event('tune-previews-changed'))
+    } finally {
+      setDeletingLeftovers(false)
+    }
+  }
 
   async function loadBackups() {
     setLoadingBackups(true)
@@ -245,6 +260,30 @@ export function BackupMaintenanceSection() {
         </button>
       </div>
       {maintenanceMessage && <p className="settings-modal__hint">{maintenanceMessage}</p>}
+
+      {leftovers && leftovers.count > 0 && (
+        <>
+          <h4 className="settings-modal__section-title">{t('tunePreview.leftoversTitle')}</h4>
+          <p className="settings-modal__hint">
+            {t('tunePreview.leftoversText', { count: leftovers.count, size: formatSize(leftovers.total_bytes) })}
+          </p>
+          <ul className="settings-modal__hint">
+            {leftovers.sample.map((path) => (
+              <li key={path}>{path}</li>
+            ))}
+          </ul>
+          <div className="settings-modal__actions">
+            <button
+              type="button"
+              className="settings-modal__option"
+              onClick={() => void deleteLeftovers()}
+              disabled={deletingLeftovers}
+            >
+              <Trash2 size={14} /> {t('tunePreview.leftoversDelete')}
+            </button>
+          </div>
+        </>
+      )}
     </section>
   )
 }

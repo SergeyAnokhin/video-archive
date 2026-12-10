@@ -13,10 +13,19 @@ import json
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Query
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import text
 
-from app import batch_submissions, conversion_profiles, conversion_script, date_split, preview_layouts, provider_entries, tags as tags_service
+from app import (
+    batch_submissions,
+    conversion_profiles,
+    conversion_script,
+    date_split,
+    preview_layouts,
+    provider_entries,
+    tune_preview,
+)
+from app import tags as tags_service
 from app.db import get_engine
 from app.jobs import service
 from app.source_access import get_active_source_or_404
@@ -410,6 +419,68 @@ def convert_file(body: ConvertFileRequest):
             "variants": [v.model_dump(exclude_none=True) for v in body.variants] if body.variants else None,
         },
     )
+
+
+class TunePreviewRequest(BaseModel):
+    session_id: str
+    file_id: str
+    profile_id: str
+    variants: list[VariantOverride] = Field(min_length=1, max_length=8)
+    start_seconds: float = Field(default=10, ge=0)
+    duration_seconds: float = Field(default=10, ge=1, le=60)
+
+
+@router.post("/jobs/tune-preview")
+def tune_preview_job(body: TunePreviewRequest):
+    """Tuning window "preview fragments" mode: one short encoded clip per
+    variant (`app/jobs/tune_preview.py`), owned by a tuning session so closing
+    the window can delete them (`app/tune_preview.py`)."""
+    engine = get_engine()
+    if conversion_profiles.get_profile(engine, body.profile_id) is None:
+        raise _profile_not_found_error(body.profile_id)
+    if not tune_preview.session_exists(body.session_id):
+        raise HTTPException(
+            status_code=404,
+            detail={
+                "error": {
+                    "code": "tune_session_not_found",
+                    "message": f"Tuning session not found: {body.session_id}",
+                }
+            },
+        )
+
+    with engine.connect() as conn:
+        get_active_source_or_404(conn)
+        file_row = conn.execute(
+            text("SELECT id, is_video_supported FROM files WHERE id = :id"), {"id": body.file_id}
+        ).fetchone()
+    if file_row is None:
+        raise HTTPException(
+            status_code=404,
+            detail={"error": {"code": "file_not_found", "message": f"File not found: {body.file_id}"}},
+        )
+    if not file_row.is_video_supported:
+        raise HTTPException(
+            status_code=400,
+            detail={"error": {"code": "not_a_video", "message": "Only videos can be tuned."}},
+        )
+
+    job = service.create_job(
+        engine,
+        job_type="tune_preview",
+        scope_type="file",
+        scope_ref=body.file_id,
+        parameters={
+            "session_id": body.session_id,
+            "file_id": body.file_id,
+            "profile_id": body.profile_id,
+            "variants": [v.model_dump(exclude_none=True) for v in body.variants],
+            "start_seconds": body.start_seconds,
+            "duration_seconds": body.duration_seconds,
+        },
+    )
+    tune_preview.register_job(body.session_id, job["id"])
+    return job
 
 
 def _preset_not_found_error(preset_id: str) -> HTTPException:

@@ -273,3 +273,40 @@
     border-radius: 0;
   }
 }
+
+/* Tuning window, preview-fragments mode */
+.tune-mode {
+  display: flex;
+  gap: var(--space-2);
+  margin-bottom: var(--space-3);
+}
+
+.convert-dialog--tune-compare {
+  display: flex;
+  flex-direction: column;
+  width: min(1500px, 96vw);
+  max-height: 94vh;
+}
+
+.convert-dialog--tune-compare .convert-dialog__panel {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.convert-dialog-overlay--maximized {
+  padding: 0;
+}
+
+.convert-dialog--maximized {
+  width: 100vw;
+  height: 100vh;
+  max-width: none;
+  max-height: none;
+  border-radius: 0;
+}
+
+.tune-compare__settings-toggle {
+  margin: 0 0 var(--space-2);
+}

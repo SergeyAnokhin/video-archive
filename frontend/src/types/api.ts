@@ -263,6 +263,21 @@ export interface VariantOverride {
   preset?: string
 }
 
+// A short comparison clip of the tuning window (`tune-preview_*` file).
+export interface TunePreviewClip {
+  file_id: string
+  relative_path: string
+  file_name: string
+  size_bytes: number
+}
+
+// GET /api/tune-previews/leftovers: clips no live tuning window owns.
+export interface TunePreviewLeftovers {
+  count: number
+  total_bytes: number
+  sample: string[]
+}
+
 export interface FileMediaInfo {
   width: number | null
   height: number | null

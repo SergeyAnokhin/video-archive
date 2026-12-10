@@ -1,9 +1,11 @@
-import { Play, Save, SlidersHorizontal, Trash2, X } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { ChevronDown, ChevronUp, Play, Save, SlidersHorizontal, Trash2, X } from 'lucide-react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useConversionProfiles } from '../context/ConversionProfilesContext'
-import { api, tryApi } from '../api/client'
-import type { FileEntry, JobItem, VariantOverride } from '../types/api'
+import { api, ApiError, tryApi } from '../api/client'
+import type { FileEntry, FileMediaInfo, JobItem, TunePreviewClip, VariantOverride } from '../types/api'
+import { estimateFullSize, fragmentSeconds } from '../utils/sizeEstimate'
+import { TunePreviewCompare, type TuneTileData } from './TunePreviewCompare'
 import './ConvertDialog.css'
 
 interface FileTuneModalProps {
@@ -33,6 +35,20 @@ function rowToOverride(row: VariantRow): VariantOverride {
   if (row.codec) override.video_codec = row.codec
   if (row.preset) override.preset = row.preset
   return override
+}
+
+type TuneMode = 'preview' | 'full'
+
+const MAX_PREVIEW_VARIANTS = 8
+const DEFAULT_CLIP_START = 10
+const DEFAULT_CLIP_LENGTH = 10
+const TERMINAL_ITEM_STATUSES = ['completed', 'failed', 'cancelled', 'skipped']
+// The backend forgets a tuning session that nobody pinged for 10 minutes.
+const HEARTBEAT_MS = 60_000
+const POLL_MS = 1_500
+
+function sessionUrl(sessionId: string): string {
+  return `/api/tune-previews/sessions/${sessionId}`
 }
 
 const CODEC_OPTIONS = ['h265', 'h264', 'vp9', 'av1']
@@ -99,6 +115,28 @@ export function FileTuneModal({ file, onClose, onStarted }: FileTuneModalProps) 
   const [items, setItems] = useState<JobItem[]>([])
   const pollRef = useRef<number | null>(null)
 
+  // Preview-fragments mode (the default): short encoded clips compared in
+  // synced players instead of full variant files written to the library.
+  const hasDuration = (file.duration_seconds ?? 0) > 0
+  const [mode, setMode] = useState<TuneMode>('preview')
+  const [clipStart, setClipStart] = useState(
+    String(hasDuration && (file.duration_seconds as number) < DEFAULT_CLIP_START + DEFAULT_CLIP_LENGTH ? 0 : DEFAULT_CLIP_START),
+  )
+  const [clipLength, setClipLength] = useState(
+    String(hasDuration ? Math.min(DEFAULT_CLIP_LENGTH, Math.floor(file.duration_seconds as number)) || 1 : DEFAULT_CLIP_LENGTH),
+  )
+  const [previewJobId, setPreviewJobId] = useState<string | null>(null)
+  const [previewOverrides, setPreviewOverrides] = useState<VariantOverride[]>([])
+  const [previewRange, setPreviewRange] = useState({ start: 0, length: DEFAULT_CLIP_LENGTH })
+  const [previewItems, setPreviewItems] = useState<JobItem[]>([])
+  const [clips, setClips] = useState<TunePreviewClip[]>([])
+  const [previewActive, setPreviewActive] = useState(false)
+  const [settingsOpen, setSettingsOpen] = useState(true)
+  const [maximized, setMaximized] = useState(false)
+  const [sourceDuration, setSourceDuration] = useState<number | null>(file.duration_seconds ?? null)
+  const dialogRef = useRef<HTMLDivElement>(null)
+  const sessionRef = useRef<string | null>(null)
+
   useEffect(() => {
     if (profileId || loading) {
       return
@@ -128,6 +166,198 @@ export function FileTuneModal({ file, onClose, onStarted }: FileTuneModalProps) 
       }
     }
   }, [sweepJobId])
+
+  // Closing the window (or the tab) deletes the clips. `keepalive` lets the
+  // request outlive the page; whatever still slips through is reported as
+  // leftovers by the backend.
+  const closeSession = useCallback(() => {
+    const sessionId = sessionRef.current
+    if (!sessionId) return
+    sessionRef.current = null
+    void fetch(sessionUrl(sessionId), { method: 'DELETE', keepalive: true })
+      .catch(() => undefined)
+      .finally(() => window.dispatchEvent(new Event('tune-previews-changed')))
+  }, [])
+
+  useEffect(() => {
+    window.addEventListener('pagehide', closeSession)
+    return () => {
+      window.removeEventListener('pagehide', closeSession)
+      closeSession()
+    }
+  }, [closeSession])
+
+  useEffect(() => {
+    if (!previewJobId) {
+      return
+    }
+    let cancelled = false
+    async function poll() {
+      const sessionId = sessionRef.current
+      const [data, session] = await Promise.all([
+        tryApi<{ items: JobItem[] }>(`/api/jobs/${previewJobId}/items`),
+        sessionId ? tryApi<{ clips: TunePreviewClip[] }>(sessionUrl(sessionId)) : Promise.resolve(null),
+      ])
+      if (cancelled) {
+        return
+      }
+      if (session) {
+        setClips(session.clips)
+      }
+      if (data) {
+        setPreviewItems(data.items)
+        const allDone =
+          data.items.length === previewOverrides.length &&
+          data.items.every((item) => TERMINAL_ITEM_STATUSES.includes(item.status))
+        setPreviewActive(!allDone)
+      }
+    }
+    void poll()
+    const timer = window.setInterval(() => void poll(), previewActive ? POLL_MS : HEARTBEAT_MS)
+    return () => {
+      cancelled = true
+      window.clearInterval(timer)
+    }
+  }, [previewJobId, previewActive, previewOverrides.length])
+
+  useEffect(() => {
+    function onFullscreenChange() {
+      if (!document.fullscreenElement) {
+        setMaximized(false)
+      }
+    }
+    document.addEventListener('fullscreenchange', onFullscreenChange)
+    return () => document.removeEventListener('fullscreenchange', onFullscreenChange)
+  }, [])
+
+  function toggleMaximized() {
+    if (maximized) {
+      setMaximized(false)
+      if (document.fullscreenElement) {
+        void document.exitFullscreen().catch(() => undefined)
+      }
+      return
+    }
+    setMaximized(true)
+    void dialogRef.current?.requestFullscreen?.().catch(() => undefined)
+  }
+
+  async function createSession(): Promise<string> {
+    const created = await api<{ session_id: string }>('/api/tune-previews/sessions', {
+      method: 'POST',
+      body: { file_id: file.id },
+    })
+    sessionRef.current = created.session_id
+    return created.session_id
+  }
+
+  async function handleStartPreview() {
+    const start = Number(clipStart)
+    const length = Number(clipLength)
+    if (!Number.isFinite(start) || start < 0 || !Number.isFinite(length) || length < 1 || length > 60) {
+      setError(t('tunePreview.invalidRange'))
+      return
+    }
+    if (rows.length > MAX_PREVIEW_VARIANTS) {
+      setError(t('tunePreview.tooMany', { max: MAX_PREVIEW_VARIANTS }))
+      return
+    }
+    setStarting(true)
+    setError(null)
+    try {
+      // A new run replaces the previous clips: closing the old session
+      // cancels its job and deletes its files first.
+      const previous = sessionRef.current
+      if (previous) {
+        sessionRef.current = null
+        await tryApi(sessionUrl(previous), { method: 'DELETE' })
+        window.dispatchEvent(new Event('tune-previews-changed'))
+      }
+      const overrides = rows.map(rowToOverride)
+      const body = (sessionId: string) => ({
+        session_id: sessionId,
+        file_id: file.id,
+        profile_id: profileId,
+        variants: overrides,
+        start_seconds: start,
+        duration_seconds: length,
+      })
+      const job = await api<{ id: string }>('/api/jobs/tune-preview', {
+        method: 'POST',
+        body: body(await createSession()),
+      })
+      onStarted()
+      setPreviewOverrides(overrides)
+      setPreviewRange({ start, length })
+      setPreviewItems([])
+      setClips([])
+      setPreviewActive(true)
+      setPreviewJobId(job.id)
+      setSettingsOpen(false)
+      if (!sourceDuration) {
+        void tryApi<FileMediaInfo>(`/api/files/${file.id}/media-info`).then((info) =>
+          setSourceDuration(info?.duration ?? null),
+        )
+      }
+    } catch (err) {
+      setError(err instanceof ApiError || err instanceof Error ? err.message : String(err))
+    } finally {
+      setStarting(false)
+    }
+  }
+
+  function describeOverride(override: VariantOverride): string {
+    const parts: string[] = []
+    if (override.max_dimension) parts.push(`${override.max_dimension}px`)
+    if (override.crf !== undefined) parts.push(`CRF ${override.crf}`)
+    if (override.video_codec) parts.push(override.video_codec.toUpperCase())
+    if (override.preset) parts.push(t(PRESET_LABEL_KEY[override.preset]))
+    return parts.join(' · ')
+  }
+
+  function buildTiles(): TuneTileData[] {
+    const original: TuneTileData = {
+      key: 'original',
+      title: t('tunePreview.original'),
+      src: `/api/files/${file.id}/stream`,
+      offset: previewRange.start,
+      state: 'ready',
+      progress: null,
+      message: null,
+      sizeBytes: file.size_bytes,
+      sizeIsEstimate: false,
+      sizeRatio: null,
+      isOriginal: true,
+    }
+    const variantTiles = previewOverrides.map((override, index): TuneTileData => {
+      const item = previewItems[index]
+      const clip = item?.output_ref ? clips.find((candidate) => candidate.relative_path === item.output_ref) : undefined
+      let state: TuneTileData['state'] = 'pending'
+      if (item?.status === 'running') state = 'encoding'
+      else if (item?.status === 'completed') state = clip ? 'ready' : 'encoding'
+      else if (item && TERMINAL_ITEM_STATUSES.includes(item.status)) state = 'failed'
+      // Whole-file size at these parameters, extrapolated from the fragment.
+      const estimate = estimateFullSize(
+        clip?.size_bytes ?? null,
+        fragmentSeconds(previewRange.start, previewRange.length, sourceDuration),
+        sourceDuration,
+      )
+      return {
+        key: `variant-${index}`,
+        title: describeOverride(override) || t('tunePreview.baseProfile'),
+        src: state === 'ready' && clip ? `/api/files/${clip.file_id}/stream` : null,
+        offset: 0,
+        state,
+        progress: item?.progress_pct ?? null,
+        message: item?.message ?? null,
+        sizeBytes: estimate ?? clip?.size_bytes ?? null,
+        sizeIsEstimate: estimate !== null,
+        sizeRatio: estimate !== null && file.size_bytes > 0 ? estimate / file.size_bytes : null,
+        isOriginal: false,
+      }
+    })
+    return [original, ...variantTiles]
+  }
 
   async function handleStart() {
     setStarting(true)
@@ -212,11 +442,19 @@ export function FileTuneModal({ file, onClose, onStarted }: FileTuneModalProps) 
   }
 
   const baseProfile = profiles.find((p) => p.id === profileId)
+  const previewing = mode === 'preview' && previewJobId !== null
+  const showSettings = !sweepJobId && (mode === 'full' || settingsOpen)
 
   return (
-    <div className="convert-dialog-overlay" onClick={onClose}>
+    // A stray drag that ends on the backdrop must not close a window with
+    // freshly encoded clips in it, so once previews exist only the buttons close it.
+    <div
+      className={`convert-dialog-overlay${maximized ? ' convert-dialog-overlay--maximized' : ''}`}
+      onClick={previewing ? undefined : onClose}
+    >
       <div
-        className="convert-dialog"
+        ref={dialogRef}
+        className={`convert-dialog${previewing ? ' convert-dialog--tune-compare' : ''}${maximized ? ' convert-dialog--maximized' : ''}`}
         role="dialog"
         aria-modal="true"
         aria-label={t('convertDialog.tuneFileTitle')}
@@ -228,6 +466,36 @@ export function FileTuneModal({ file, onClose, onStarted }: FileTuneModalProps) 
         <p className="convert-dialog__hint">{file.file_name}</p>
 
         <div className="convert-dialog__panel">
+          {!sweepJobId && !previewJobId && (
+            <div className="tune-mode" role="group" aria-label={t('tunePreview.mode')}>
+              {(['preview', 'full'] as const).map((id) => (
+                <button
+                  key={id}
+                  type="button"
+                  className={`convert-dialog__button${mode === id ? ' convert-dialog__button--primary' : ''}`}
+                  aria-pressed={mode === id}
+                  onClick={() => setMode(id)}
+                >
+                  {t(`tunePreview.mode_${id}`)}
+                </button>
+              ))}
+            </div>
+          )}
+
+          {mode === 'preview' && previewJobId && (
+            <div className="convert-dialog__actions tune-compare__settings-toggle">
+              <button
+                type="button"
+                className="convert-dialog__button"
+                onClick={() => setSettingsOpen((open) => !open)}
+                aria-expanded={settingsOpen}
+              >
+                {settingsOpen ? <ChevronUp size={14} /> : <ChevronDown size={14} />} {t('tunePreview.parameters')}
+              </button>
+            </div>
+          )}
+
+          {(mode === 'full' || settingsOpen) && (
           <label className="convert-dialog__label">
             {t('convertDialog.profile')}
             <select
@@ -242,10 +510,13 @@ export function FileTuneModal({ file, onClose, onStarted }: FileTuneModalProps) 
               ))}
             </select>
           </label>
+          )}
 
-          {!sweepJobId && (
+          {showSettings && (
             <>
-              <p className="convert-dialog__hint">{t('convertDialog.variantsHint')}</p>
+              <p className="convert-dialog__hint">
+                {mode === 'preview' ? t('tunePreview.hint') : t('convertDialog.variantsHint')}
+              </p>
 
               <label className="convert-dialog__label">
                 {t('convertDialog.variantsParameter')}
@@ -385,19 +656,71 @@ export function FileTuneModal({ file, onClose, onStarted }: FileTuneModalProps) 
                 </>
               )}
 
+              {mode === 'preview' && (
+                <div className="convert-dialog__sweep-range">
+                  <label className="convert-dialog__label">
+                    {t('tunePreview.start')}
+                    <input
+                      type="number"
+                      min={0}
+                      value={clipStart}
+                      onChange={(event) => setClipStart(event.target.value)}
+                    />
+                  </label>
+                  <label className="convert-dialog__label">
+                    {t('tunePreview.length')}
+                    <input
+                      type="number"
+                      min={1}
+                      max={60}
+                      value={clipLength}
+                      onChange={(event) => setClipLength(event.target.value)}
+                    />
+                  </label>
+                </div>
+              )}
+
+              {mode === 'preview' && rows.length > MAX_PREVIEW_VARIANTS && (
+                <p className="convert-dialog__hint convert-dialog__hint--warning">
+                  {t('tunePreview.tooMany', { max: MAX_PREVIEW_VARIANTS })}
+                </p>
+              )}
+
               {error && <p className="convert-dialog__hint convert-dialog__hint--error">{error}</p>}
 
               <div className="convert-dialog__actions">
                 <button
                   type="button"
                   className="convert-dialog__button convert-dialog__button--primary"
-                  onClick={handleStart}
-                  disabled={starting || !profileId || rows.length === 0}
+                  onClick={mode === 'preview' ? handleStartPreview : handleStart}
+                  disabled={
+                    starting ||
+                    !profileId ||
+                    rows.length === 0 ||
+                    (mode === 'preview' && rows.length > MAX_PREVIEW_VARIANTS)
+                  }
                 >
-                  <Play size={14} /> {t('convertDialog.start')}
+                  <Play size={14} /> {mode === 'preview' ? t('tunePreview.generate') : t('convertDialog.start')}
                 </button>
                 <button type="button" className="convert-dialog__button" onClick={onClose}>
                   <X size={14} /> {t('convertDialog.cancel')}
+                </button>
+              </div>
+            </>
+          )}
+
+          {previewing && (
+            <>
+              <TunePreviewCompare
+                tiles={buildTiles()}
+                duration={previewRange.length}
+                maximized={maximized}
+                onToggleMaximize={toggleMaximized}
+              />
+              {previewActive && <p className="convert-dialog__hint">{t('tunePreview.encodingHint')}</p>}
+              <div className="convert-dialog__actions">
+                <button type="button" className="convert-dialog__button" onClick={onClose}>
+                  <X size={14} /> {t('tunePreview.closeAndDelete')}
                 </button>
               </div>
             </>

@@ -160,8 +160,15 @@ def build_ffmpeg_command(
     hardware_accel: str = "off",
     decode_hw: bool = True,
     preset: str | None = None,
+    clip_start: float | None = None,
+    clip_duration: float | None = None,
 ) -> list[str]:
-    """`decode_hw=True` (the default, post-V1, user request) hardware-decodes
+    """`clip_start`/`clip_duration` (tuning preview fragments) encode only
+    that stretch of the source: `-ss`/`-t` go before `-i`, which is
+    frame-accurate when re-encoding, so the clip's first frame is the
+    original's frame at `clip_start` and the two can be played in sync.
+
+    `decode_hw=True` (the default, post-V1, user request) hardware-decodes
     the source whenever available, same automatic-no-setting-needed
     reasoning `app/preview.py`'s frame extraction already uses: unlike
     `hardware_accel` (the ENCODER, gated behind a per-profile setting
@@ -178,6 +185,10 @@ def build_ffmpeg_command(
     decode_backend = hw_decode.decode_backend() if decode_hw else None
 
     args = [ffmpeg_path() or "ffmpeg", "-y", *hw_decode.hwaccel_input_args(decode_backend)]
+    if clip_start:
+        args += ["-ss", f"{clip_start:g}"]
+    if clip_duration:
+        args += ["-t", f"{clip_duration:g}"]
     args += ["-i", str(input_path), "-c:v", encoder, "-crf", str(crf)]
 
     # `-preset` is x264/x265/vpx software-encoder vocabulary; hardware

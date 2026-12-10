@@ -1,0 +1,164 @@
+.tune-compare {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-height: 0;
+}
+
+.tune-compare--maximized {
+  flex: 1;
+}
+
+.tune-compare__toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.tune-compare__seek {
+  flex: 1 1 160px;
+  min-width: 120px;
+}
+
+.tune-compare__time,
+.tune-compare__zoom {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text-muted);
+}
+
+.tune-compare__layouts {
+  display: inline-flex;
+  gap: var(--space-1);
+}
+
+.tune-compare__toggle--on {
+  border-color: var(--color-accent);
+  color: var(--color-accent);
+}
+
+.tune-compare__grid {
+  display: grid;
+  gap: var(--space-2);
+  height: clamp(260px, 52vh, 620px);
+  grid-auto-rows: minmax(0, 1fr);
+}
+
+.tune-compare--maximized .tune-compare__grid {
+  flex: 1;
+  height: auto;
+  min-height: 0;
+}
+
+.tune-compare__hint {
+  margin: 0;
+}
+
+.tune-tile {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--color-bg);
+  border: 2px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+}
+
+.tune-tile--selected {
+  border-color: var(--color-success);
+}
+
+.tune-tile__stage {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  background: #000;
+  touch-action: none;
+  user-select: none;
+}
+
+.tune-tile__stage--pannable {
+  cursor: grab;
+}
+
+.tune-tile__stage--pannable:active {
+  cursor: grabbing;
+}
+
+.tune-tile__video {
+  position: absolute;
+  max-width: none;
+  pointer-events: none;
+}
+
+.tune-tile__status {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  padding: var(--space-2);
+  color: #ddd;
+  font-size: 13px;
+  text-align: center;
+}
+
+.tune-tile__status--error {
+  color: var(--color-danger);
+}
+
+.tune-tile__bar {
+  width: 70%;
+  height: 4px;
+  background: rgba(255, 255, 255, 0.2);
+  border-radius: 2px;
+}
+
+.tune-tile__bar-fill {
+  height: 100%;
+  background: var(--color-accent);
+  border-radius: 2px;
+}
+
+.tune-tile__caption {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: var(--space-1) var(--space-2);
+  border-top: 1px solid var(--color-border);
+}
+
+.tune-tile__caption-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  font-size: 12px;
+}
+
+.tune-tile__title,
+.tune-tile__details {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tune-tile__details {
+  color: var(--color-text-muted);
+}
+
+.tune-tile__choose--on {
+  background: var(--color-success);
+  border-color: var(--color-success);
+  color: #fff;
+}
+
+/* Vertical strips (centre of the frame): narrow columns, caption stacks. */
+.tune-compare__grid--strips .tune-tile__caption {
+  flex-wrap: wrap;
+}

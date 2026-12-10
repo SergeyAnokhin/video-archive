@@ -45,6 +45,7 @@ from app.routers import (
     tagging_settings,
     tags,
     tree,
+    tune_previews,
 )
 
 # Background-job errors (failed preview/convert/tag items, whole-job
@@ -117,6 +118,7 @@ app.include_router(providers.router, prefix="/api")
 app.include_router(playback.router, prefix="/api")
 app.include_router(playback_settings.router, prefix="/api")
 app.include_router(jobs.router, prefix="/api")
+app.include_router(tune_previews.router, prefix="/api")
 app.include_router(logs.router, prefix="/api")
 app.include_router(log_files.router, prefix="/api")
 app.include_router(log_rotation_settings.router, prefix="/api")

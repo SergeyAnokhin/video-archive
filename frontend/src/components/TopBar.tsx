@@ -1,4 +1,4 @@
-import { Eye, EyeOff, ListChecks, Menu, Settings } from 'lucide-react'
+import { Eraser, Eye, EyeOff, ListChecks, Menu, Settings } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { usePreviewVisibility } from '../context/PreviewVisibilityContext'
 import { useInterfaceSettings } from '../context/InterfaceSettingsContext'
@@ -8,11 +8,14 @@ import type { ActiveSearch } from '../utils/searchQuery'
 import { THEME_PRESETS } from '../types/api'
 import { THEME_ICON } from '../themeIcons'
 import { BackendHealthWidget } from './BackendHealthWidget'
+import { useTuneLeftovers } from '../hooks/useTuneLeftovers'
+import { formatSize } from '../utils/format'
 import './TopBar.css'
 
 interface TopBarProps {
   onMenuToggle: () => void
   onSettingsToggle: () => void
+  onLeftoversClick: () => void
   onJobsToggle: () => void
   activeSearch: ActiveSearch | null
   onSearch: (search: ActiveSearch) => void
@@ -23,6 +26,7 @@ interface TopBarProps {
 export function TopBar({
   onMenuToggle,
   onSettingsToggle,
+  onLeftoversClick,
   onJobsToggle,
   activeSearch,
   onSearch,
@@ -36,6 +40,11 @@ export function TopBar({
   const nextTheme = THEME_PRESETS[(THEME_PRESETS.indexOf(theme) + 1) % THEME_PRESETS.length]
   const ThemeIcon = THEME_ICON[theme]
   const themeToggleLabel = t('topBar.switchTheme', { theme: t(`theme.${nextTheme}`) })
+
+  const { leftovers } = useTuneLeftovers()
+  const leftoversLabel = leftovers
+    ? t('tunePreview.leftoversTooltip', { count: leftovers.count, size: formatSize(leftovers.total_bytes) })
+    : ''
 
   const previewToggleLabel = t(
     previewsVisible ? 'topBar.hidePreviews' : 'topBar.showPreviews',
@@ -60,11 +69,16 @@ export function TopBar({
   // opening the modal. Both can apply at once.
   const failedCount = jobs.filter((job) => job.status === 'failed').length
   const hasFailedJobs = failedCount > 0
-  const jobsToggleLabel = hasFailedJobs
+  // Waiting jobs only: the running one is already shown by the glow, so the
+  // badge counts what is still ahead in the queue.
+  const queuedCount = jobs.filter((job) => job.status === 'queued').length
+  const baseJobsLabel = hasFailedJobs
     ? t('jobs.failedBadge', { count: failedCount })
     : activeJob
       ? activityLabel
       : t('topBar.jobsToggle')
+  const jobsToggleLabel =
+    queuedCount > 0 ? `${baseJobsLabel} · ${t('jobs.queuedBadge', { count: queuedCount })}` : baseJobsLabel
   const jobsToggleClassName = [
     'top-bar__icon-btn',
     'top-bar__jobs-toggle',
@@ -98,6 +112,21 @@ export function TopBar({
       </div>
 
       <div className="top-bar__actions">
+        {leftovers && leftovers.count > 0 && (
+          <button
+            type="button"
+            className="top-bar__icon-btn top-bar__leftovers"
+            aria-label={leftoversLabel}
+            title={leftoversLabel}
+            onClick={onLeftoversClick}
+          >
+            <Eraser size={20} />
+            <span className="top-bar__jobs-toggle-badge" aria-hidden="true">
+              {leftovers.count > 9 ? '9+' : leftovers.count}
+            </span>
+          </button>
+        )}
+
         <button
           type="button"
           className={jobsToggleClassName}
@@ -109,6 +138,14 @@ export function TopBar({
           {hasFailedJobs && (
             <span className="top-bar__jobs-toggle-badge" aria-hidden="true">
               {failedCount > 9 ? '9+' : failedCount}
+            </span>
+          )}
+          {queuedCount > 0 && (
+            <span
+              className="top-bar__jobs-toggle-badge top-bar__jobs-toggle-badge--queued"
+              aria-hidden="true"
+            >
+              {queuedCount > 9 ? '9+' : queuedCount}
             </span>
           )}
         </button>

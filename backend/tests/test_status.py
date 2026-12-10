@@ -96,6 +96,7 @@ def _seed_library(engine, source_id: str) -> None:
         # Excluded from every count: test-mode artifacts and unsupported files.
         _add_file(conn, source_id, a, "a/x.original.mp4")
         _add_file(conn, source_id, a, "a/x.variant-crf28.mp4")
+        _add_file(conn, source_id, a, "a/tune-preview_x.crf28.s10-d10.mp4")
         _add_file(conn, source_id, a, "a/note.txt", supported=False)
 
 

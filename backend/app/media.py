@@ -11,6 +11,11 @@ from pathlib import PurePosixPath
 ORIGINAL_MARKER = ".original."
 VARIANT_MARKER = ".variant-"
 
+# Short-lived comparison clips of the tuning window's "preview fragments" mode:
+# a few seconds of the source encoded per parameter set, written next to the
+# original and deleted when the window closes. Matched by file-name prefix.
+TUNE_PREVIEW_PREFIX = "tune-preview_"
+
 SUPPORTED_VIDEO_EXTENSIONS = frozenset(
     {
         "mp4", "m4v", "mov", "mkv", "webm", "avi", "wmv", "flv", "mpg", "mpeg",
@@ -98,9 +103,20 @@ def file_row_to_dict(row, **extra) -> dict:
 
 
 def is_test_artifact(file_name: str) -> bool:
-    """True for preserved originals and variant outputs, excluded from bulk
-    conversion/preview/tag runs (Job Model "Skip-Processed Rule")."""
-    return ORIGINAL_MARKER in file_name or VARIANT_MARKER in file_name
+    """True for preserved originals, variant outputs and tuning-preview clips,
+    excluded from bulk conversion/preview/tag runs (Job Model
+    "Skip-Processed Rule")."""
+    return (
+        ORIGINAL_MARKER in file_name
+        or VARIANT_MARKER in file_name
+        or file_name.startswith(TUNE_PREVIEW_PREFIX)
+    )
+
+
+def tune_preview_clip_name(stem: str, suffix: str, start: float, duration: float) -> str:
+    """`tune-preview_<stem>.<suffix>.s<start>-d<duration>.mp4` -- always mp4
+    so every browser can play it in the comparison window."""
+    return f"{TUNE_PREVIEW_PREFIX}{stem}.{suffix}.s{start:g}-d{duration:g}.mp4"
 
 
 def sibling_relative_path(rel_path: str, new_name: str) -> str:

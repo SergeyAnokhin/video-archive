@@ -464,10 +464,15 @@ def test_pausing_a_running_job_stops_it_partway_and_resume_finishes_it(engine, s
     assert event_types[-1] == "job_completed"
 
 
-def test_cpu_and_network_job_types_are_partitioned(engine, source):
+def test_cpu_network_and_interactive_job_types_are_partitioned(engine, source):
     assert worker_module._NETWORK_JOB_TYPES == {"tag"}
+    assert worker_module._INTERACTIVE_JOB_TYPES == {"tune_preview"}
     assert "tag" not in worker_module._CPU_JOB_TYPES
-    assert worker_module._CPU_JOB_TYPES | worker_module._NETWORK_JOB_TYPES == frozenset(worker_module._HANDLERS)
+    assert "tune_preview" not in worker_module._CPU_JOB_TYPES
+    assert (
+        worker_module._CPU_JOB_TYPES | worker_module._NETWORK_JOB_TYPES | worker_module._INTERACTIVE_JOB_TYPES
+        == frozenset(worker_module._HANDLERS)
+    )
 
 
 def test_claim_next_queued_job_respects_job_types_filter(engine, source):

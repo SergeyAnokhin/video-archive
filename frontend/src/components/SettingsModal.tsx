@@ -21,9 +21,11 @@ import './SettingsModal.css'
 
 interface SettingsModalProps {
   onClose: () => void
+  /** Tab to open on, e.g. the maintenance tab from the leftovers icon. */
+  initialTab?: TabId
 }
 
-type TabId =
+export type TabId =
   | 'source'
   | 'profiles'
   | 'preview'
@@ -93,9 +95,9 @@ const TABS: TabDef[] = [
   { id: 'interface', icon: Palette, labelKey: 'settings.interfaceSection', Component: InterfaceSection },
 ]
 
-export function SettingsModal({ onClose }: SettingsModalProps) {
+export function SettingsModal({ onClose, initialTab = 'source' }: SettingsModalProps) {
   const { t } = useTranslation()
-  const [activeTab, setActiveTab] = useState<TabId>('source')
+  const [activeTab, setActiveTab] = useState<TabId>(initialTab)
 
   useEffect(() => {
     function handleKeyDown(event: KeyboardEvent) {
