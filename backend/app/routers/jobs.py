@@ -428,6 +428,9 @@ class TunePreviewRequest(BaseModel):
     variants: list[VariantOverride] = Field(min_length=1, max_length=8)
     start_seconds: float = Field(default=10, ge=0)
     duration_seconds: float = Field(default=10, ge=1, le=60)
+    # Prepend a near-lossless H.264 clip of the fragment (item 0) for sources
+    # the browser cannot play itself.
+    reference_clip: bool = False
 
 
 @router.post("/jobs/tune-preview")
@@ -477,6 +480,7 @@ def tune_preview_job(body: TunePreviewRequest):
             "variants": [v.model_dump(exclude_none=True) for v in body.variants],
             "start_seconds": body.start_seconds,
             "duration_seconds": body.duration_seconds,
+            "reference_clip": body.reference_clip,
         },
     )
     tune_preview.register_job(body.session_id, job["id"])

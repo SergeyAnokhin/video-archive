@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import shutil
 import time
+from contextlib import contextmanager
 
 import pytest
 from fastapi.testclient import TestClient
@@ -28,12 +29,12 @@ needs_ffmpeg = pytest.mark.skipif(
 )
 
 
-def _run(engine, session_id, file_row, profile, variants, start=1, duration=1):
+def _run(engine, session_id, file_row, profile, variants, start=1, duration=1, **extra):
     job = service.create_job(
         engine, "tune_preview", "file", file_row.id,
         {
             "session_id": session_id, "file_id": file_row.id, "profile_id": profile["id"],
-            "variants": variants, "start_seconds": start, "duration_seconds": duration,
+            "variants": variants, "start_seconds": start, "duration_seconds": duration, **extra,
         },
     )
     tune_preview.register_job(session_id, job["id"])
@@ -132,6 +133,97 @@ def test_close_session_deletes_clips_and_rows(engine, prepared):
     assert tune_preview.close_session(engine, session) is None
 
 
+# --- ranged reading / reference clip -------------------------------------------
+
+
+def _force_ranged_reads(monkeypatch):
+    """Make the local test source behave like a remote one: ffmpeg gets an
+    `http://` URL and `local_copy()` becomes a call the test can count."""
+    from app.sources.access import SourceAccess
+    from app.sources import range_server
+
+    copies = []
+    real_local_copy = SourceAccess.local_copy
+
+    @contextmanager
+    def ranged_input(self, rel_path):
+        with range_server.serve(self, rel_path) as url:
+            yield url
+
+    @contextmanager
+    def counting_local_copy(self, rel_path, **kwargs):
+        copies.append(rel_path)
+        with real_local_copy(self, rel_path, **kwargs) as path:
+            yield path
+
+    monkeypatch.setattr(SourceAccess, "ranged_input", ranged_input)
+    monkeypatch.setattr(SourceAccess, "local_copy", counting_local_copy)
+    return copies
+
+
+@needs_ffmpeg
+def test_clips_are_encoded_from_a_ranged_read_without_downloading_the_file(engine, prepared, monkeypatch):
+    copies = _force_ranged_reads(monkeypatch)
+    session = tune_preview.create_session(prepared["file"].id)
+
+    job = _run(engine, session, prepared["file"], prepared["profile"], [{"crf": 24}, {"crf": 34}])
+
+    assert job["status"] == "completed"
+    assert copies == []
+    assert sorted(p.name for p in prepared["root"].glob("tune-preview_*")) == [
+        "tune-preview_clip.crf24.s1-d1.mp4", "tune-preview_clip.crf34.s1-d1.mp4",
+    ]
+    assert list(prepared["root"].glob(".*convert-*")) == []
+    assert _file_row(engine, "clips/tune-preview_clip.crf24.s1-d1.mp4").duration_seconds > 0.5
+
+
+@needs_ffmpeg
+def test_failed_ranged_read_retries_once_from_a_single_full_copy(engine, prepared, monkeypatch):
+    from app.sources import range_server
+
+    copies = _force_ranged_reads(monkeypatch)
+
+    @contextmanager
+    def broken_server(access, rel_path):
+        yield "http://127.0.0.1:9/never-listening"  # port 9 (discard): connection refused
+
+    monkeypatch.setattr(range_server, "serve", broken_server)
+    session = tune_preview.create_session(prepared["file"].id)
+
+    job = _run(engine, session, prepared["file"], prepared["profile"], [{"crf": 24}, {"crf": 34}])
+
+    assert job["status"] == "completed"
+    assert copies == ["clips/clip.mp4"]  # downloaded once, shared by both clips
+    assert len(list(prepared["root"].glob("tune-preview_*"))) == 2
+
+
+@needs_ffmpeg
+def test_start_past_end_is_not_retried_with_a_full_copy(engine, prepared, monkeypatch):
+    copies = _force_ranged_reads(monkeypatch)
+    session = tune_preview.create_session(prepared["file"].id)
+
+    job = _run(engine, session, prepared["file"], prepared["profile"], [{"crf": 24}], start=60)
+
+    assert job["status"] == "failed"
+    assert copies == []
+
+
+@needs_ffmpeg
+def test_reference_clip_comes_first_and_is_browser_friendly_h264(engine, prepared):
+    session = tune_preview.create_session(prepared["file"].id)
+
+    job = _run(engine, session, prepared["file"], prepared["profile"], [{"crf": 30}], reference_clip=True)
+
+    assert job["status"] == "completed"
+    items = service.get_job_items(engine, job["id"])
+    assert [i["item_key"] for i in items] == ["ref", "crf30"]
+    assert items[0]["output_ref"] == "clips/tune-preview_clip.ref.s1-d1.mp4"
+    assert not is_test_artifact("clip.mp4") and is_test_artifact("tune-preview_clip.ref.s1-d1.mp4")
+    probe = conversion.probe_media(prepared["root"] / "tune-preview_clip.ref.s1-d1.mp4")
+    assert probe["video_codec_name"] == "h264"
+    assert (probe["width"], probe["height"]) == (160, 120)  # source resolution, not the profile's max_dimension
+
+
 # --- leftovers ---------------------------------------------------------------
 
 
@@ -191,8 +283,9 @@ def test_http_validation_and_session_lifecycle(tmp_path, monkeypatch):
         assert client.post("/api/jobs/tune-preview", json={**body, "profile_id": "x"}).status_code == 404
         assert client.post("/api/jobs/tune-preview", json={**body, "file_id": "x"}).status_code == 404
 
-        job = client.post("/api/jobs/tune-preview", json=body)
+        job = client.post("/api/jobs/tune-preview", json={**body, "reference_clip": True})
         assert job.status_code == 200 and job.json()["job_type"] == "tune_preview"
+        assert job.json()["parameters"]["reference_clip"] is True
 
         assert client.get("/api/tune-previews/leftovers").json()["count"] == 0
         closed = client.delete(f"/api/tune-previews/sessions/{sid}")

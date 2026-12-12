@@ -41,6 +41,10 @@ function rowToOverride(row: VariantRow): VariantOverride {
 type TuneMode = 'preview' | 'full'
 
 const MAX_PREVIEW_VARIANTS = 8
+// Containers a browser plays natively. Any other original (wmv, avi, mkv...)
+// gets a near-lossless H.264 reference clip as its "Original" tile instead of
+// a raw stream the <video> element would reject.
+const BROWSER_PLAYABLE_EXTENSIONS = ['mp4', 'm4v', 'webm']
 const DEFAULT_CLIP_START = 10
 const DEFAULT_CLIP_LENGTH = 10
 const TERMINAL_ITEM_STATUSES = ['completed', 'failed', 'cancelled', 'skipped']
@@ -153,6 +157,8 @@ export function FileTuneModal({ file, onClose, onStarted }: FileTuneModalProps) 
   })
   const [previewJobId, setPreviewJobId] = useState<string | null>(null)
   const [previewOverrides, setPreviewOverrides] = useState<VariantOverride[]>([])
+  // The running preview has an extra leading item: the encoded "Original" fragment.
+  const [previewReference, setPreviewReference] = useState(false)
   const [previewRange, setPreviewRange] = useState({ start: 0, length: DEFAULT_CLIP_LENGTH })
   const [previewItems, setPreviewItems] = useState<JobItem[]>([])
   const [clips, setClips] = useState<TunePreviewClip[]>([])
@@ -233,7 +239,7 @@ export function FileTuneModal({ file, onClose, onStarted }: FileTuneModalProps) 
       if (data) {
         setPreviewItems(data.items)
         const allDone =
-          data.items.length === previewOverrides.length &&
+          data.items.length === previewOverrides.length + (previewReference ? 1 : 0) &&
           data.items.every((item) => TERMINAL_ITEM_STATUSES.includes(item.status))
         setPreviewActive(!allDone)
       }
@@ -244,7 +250,7 @@ export function FileTuneModal({ file, onClose, onStarted }: FileTuneModalProps) 
       cancelled = true
       window.clearInterval(timer)
     }
-  }, [previewJobId, previewActive, previewOverrides.length])
+  }, [previewJobId, previewActive, previewOverrides.length, previewReference])
 
   useEffect(() => {
     function onFullscreenChange() {
@@ -300,6 +306,7 @@ export function FileTuneModal({ file, onClose, onStarted }: FileTuneModalProps) 
         window.dispatchEvent(new Event('tune-previews-changed'))
       }
       const overrides = rows.map(rowToOverride)
+      const reference = !BROWSER_PLAYABLE_EXTENSIONS.includes(file.extension.toLowerCase().replace(/^\./, ''))
       const body = (sessionId: string) => ({
         session_id: sessionId,
         file_id: file.id,
@@ -307,6 +314,7 @@ export function FileTuneModal({ file, onClose, onStarted }: FileTuneModalProps) 
         variants: overrides,
         start_seconds: start,
         duration_seconds: length,
+        reference_clip: reference,
       })
       const job = await api<{ id: string }>('/api/jobs/tune-preview', {
         method: 'POST',
@@ -314,6 +322,7 @@ export function FileTuneModal({ file, onClose, onStarted }: FileTuneModalProps) 
       })
       onStarted()
       setPreviewOverrides(overrides)
+      setPreviewReference(reference)
       setPreviewRange({ start, length })
       setPreviewItems([])
       setClips([])
@@ -342,26 +351,53 @@ export function FileTuneModal({ file, onClose, onStarted }: FileTuneModalProps) 
   }
 
   function buildTiles(): TuneTileData[] {
-    const original: TuneTileData = {
-      key: 'original',
-      title: t('tunePreview.original'),
-      src: `/api/files/${file.id}/stream`,
-      offset: previewRange.start,
-      state: 'ready',
-      progress: null,
-      message: null,
-      sizeBytes: file.size_bytes,
-      sizeIsEstimate: false,
-      sizeRatio: null,
-      isOriginal: true,
+    const clipOf = (item: JobItem | undefined) =>
+      item?.output_ref ? clips.find((candidate) => candidate.relative_path === item.output_ref) : undefined
+    const stateOf = (item: JobItem | undefined, clip: TunePreviewClip | undefined): TuneTileData['state'] => {
+      if (item?.status === 'running') return 'encoding'
+      if (item?.status === 'completed') return clip ? 'ready' : 'encoding'
+      if (item && TERMINAL_ITEM_STATUSES.includes(item.status)) return 'failed'
+      return 'pending'
+    }
+
+    let original: TuneTileData
+    if (previewReference) {
+      // The browser cannot play this file: its tile is the encoded fragment (item 0).
+      const item = previewItems[0]
+      const clip = clipOf(item)
+      const state = stateOf(item, clip)
+      original = {
+        key: 'original',
+        title: t('tunePreview.originalFragment'),
+        src: state === 'ready' && clip ? `/api/files/${clip.file_id}/stream` : null,
+        offset: 0,
+        state,
+        progress: item?.progress_pct ?? null,
+        message: item?.message ?? null,
+        sizeBytes: file.size_bytes,
+        sizeIsEstimate: false,
+        sizeRatio: null,
+        isOriginal: true,
+      }
+    } else {
+      original = {
+        key: 'original',
+        title: t('tunePreview.original'),
+        src: `/api/files/${file.id}/stream`,
+        offset: previewRange.start,
+        state: 'ready',
+        progress: null,
+        message: null,
+        sizeBytes: file.size_bytes,
+        sizeIsEstimate: false,
+        sizeRatio: null,
+        isOriginal: true,
+      }
     }
     const variantTiles = previewOverrides.map((override, index): TuneTileData => {
-      const item = previewItems[index]
-      const clip = item?.output_ref ? clips.find((candidate) => candidate.relative_path === item.output_ref) : undefined
-      let state: TuneTileData['state'] = 'pending'
-      if (item?.status === 'running') state = 'encoding'
-      else if (item?.status === 'completed') state = clip ? 'ready' : 'encoding'
-      else if (item && TERMINAL_ITEM_STATUSES.includes(item.status)) state = 'failed'
+      const item = previewItems[index + (previewReference ? 1 : 0)]
+      const clip = clipOf(item)
+      const state = stateOf(item, clip)
       // Whole-file size at these parameters, extrapolated from the fragment.
       const estimate = estimateFullSize(
         clip?.size_bytes ?? null,

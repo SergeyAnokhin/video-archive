@@ -460,6 +460,16 @@ class SMBBackend:
     def _direct_available(self) -> bool:
         return self.direct_access_enabled and windows_unc.available(self.host, self.share, self.username, self.password)
 
+    def reads_in_place(self, rel_path: str) -> bool:
+        """True when `local_copy()` would hand out the share's own UNC path
+        (the opt-in direct-access fast path) instead of downloading."""
+        if not self._direct_available():
+            return False
+        if _unc_readable(Path(self._unc(rel_path))):
+            return True
+        windows_unc.report_failure(self.host, self.username)
+        return False
+
     @contextmanager
     def local_copy(self, rel_path: str, *, on_copy_start: Callable[[], None] | None = None) -> Iterator[Path]:
         if self._direct_available():

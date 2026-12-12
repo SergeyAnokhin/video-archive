@@ -12,11 +12,16 @@ panel's manual refresh (`POST /files/{file_id}/refresh`);
 
 from __future__ import annotations
 
+import threading
 from datetime import datetime, timezone
 
 from sqlalchemy import text
 
 from app import conversion, conversion_profiles, mp4_probe
+
+# In-flight probes by (file id, size, mtime): see `probe_and_cache()`.
+_inflight: dict[tuple, tuple[threading.Event, dict]] = {}
+_inflight_lock = threading.Lock()
 
 
 def probe_and_cache(
@@ -30,20 +35,64 @@ def probe_and_cache(
 ) -> dict | None:
     """One probe attempt: `mp4_probe`'s header-only fast path first (mp4/mov/
     m4v only, no external process, works for SMB sources without a temp
-    download), falling back to `local_copy()` + `conversion.probe_media()`
-    (ffprobe) for anything else or when the fast path can't tell. On success,
+    download), then ffprobe over `access.ranged_input()` (header/index bytes only),
+    and only if that fails `local_copy()` + ffprobe (whole-file download). On success,
     persists onto `files`, guarded so a slow probe can't clobber fresher data
     a concurrent request or job already wrote (`media_probed_at IS NULL AND
     size_bytes/modified_at` still matching what this probe was based on).
     Returns the probe dict, or `None` if the file couldn't be probed at all.
+
+    Concurrent calls for the same file version share one probe: the info
+    panel (and its retries) used to start a separate whole-file download for
+    every request while the first was still running.
     """
-    info = None
+    key = (file_id, size_bytes, modified_at)
+    with _inflight_lock:
+        entry = _inflight.get(key)
+        leader = entry is None
+        if leader:
+            entry = (threading.Event(), {})
+            _inflight[key] = entry
+    done, box = entry
+    if not leader:
+        done.wait()
+        return box.get("info")
+
+    try:
+        info = _probe_and_persist(engine, access, file_id, relative_path, extension, size_bytes, modified_at)
+        box["info"] = info
+        return info
+    finally:
+        with _inflight_lock:
+            _inflight.pop(key, None)
+        done.set()
+
+
+def _probe_source(access, relative_path: str, extension: str, size_bytes: int) -> dict | None:
+    """mp4 header fast path, then ffprobe over a ranged read (only the
+    container header/index travels, not the whole file), then -- if that
+    could not read it -- ffprobe on a full `local_copy()`."""
     if extension in ("mp4", "mov", "m4v"):
         info = mp4_probe.probe_media(access, relative_path, size_bytes)
+        if info is not None:
+            return info
 
-    if info is None:
-        with access.local_copy(relative_path) as local_path:
-            info = conversion.probe_media(local_path)
+    try:
+        with access.ranged_input(relative_path) as source:
+            info = conversion.probe_media(source)
+            if info is not None or not isinstance(source, str):
+                return info  # a local/in-place path is already the full file
+    except Exception:  # noqa: BLE001 - e.g. the source is unreachable; the full copy below reports it properly
+        pass
+
+    with access.local_copy(relative_path) as local_path:
+        return conversion.probe_media(local_path)
+
+
+def _probe_and_persist(
+    engine, access, file_id: str, relative_path: str, extension: str, size_bytes: int, modified_at: str
+) -> dict | None:
+    info = _probe_source(access, relative_path, extension, size_bytes)
 
     if info is not None:
         with engine.begin() as conn:

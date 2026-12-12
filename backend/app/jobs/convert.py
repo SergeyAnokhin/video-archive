@@ -139,7 +139,7 @@ def _temp_output_path(directory: Path, stem: str, container: str) -> Path:
 
 @contextmanager
 def _resolve_output_directory(
-    access: SourceAccess, old_path: Path, direct_write_enabled: bool
+    access: SourceAccess, old_path: Path | str, direct_write_enabled: bool
 ) -> Iterator[tuple[Path, bool]]:
     """Where to put the ffmpeg temp output for a replace, and whether the
     subsequent `commit_new_file()`/`remote_rename()`/`remote_remove()` calls
@@ -152,7 +152,15 @@ def _resolve_output_directory(
     share -- when `direct_write_enabled` also opts in; otherwise fall back to
     a real local scratch dir (`stage_output_dir()`, the same helper
     `app/backup.py` uses) so the encode never touches the share until the
-    deliberate commit step."""
+    deliberate commit step.
+
+    `old_path` may also be a `str`: a ranged-read URL (`SourceAccess.
+    ranged_input()`), i.e. there is no local source file to sit next to, so
+    the output always goes to the scratch dir."""
+    if isinstance(old_path, str):
+        with access.stage_output_dir("") as scratch_dir:
+            yield scratch_dir, False
+        return
     if str(old_path).startswith("\\\\"):
         if direct_write_enabled:
             yield old_path.parent, True
@@ -177,13 +185,18 @@ def _probe_params(probe: dict | None) -> dict:
 
 
 def _encode_and_validate(
-    engine, job_id: str, file_id: str, item_id: str, source_path: Path, temp_path: Path, params: dict,
+    engine, job_id: str, file_id: str, item_id: str, source_path: Path | str, temp_path: Path, params: dict,
     *, min_size_reduction_percent: float | None = None, clip: tuple[float, float] | None = None,
+    source_size: int | None = None,
 ) -> dict:
     """`clip=(start, duration)` (tuning preview fragments) encodes only that
     stretch of the source; progress and the returned `duration` then refer to
     the clip, and a `start` at or past the source's end raises
     `ConversionError`.
+
+    `source_path` may be an `http://` URL (`SourceAccess.ranged_input()`):
+    ffmpeg then reads only the byte ranges it needs, and the caller passes
+    `source_size` because there is no local file to `stat()`.
 
     Returns `{"duration", "source_size", "output_size", "source_probe",
     "output_probe"}`: the source's duration in seconds (from the ffprobe call
@@ -218,7 +231,8 @@ def _encode_and_validate(
 
     t0 = time.monotonic()
     source_info = conversion.probe_media(source_path)
-    source_size = source_path.stat().st_size
+    if source_size is None:
+        source_size = Path(source_path).stat().st_size
     max_dim = conversion.effective_max_dimension(source_info, params["max_dimension"])
 
     clip_start, clip_duration = clip if clip else (None, None)

@@ -395,6 +395,7 @@
     "encodingHint": "Encoding the fragments…",
     "closeAndDelete": "Close and delete previews",
     "original": "Original",
+    "originalFragment": "Original (fragment, near-lossless)",
     "baseProfile": "Profile settings",
     "playAll": "Play all",
     "pauseAll": "Pause all",

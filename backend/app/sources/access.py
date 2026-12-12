@@ -72,6 +72,26 @@ class SourceAccess:
             yield path
 
     @contextmanager
+    def ranged_input(self, rel_path: str) -> Iterator[Path | str]:
+        """An ffmpeg/ffprobe input that does not need the whole file on disk:
+        a real path when the file is readable in place (local source, SMB
+        direct access), otherwise a loopback `http://` URL served from
+        `open_range()` (`app/sources/range_server.py`), so a seek/probe
+        transfers only the bytes it reads rather than the entire video.
+        Callers must treat a `str` result as "not a local file" (no `stat()`,
+        no sibling output) and may fall back to `local_copy()` if reading it
+        fails."""
+        in_place = self.protocol == "local" or (self.protocol == "smb" and self._backend.reads_in_place(rel_path))
+        if in_place:
+            with self.local_copy(rel_path) as path:
+                yield path
+            return
+        from app.sources import range_server
+
+        with range_server.serve(self, rel_path) as url:
+            yield url
+
+    @contextmanager
     def stage_output_dir(self, rel_dir: str) -> Iterator[Path]:
         with self._backend.stage_output_dir(rel_dir) as path:
             yield path
