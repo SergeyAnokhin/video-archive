@@ -13,8 +13,9 @@ interface DirectoryMoveMenuProps {
 }
 
 // Compact anchored flyout for picking a move destination under a favorite
-// folder or a history entry: "move here" for the level currently shown, plus
-// lazily-loaded subfolders to drill into (back button to go up). Deliberately
+// folder: "move here" for the level currently shown, plus lazily-loaded
+// subfolders -- clicking a subfolder moves the file straight into it, its own
+// chevron drills one level deeper instead (back button to go up). Deliberately
 // separate from MoveFileDialog's always-expanded tree -- that dialog starts
 // browsing from the source root, this one starts (and stays) rooted at a
 // single folder and shows one level at a time in a small popover.
@@ -96,16 +97,21 @@ export function DirectoryMoveMenu({ rootPath, rootName, onPick }: DirectoryMoveM
       {children && children.length > 0 && (
         <div className="directory-move-menu__children">
           {children.map((dir) => (
-            <button
-              key={dir.path}
-              type="button"
-              className="directory-move-menu__child"
-              onClick={() => setStack((s) => [...s, { path: dir.path, name: dir.name }])}
-            >
-              <Folder size={14} />
-              <span>{dir.name}</span>
-              <ChevronRight size={14} className="directory-move-menu__child-chevron" />
-            </button>
+            <div key={dir.path} className="directory-move-menu__child-row">
+              <button type="button" className="directory-move-menu__child" onClick={() => onPick(dir.path)}>
+                <Folder size={14} />
+                <span>{dir.name}</span>
+              </button>
+              <button
+                type="button"
+                className="directory-move-menu__drill"
+                aria-label={t('library.moveMenuOpenSubfolders', { name: dir.name })}
+                title={t('library.moveMenuOpenSubfolders', { name: dir.name })}
+                onClick={() => setStack((s) => [...s, { path: dir.path, name: dir.name }])}
+              >
+                <ChevronRight size={14} />
+              </button>
+            </div>
           ))}
         </div>
       )}

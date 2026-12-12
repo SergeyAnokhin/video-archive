@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { api, ApiError, tryApi } from '../api/client'
 import type { DirectoryEntry, FileEntry } from '../types/api'
-import { recordFolderVisit } from '../utils/recentFolders'
+import { recordFolderVisit, recordRecentFolder } from '../utils/recentFolders'
 import { getMoveConflict, MoveConflictDialog, type MoveConflict } from './MoveConflictDialog'
 import './ConvertDialog.css'
 import './MoveFileDialog.css'
@@ -31,6 +31,7 @@ export function MoveFileDialog({ file, currentPath, onClose, onMoved }: MoveFile
         body: { target_directory: selected },
       })
       recordFolderVisit(selected)
+      recordRecentFolder(selected)
       onMoved()
     } catch (rawErr) {
       const moveConflict = getMoveConflict(rawErr)
@@ -89,6 +90,7 @@ export function MoveFileDialog({ file, currentPath, onClose, onMoved }: MoveFile
           conflict={conflict}
           onResolved={() => {
             recordFolderVisit(selected)
+            recordRecentFolder(selected)
             onMoved()
           }}
           onCancel={() => setConflict(null)}

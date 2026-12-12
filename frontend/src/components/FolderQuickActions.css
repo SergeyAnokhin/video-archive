@@ -53,3 +53,32 @@
   font-size: 12px;
   color: var(--color-danger);
 }
+
+.folder-quick-actions__chevron {
+  flex-shrink: 0;
+  color: var(--color-text-muted);
+}
+
+/* placement="up": row anchored to the bottom-right corner; its menus open
+   upward and right-aligned to the whole row (not to the clicked button), so
+   they never run off the screen edge. */
+.folder-quick-actions--up {
+  position: relative;
+  justify-content: flex-end;
+}
+
+.folder-quick-actions--up .folder-quick-actions__item {
+  position: static;
+}
+
+.folder-quick-actions--up .folder-quick-actions__history-menu,
+.folder-quick-actions--up .directory-move-menu {
+  top: auto;
+  bottom: calc(100% + var(--space-1));
+  left: auto;
+  right: 0;
+}
+
+.folder-quick-actions--up .folder-quick-actions__error {
+  text-align: right;
+}

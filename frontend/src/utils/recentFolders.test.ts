@@ -42,11 +42,11 @@ describe('recordRecentFolder / getRecentFolders', () => {
     expect(getRecentFolders()).toEqual(['a'])
   })
 
-  it('allows non-consecutive repeats of the same folder', () => {
+  it('dedupes a folder used again, moving it back to the front', () => {
     recordRecentFolder('a')
     recordRecentFolder('b')
     recordRecentFolder('a')
-    expect(getRecentFolders()).toEqual(['a', 'b', 'a'])
+    expect(getRecentFolders()).toEqual(['a', 'b'])
   })
 
   it('caps the list at 10 entries', () => {

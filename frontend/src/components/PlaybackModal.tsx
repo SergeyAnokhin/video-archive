@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Check, ChevronLeft, ChevronRight, Copy, ExternalLink, Info, Link, PlayCircle, Trash2, X } from 'lucide-react'
 import { api } from '../api/client'
@@ -6,7 +6,16 @@ import type { FileEntry, PlaybackInfo, PlaybackMode } from '../types/api'
 import { FolderQuickActions } from './FolderQuickActions'
 import { QuickTagAdd } from './QuickTagAdd'
 import { UserDefinedTagButton } from './UserDefinedTagButton'
+import { isCloseSwipe } from '../utils/swipeToClose'
 import './PlaybackModal.css'
+
+// Native <video controls> bar height: a swipe starting this close to the
+// bottom edge is the user scrubbing/adjusting, never a close gesture. Keep in
+// sync with --playback-controls-clearance in PlaybackModal.css.
+const CONTROLS_CLEARANCE_PX = 64
+// Swipes that start on these are button/text interactions, not close gestures.
+const SWIPE_IGNORE_SELECTOR =
+  'button, a, input, code, .playback-overlay__direct-link, .playback-overlay__top-right, .playback-overlay__bottom-right'
 
 interface PlaybackModalProps {
   file: FileEntry
@@ -41,6 +50,7 @@ export function PlaybackModal({
   // Which of the two tag-add popovers is open, if any (user report: opening
   // one while the other was already open left both stacked on screen).
   const [openTagPicker, setOpenTagPicker] = useState<'quick' | 'user' | null>(null)
+  const swipeStartRef = useRef<{ pointerId: number; x: number; y: number } | null>(null)
 
   useEffect(() => {
     let cancelled = false
@@ -104,10 +114,49 @@ export function PlaybackModal({
     }
   }
 
+  function handlePointerDown(event: ReactPointerEvent<HTMLDivElement>) {
+    const startsOnControls = window.innerHeight - event.clientY < CONTROLS_CLEARANCE_PX
+    const ignored = (event.target as HTMLElement).closest(SWIPE_IGNORE_SELECTOR) !== null
+    if (!event.isPrimary || (event.pointerType === 'mouse' && event.button !== 0) || startsOnControls || ignored) {
+      swipeStartRef.current = null
+      return
+    }
+    swipeStartRef.current = { pointerId: event.pointerId, x: event.clientX, y: event.clientY }
+  }
+
+  function handlePointerUp(event: ReactPointerEvent<HTMLDivElement>) {
+    const start = swipeStartRef.current
+    swipeStartRef.current = null
+    if (start && start.pointerId === event.pointerId && isCloseSwipe(event.clientX - start.x, event.clientY - start.y)) {
+      onClose()
+    }
+  }
+
   return (
-    <div className="playback-overlay" role="dialog" aria-modal="true" aria-label={file.file_name} onClick={onClose}>
-      <div className="playback-overlay__top-left" onClick={(event) => event.stopPropagation()}>
-        {onMoved && <FolderQuickActions fileId={file.id} onMoved={onMoved} />}
+    <div
+      className="playback-overlay"
+      role="dialog"
+      aria-modal="true"
+      aria-label={file.file_name}
+      onClick={onClose}
+      onPointerDown={handlePointerDown}
+      onPointerUp={handlePointerUp}
+      onPointerCancel={() => {
+        swipeStartRef.current = null
+      }}
+    >
+      <div className="playback-overlay__bottom-right" onClick={(event) => event.stopPropagation()}>
+        {onDelete && (
+          <button
+            type="button"
+            className="playback-overlay__delete"
+            aria-label={t('library.deleteFile')}
+            title={t('library.deleteFile')}
+            onClick={handleDelete}
+          >
+            <Trash2 size={16} />
+          </button>
+        )}
         <div className="playback-overlay__quick-actions">
           {onOpenInfo && (
             <button
@@ -133,6 +182,7 @@ export function PlaybackModal({
             onOpenChange={(open) => setOpenTagPicker(open ? 'user' : null)}
           />
         </div>
+        {onMoved && <FolderQuickActions fileId={file.id} onMoved={onMoved} placement="up" />}
       </div>
 
       <div className="playback-overlay__top-right" onClick={(event) => event.stopPropagation()}>
@@ -148,17 +198,6 @@ export function PlaybackModal({
             <span className="playback-overlay__mode-toggle-label">
               {mode === 'stream' ? t('playbackModal.switchToDirectLink') : t('playbackModal.switchToStream')}
             </span>
-          </button>
-        )}
-        {onDelete && (
-          <button
-            type="button"
-            className="playback-overlay__delete"
-            aria-label={t('library.deleteFile')}
-            title={t('library.deleteFile')}
-            onClick={handleDelete}
-          >
-            <Trash2 size={16} />
           </button>
         )}
         <button

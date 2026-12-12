@@ -93,12 +93,18 @@
   flex-direction: column;
 }
 
+.directory-move-menu__child-row {
+  display: flex;
+  align-items: stretch;
+}
+
 .directory-move-menu__child {
   display: flex;
+  flex: 1;
+  min-width: 0;
   align-items: center;
   gap: var(--space-1);
-  width: 100%;
-  min-height: 28px;
+  min-height: 32px;
   padding: 0 var(--space-2);
   background: transparent;
   border: none;
@@ -109,7 +115,8 @@
   cursor: pointer;
 }
 
-.directory-move-menu__child:hover {
+.directory-move-menu__child:hover,
+.directory-move-menu__drill:hover {
   background: var(--color-surface-raised);
 }
 
@@ -120,6 +127,16 @@
   white-space: nowrap;
 }
 
-.directory-move-menu__child-chevron {
+.directory-move-menu__drill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 32px;
+  padding: 0;
+  background: transparent;
+  border: none;
+  border-radius: var(--radius-sm);
   color: var(--color-text-muted);
+  cursor: pointer;
 }
