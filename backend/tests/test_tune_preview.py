@@ -224,6 +224,20 @@ def test_reference_clip_comes_first_and_is_browser_friendly_h264(engine, prepare
     assert (probe["width"], probe["height"]) == (160, 120)  # source resolution, not the profile's max_dimension
 
 
+@needs_ffmpeg
+def test_encoder_engine_override_is_named_in_the_clip_and_runs_in_software(engine, source):
+    make_video(source["root"] / "clips" / "clip.mp4", duration=4.0)
+    scan_source(engine, source["id"], source["root"])
+    profile = _make_profile(engine, hardware_accel="qsv")
+    session = tune_preview.create_session(_file_row(engine, "clips/clip.mp4").id)
+
+    job = _run(engine, session, _file_row(engine, "clips/clip.mp4"), profile, [{"hardware_accel": "off"}])
+
+    assert job["status"] == "completed"
+    assert [i["item_key"] for i in service.get_job_items(engine, job["id"])] == ["cpu-crf30"]
+    assert (source["root"] / "clips" / "tune-preview_clip.cpu-crf30.s1-d1.mp4").exists()
+
+
 # --- leftovers ---------------------------------------------------------------
 
 
@@ -279,6 +293,9 @@ def test_http_validation_and_session_lifecycle(tmp_path, monkeypatch):
         assert client.post("/api/jobs/tune-preview", json={**body, "variants": []}).status_code == 422
         assert client.post("/api/jobs/tune-preview", json={**body, "duration_seconds": 0}).status_code == 422
         assert client.post("/api/jobs/tune-preview", json={**body, "start_seconds": -1}).status_code == 422
+        assert client.post(
+            "/api/jobs/tune-preview", json={**body, "variants": [{"hardware_accel": "cuda"}]}
+        ).status_code == 422
         assert client.post("/api/jobs/tune-preview", json={**body, "session_id": "x"}).status_code == 404
         assert client.post("/api/jobs/tune-preview", json={**body, "profile_id": "x"}).status_code == 404
         assert client.post("/api/jobs/tune-preview", json={**body, "file_id": "x"}).status_code == 404

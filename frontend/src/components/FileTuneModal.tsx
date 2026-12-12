@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useConversionProfiles } from '../context/ConversionProfilesContext'
 import { api, ApiError, tryApi } from '../api/client'
+import { useBackendStatus } from '../hooks/useBackendStatus'
 import type { FileEntry, FileMediaInfo, JobItem, TunePreviewClip, VariantOverride } from '../types/api'
 import { estimateFullSize, fragmentSeconds } from '../utils/sizeEstimate'
 import { loadTuneSettings, saveTuneSettings } from '../utils/tuneSettings'
@@ -21,12 +22,13 @@ interface VariantRow {
   crf: string
   codec: string
   preset: string
+  hardware: string
 }
 
 let rowCounter = 0
 function newRow(patch: Partial<VariantRow> = {}): VariantRow {
   rowCounter += 1
-  return { key: `row-${rowCounter}`, maxDimension: '', crf: '', codec: '', preset: '', ...patch }
+  return { key: `row-${rowCounter}`, maxDimension: '', crf: '', codec: '', preset: '', hardware: '', ...patch }
 }
 
 function rowToOverride(row: VariantRow): VariantOverride {
@@ -35,6 +37,7 @@ function rowToOverride(row: VariantRow): VariantOverride {
   if (row.crf) override.crf = Number(row.crf)
   if (row.codec) override.video_codec = row.codec
   if (row.preset) override.preset = row.preset
+  if (row.hardware) override.hardware_accel = row.hardware
   return override
 }
 
@@ -57,6 +60,14 @@ function sessionUrl(sessionId: string): string {
 }
 
 const CODEC_OPTIONS = ['h265', 'h264', 'vp9', 'av1']
+
+// Encoder engines the sweep can compare; hardware ones only when the backend's
+// startup probe found them usable (`appInfo.hardware_accel`).
+const HARDWARE_LABEL_KEY: Record<string, string> = {
+  off: 'conversionProfiles.hardwareAccelOff',
+  qsv: 'conversionProfiles.hardwareAccelQsv',
+  vaapi: 'conversionProfiles.hardwareAccelVaapi',
+}
 
 // Common longest-side values in the range typically used for compact
 // archival/test variants (480-1024px) so the dimension sweep can offer a
@@ -81,7 +92,7 @@ const PRESET_LABEL_KEY: Record<string, string> = {
   veryslow: 'conversionProfiles.presetVeryslow',
 }
 
-const SWEEP_PARAMETERS = ['dimension', 'crf', 'codec', 'preset'] as const
+const SWEEP_PARAMETERS = ['dimension', 'crf', 'codec', 'preset', 'hardware'] as const
 type SweepParameter = (typeof SWEEP_PARAMETERS)[number]
 
 // Centered on the app's own defaults (h265 CRF 26, Specification §7): a
@@ -103,6 +114,9 @@ function generateRange(min: number, max: number, step: number): number[] {
 export function FileTuneModal({ file, onClose, onStarted }: FileTuneModalProps) {
   const { t } = useTranslation()
   const { profiles, loading, refresh: refreshProfiles, ensureDefaultProfile } = useConversionProfiles()
+  const backendStatus = useBackendStatus()
+  const hardwareInfo = backendStatus.phase === 'ready' ? backendStatus.appInfo.hardware_accel : null
+  const hardwareOptions = ['off', ...(hardwareInfo?.qsv ? ['qsv'] : []), ...(hardwareInfo?.vaapi ? ['vaapi'] : [])]
   const [profileId, setProfileId] = useState(profiles.find((p) => p.is_default)?.id ?? profiles[0]?.id ?? '')
   const [rows, setRows] = useState<VariantRow[]>([])
   // Last-used inputs (utils/tuneSettings.ts) are the defaults; each field is
@@ -120,6 +134,7 @@ export function FileTuneModal({ file, onClose, onStarted }: FileTuneModalProps) 
   const [sweepDimensions, setSweepDimensions] = useState<number[]>(
     saved.sweepDimensions?.filter((value) => DIMENSION_PRESETS.includes(value)) ?? DIMENSION_PRESETS,
   )
+  const [sweepHardware, setSweepHardware] = useState<string[]>(['off', 'qsv'])
   const [sweepPresetA, setSweepPresetA] = useState<string>(
     PRESET_OPTIONS.find((option) => option === saved.sweepPresetA) ?? 'fast',
   )
@@ -347,6 +362,7 @@ export function FileTuneModal({ file, onClose, onStarted }: FileTuneModalProps) 
     if (override.crf !== undefined) parts.push(`CRF ${override.crf}`)
     if (override.video_codec) parts.push(override.video_codec.toUpperCase())
     if (override.preset) parts.push(t(PRESET_LABEL_KEY[override.preset]))
+    if (override.hardware_accel) parts.push(t(HARDWARE_LABEL_KEY[override.hardware_accel] ?? override.hardware_accel))
     return parts.join(' · ')
   }
 
@@ -482,6 +498,16 @@ export function FileTuneModal({ file, onClose, onStarted }: FileTuneModalProps) 
       return
     }
 
+    if (sweepParameter === 'hardware') {
+      const chosen = hardwareOptions.filter((option) => sweepHardware.includes(option))
+      if (chosen.length === 0) {
+        setGenerateError(t('convertDialog.variantsGenerateErrorHardware'))
+        return
+      }
+      setRows(chosen.map((hardware) => newRow({ hardware })))
+      return
+    }
+
     if (sweepParameter === 'preset') {
       if (sweepPresetA === sweepPresetB) {
         setGenerateError(t('convertDialog.variantsGenerateErrorPreset'))
@@ -595,10 +621,31 @@ export function FileTuneModal({ file, onClose, onStarted }: FileTuneModalProps) 
                   <option value="crf">{t('convertDialog.variantsParameterCrf')}</option>
                   <option value="codec">{t('convertDialog.variantsParameterCodec')}</option>
                   <option value="preset">{t('convertDialog.variantsParameterPreset')}</option>
+                  <option value="hardware">{t('convertDialog.variantsParameterHardware')}</option>
                 </select>
               </label>
 
-              {sweepParameter === 'preset' ? (
+              {sweepParameter === 'hardware' ? (
+                <>
+                  <div className="convert-dialog__codec-options">
+                    {hardwareOptions.map((option) => (
+                      <label key={option} className="convert-dialog__checkbox">
+                        <input
+                          type="checkbox"
+                          checked={sweepHardware.includes(option)}
+                          onChange={() =>
+                            setSweepHardware((current) =>
+                              current.includes(option) ? current.filter((value) => value !== option) : [...current, option],
+                            )
+                          }
+                        />
+                        {t(HARDWARE_LABEL_KEY[option])}
+                      </label>
+                    ))}
+                  </div>
+                  <p className="convert-dialog__hint">{t('convertDialog.variantsHardwareHint')}</p>
+                </>
+              ) : sweepParameter === 'preset' ? (
                 <div className="convert-dialog__sweep-range">
                   <label className="convert-dialog__label">
                     {t('convertDialog.variantsPresetA')}
@@ -713,6 +760,7 @@ export function FileTuneModal({ file, onClose, onStarted }: FileTuneModalProps) 
                         {row.crf && `${t('convertDialog.variantCrf')}: ${row.crf}`}
                         {row.codec && row.codec.toUpperCase()}
                         {row.preset && `${t('convertDialog.variantPreset')}: ${t(PRESET_LABEL_KEY[row.preset])}`}
+                        {row.hardware && t(HARDWARE_LABEL_KEY[row.hardware] ?? row.hardware)}
                       </span>
                       <button
                         type="button"
@@ -840,6 +888,7 @@ interface VariantResultRowProps {
     crf: number
     drop_audio: boolean
     preset: string
+    hardware_accel: string
   }
   onPromoted: () => Promise<void>
 }
@@ -863,6 +912,7 @@ function VariantResultRow({ item, override, baseProfile, onPromoted }: VariantRe
           crf: override.crf ?? baseProfile.crf,
           drop_audio: baseProfile.drop_audio,
           preset: override.preset ?? baseProfile.preset,
+          hardware_accel: override.hardware_accel ?? baseProfile.hardware_accel,
         },
       })
       await onPromoted()

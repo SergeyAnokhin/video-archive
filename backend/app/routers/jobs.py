@@ -370,6 +370,7 @@ class VariantOverride(BaseModel):
     crf: int | None = None
     video_codec: str | None = None
     preset: str | None = None
+    hardware_accel: Literal["off", "qsv", "vaapi"] | None = None
 
 
 class ConvertFileRequest(BaseModel):

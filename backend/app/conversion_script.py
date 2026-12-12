@@ -79,6 +79,7 @@ param(
 $ErrorActionPreference = 'Continue'
 $Encoder = {_ps_string(encoder)}
 $Crf = {params["crf"]}
+$QualityFlag = {_ps_string(conversion.quality_args(encoder, params["crf"])[0])}
 $Preset = {_ps_string(params.get("preset") or "medium")}
 $UsingHardwareEncoder = ${"true" if using_hw_encoder else "false"}
 $MaxDimension = {params.get("max_dimension") or 0}
@@ -108,7 +109,7 @@ function Convert-OneFile([string]$RelativePath) {{
     $TempName = ".$Stem.convert-$([guid]::NewGuid().ToString('N').Substring(0, 8)).$Container"
     $TempPath = Join-Path $Dir $TempName
 
-    $FfmpegArgs = @('-y', '-i', $InputPath, '-c:v', $Encoder, '-crf', "$Crf")
+    $FfmpegArgs = @('-y', '-i', $InputPath, '-c:v', $Encoder, $QualityFlag, "$Crf")
     if (-not $UsingHardwareEncoder) {{
         $FfmpegArgs += @('-preset', $Preset)
     }}

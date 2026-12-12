@@ -141,6 +141,17 @@ def resolve_encoder(video_codec: str, hardware_accel: str = "off") -> str:
     return encoder
 
 
+def quality_args(encoder: str, crf: int) -> list[str]:
+    """The constant-quality flag for `encoder`. Intel QSV encoders do not
+    know `-crf` (ffmpeg accepts and silently ignores it, so every CRF produced
+    the same default-bitrate file); their equivalent is `-global_quality`
+    (ICQ mode), which sits on the same 1-51 scale and, measured against
+    libx265, gives a comparable size/quality at the same number."""
+    if encoder.endswith("_qsv"):
+        return ["-global_quality", str(crf)]
+    return ["-crf", str(crf)]
+
+
 def ffprobe_codec_name(video_codec: str) -> str:
     """The codec name ffprobe reports for a profile's short `video_codec`
     (e.g. `h265` -> `hevc`)."""
@@ -189,7 +200,7 @@ def build_ffmpeg_command(
         args += ["-ss", f"{clip_start:g}"]
     if clip_duration:
         args += ["-t", f"{clip_duration:g}"]
-    args += ["-i", str(input_path), "-c:v", encoder, "-crf", str(crf)]
+    args += ["-i", str(input_path), "-c:v", encoder, *quality_args(encoder, crf)]
 
     # `-preset` is x264/x265/vpx software-encoder vocabulary; hardware
     # encoders (qsv/vaapi) either don't accept it or use a different preset
@@ -384,12 +395,19 @@ def validate_converted_output(path: Path, *, video_codec: str, container: str) -
 
 def encode_variant_suffix(profile: dict, overrides: dict) -> str:
     """Build the `<params>` part of `<basename>.variant-<params>.mp4`
-    (Specification §8.3), e.g. `d1000-crf28` or `h264-d1000-crf28`."""
+    (Specification §8.3), e.g. `d1000-crf28`, `h264-d1000-crf28` or `qsv-crf28`."""
     parts: list[str] = []
 
     codec = overrides.get("video_codec", profile["video_codec"])
     if codec != profile["video_codec"]:
         parts.append(codec)
+
+    # Encoder engine, only when it differs from the profile's: `cpu` for the
+    # software encoder, otherwise the hardware backend's own name.
+    profile_hw = profile.get("hardware_accel") or "off"
+    hardware = overrides.get("hardware_accel", profile_hw)
+    if hardware != profile_hw:
+        parts.append("cpu" if hardware == "off" else hardware)
 
     max_dimension = overrides.get("max_dimension", profile.get("max_dimension"))
     if max_dimension:

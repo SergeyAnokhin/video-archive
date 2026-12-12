@@ -132,6 +132,21 @@ def test_generate_conversion_script_endpoint(engine, source):
     assert "-crf" in body["script"] and "30" in body["script"]
 
 
+def test_generate_script_uses_global_quality_for_qsv(source):
+    from app.conversion_script import generate_powershell_script
+
+    profile = {
+        "video_codec": "h265", "container": "mp4", "crf": 27, "drop_audio": True,
+        "max_dimension": None, "hardware_accel": "qsv", "preset": "medium", "extra_encoder_args": None,
+    }
+    script, _ = generate_powershell_script(profile=profile, overrides=None, root_hint="R", relative_paths=["a.mp4"])
+    assert "$QualityFlag = '-global_quality'" in script and "$Crf = 27" in script
+    off, _ = generate_powershell_script(
+        profile=profile, overrides={"hardware_accel": "off"}, root_hint="R", relative_paths=["a.mp4"]
+    )
+    assert "$QualityFlag = '-crf'" in off
+
+
 def test_generate_conversion_script_unknown_profile_is_404(source):
     with TestClient(app) as client:
         res = client.post(

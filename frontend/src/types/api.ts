@@ -265,6 +265,7 @@ export interface VariantOverride {
   crf?: number
   video_codec?: string
   preset?: string
+  hardware_accel?: string
 }
 
 // A short comparison clip of the tuning window (`tune-preview_*` file).

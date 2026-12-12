@@ -74,6 +74,9 @@ def test_parse_variant_suffix():
         "crf": 30,
     }
     assert parse_variant_suffix("clip.mp4") == {}
+    # An encoder-engine token is not a codec tag.
+    assert parse_variant_suffix("clip.variant-qsv-crf28.mp4") == {"crf": 28}
+    assert parse_variant_suffix("clip.variant-cpu-d720-crf28.mp4") == {"dimension": 720, "crf": 28}
 
 
 def test_compute_variant_tags_identifies_the_swept_axis():
@@ -167,6 +170,12 @@ def test_encode_variant_suffix():
     assert encode_variant_suffix(profile, {"video_codec": "h264", "max_dimension": 1000, "crf": 30}) == "h264-d1000-crf30"
     # Same codec as the profile is not repeated in the suffix.
     assert encode_variant_suffix(profile, {"video_codec": "h265", "crf": 30}) == "crf30"
+    # The encoder engine is named only when it differs from the profile's.
+    assert encode_variant_suffix(profile, {"hardware_accel": "off"}) == "crf28"
+    assert encode_variant_suffix(profile, {"hardware_accel": "qsv"}) == "qsv-crf28"
+    qsv_profile = {**profile, "hardware_accel": "qsv"}
+    assert encode_variant_suffix(qsv_profile, {"hardware_accel": "off"}) == "cpu-crf28"
+    assert encode_variant_suffix(qsv_profile, {"hardware_accel": "qsv"}) == "crf28"
 
 
 def test_build_ffmpeg_command_shape(monkeypatch):

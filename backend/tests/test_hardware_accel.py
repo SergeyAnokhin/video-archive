@@ -58,6 +58,21 @@ def test_build_ffmpeg_command_uses_resolved_hw_encoder(tmp_path):
     assert "libx265" not in args
 
 
+def test_qsv_uses_global_quality_because_it_ignores_crf(tmp_path):
+    # `-crf` is accepted but ignored by *_qsv encoders (every CRF gave the same file).
+    qsv = conversion.build_ffmpeg_command(
+        tmp_path / "in.mp4", tmp_path / "out.mp4", video_codec="h264", crf=24, drop_audio=True, hardware_accel="qsv",
+    )
+    assert qsv[qsv.index("-global_quality") + 1] == "24"
+    assert "-crf" not in qsv
+    software = conversion.build_ffmpeg_command(
+        tmp_path / "in.mp4", tmp_path / "out.mp4", video_codec="h264", crf=24, drop_audio=True,
+    )
+    assert software[software.index("-crf") + 1] == "24"
+    assert "-global_quality" not in software
+    assert conversion.quality_args("hevc_vaapi", 30) == ["-crf", "30"]  # VAAPI left as before (unverified)
+
+
 def test_build_ffmpeg_command_defaults_to_software():
     args = conversion.build_ffmpeg_command(
         __import__("pathlib").Path("in.mp4"), __import__("pathlib").Path("out.mp4"),
@@ -130,3 +145,24 @@ def test_qsv_real_encode_when_available(tmp_path):
     assert ok, err
     info = conversion.probe_media(out)
     assert info["video_codec_name"] == "hevc"
+
+
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg not on PATH")
+def test_qsv_crf_actually_changes_the_output_size(tmp_path):
+    if not hardware_accel.check_hardware_accel().qsv:
+        pytest.skip("QSV not available on this host")
+
+    from .conftest import make_video
+
+    src = tmp_path / "clip.mp4"
+    make_video(src, size="640x360", duration=3.0)
+    sizes = {}
+    for crf in (18, 40):
+        out = tmp_path / f"out{crf}.mp4"
+        args = conversion.build_ffmpeg_command(
+            src, out, video_codec="h264", crf=crf, drop_audio=True, hardware_accel="qsv", decode_hw=False,
+        )
+        ok, err = conversion.run_ffmpeg(args)
+        assert ok, err
+        sizes[crf] = out.stat().st_size
+    assert sizes[18] > sizes[40] * 1.5

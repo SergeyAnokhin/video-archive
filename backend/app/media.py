@@ -152,6 +152,8 @@ def parse_variant_suffix(file_name: str) -> dict:
             parsed["dimension"] = int(part[1:])
         elif part.startswith("crf") and part[3:].isdigit():
             parsed["crf"] = int(part[3:])
+        elif part in ("cpu", "qsv", "vaapi"):
+            continue  # encoder engine: not a badge-worthy parameter
         elif part:
             parsed["codec"] = part
     return parsed
