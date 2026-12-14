@@ -60,9 +60,13 @@ export function QuickTagAdd({ fileId, onTagAdded, open: controlledOpen, onOpenCh
       void (async () => {
         try {
           const query = value.trim()
-          const data = await api<{ tags: Tag[] }>(`/api/tags/used?${new URLSearchParams({ query, limit: '100' })}`)
+          const data = await api<{ tags: Tag[] }>(
+            `/api/tags/used?${new URLSearchParams({ query, limit: '200', include_unused: 'true' })}`,
+          )
           if (!cancelled) {
-            setSuggestions(buildTagSuggestions(getRecentTags(), data.tags))
+            // While typing, show every match (not just the 10-per-block cap
+            // meant to keep the empty-input list compact).
+            setSuggestions(buildTagSuggestions(getRecentTags(), data.tags, query ? 50 : 10))
           }
         } catch {
           if (!cancelled) {

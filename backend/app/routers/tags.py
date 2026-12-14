@@ -51,8 +51,11 @@ def list_tags(
 def list_used_tags(
     query: str | None = Query(default=None),
     limit: int | None = Query(default=None, ge=1, le=1000),
+    include_unused: bool = Query(default=False),
 ):
-    return {"tags": service.list_used_tags(get_engine(), query=query, limit=limit)}
+    return {
+        "tags": service.list_used_tags(get_engine(), query=query, limit=limit, include_unused=include_unused)
+    }
 
 
 @router.post("/tags")

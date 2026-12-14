@@ -416,6 +416,23 @@ def test_list_used_tags_only_includes_assigned_tags(engine, source):
     assert [t["display_name"] for t in used] == ["Beach"]
 
 
+def test_list_used_tags_include_unused_adds_ai_vocabulary(engine, source):
+    """User report: a vocabulary tag defined in Settings but not yet given to
+    any file was impossible to add by hand (not even by typing its first
+    letters). `include_unused=True` -- used by the "add a tag to this file"
+    surfaces -- lists it; a bare ad-hoc tag with no files stays out."""
+    beach = tags_service.create_tag(engine, {"display_name": "Beach"})
+    tags_service.create_tag(engine, {"display_name": "Birthday"})  # vocabulary, never assigned
+    _insert_file_and_tags(engine, source, "f1", [(beach["id"], 80)])
+    adhoc = tags_service.get_or_create_tag(engine, "Orphan")  # ad-hoc, never assigned
+    assert adhoc is not None
+
+    used = tags_service.list_used_tags(engine, include_unused=True)
+    assert [t["display_name"] for t in used] == ["Beach", "Birthday"]
+    prefixed = tags_service.list_used_tags(engine, query="bi", include_unused=True)
+    assert [t["display_name"] for t in prefixed] == ["Birthday"]
+
+
 def test_list_used_tags_prefix_filters_and_orders_by_usage(engine, source):
     beach = tags_service.create_tag(engine, {"display_name": "Beach"})
     birthday = tags_service.create_tag(engine, {"display_name": "Birthday"})

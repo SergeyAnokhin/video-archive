@@ -106,7 +106,9 @@ def list_tags(
     return [_row_to_dict(row) for row in rows]
 
 
-def list_used_tags(engine, query: str | None = None, limit: int | None = None) -> list[dict]:
+def list_used_tags(
+    engine, query: str | None = None, limit: int | None = None, include_unused: bool = False
+) -> list[dict]:
     """Tags actually assigned to at least one file in this archive, from
     *any* pool -- AI vocabulary, user-defined, or plain ad-hoc (as opposed to
     `list_tags()`, which is always scoped to a single managed pool and
@@ -121,8 +123,18 @@ def list_used_tags(engine, query: str | None = None, limit: int | None = None) -
     on a file": they're included even with zero usages (LEFT JOIN, not
     JOIN), so a tag someone just created in Settings' user-defined pool
     shows up as a suggestion right away instead of only after it's first
-    been attached to a file somewhere (user report)."""
-    clauses = ["(ft.id IS NOT NULL OR tc.is_user_defined = 1)"]
+    been attached to a file somewhere (user report).
+
+    `include_unused=True` (the "add a tag to this file" surfaces, user
+    report) drops the "assigned somewhere" requirement for the managed pools
+    too, so an AI-vocabulary tag nobody has been given yet is still
+    suggestable by hand; plain ad-hoc tags that lost their last file stay
+    out (they belong to no list the user can see)."""
+    clauses = [
+        "(ft.id IS NOT NULL OR tc.is_user_defined = 1 OR tc.is_ai_vocabulary = 1)"
+        if include_unused
+        else "(ft.id IS NOT NULL OR tc.is_user_defined = 1)"
+    ]
     params: dict = {}
     if query:
         clauses.append("tc.tag_key LIKE :prefix")

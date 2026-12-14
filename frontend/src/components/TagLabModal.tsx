@@ -118,7 +118,9 @@ export function TagLabModal({ file, onClose, onApplied, hasPrev, hasNext, onPrev
   }, [])
 
   useEffect(() => {
-    tryApi<{ tags: Tag[] }>('/api/tags/used?limit=500').then((data) => setTagOptions(data?.tags ?? []))
+    tryApi<{ tags: Tag[] }>('/api/tags/used?limit=1000&include_unused=true').then((data) =>
+      setTagOptions(data?.tags ?? []),
+    )
   }, [])
 
   useEffect(() => {
@@ -283,7 +285,7 @@ export function TagLabModal({ file, onClose, onApplied, hasPrev, hasNext, onPrev
           (tag) => tag.tag_key.includes(query) || tag.display_name.toLowerCase().includes(query),
         )
       : tagOptions
-    return buildTagSuggestions(getRecentTags(), filtered)
+    return buildTagSuggestions(getRecentTags(), filtered, query ? 50 : 10)
   }, [tagInput, tagOptions])
 
   async function handleVote(tag: SelectedTag, vote: 1 | -1) {

@@ -135,7 +135,7 @@ export function FileInfoPanel({
   }, [hasPrev, hasNext, onPrev, onNext])
 
   const refreshTagOptions = useCallback(async () => {
-    const data = await tryApi<{ tags: Tag[] }>('/api/tags/used?limit=500')
+    const data = await tryApi<{ tags: Tag[] }>('/api/tags/used?limit=1000&include_unused=true')
     if (data) {
       setTagOptions(data.tags)
     }
@@ -260,7 +260,7 @@ export function FileInfoPanel({
           (tag) => tag.tag_key.includes(query) || tag.display_name.toLowerCase().includes(query),
         )
       : tagOptions
-    return buildTagSuggestions(getRecentTags(), filtered)
+    return buildTagSuggestions(getRecentTags(), filtered, query ? 50 : 10)
   }, [tagInput, tagOptions])
 
   async function handleRemoveTag(tagId: string) {
