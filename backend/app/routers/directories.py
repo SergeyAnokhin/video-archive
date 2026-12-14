@@ -8,7 +8,7 @@ from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel
 from sqlalchemy import text
 
-from app import date_split, directory_ops, orphan_previews, preview_cache
+from app import date_split, directory_ops, directory_refresh, orphan_previews, preview_cache
 from app.db import get_engine
 from app.media import (
     compute_variant_tags,
@@ -18,6 +18,7 @@ from app.media import (
 )
 from app.source_access import get_active_source_or_404
 from app.sources import get_source_access
+from app.sources.errors import SourceBusyError
 from app.status import compute_directory_status
 from app.tags import list_top_tags_for_files, top_tags_for_directory_subtree
 
@@ -61,9 +62,12 @@ def get_directory_children(
 
         subdir_rows = conn.execute(
             text(
-                "SELECT relative_path, name, has_folder_preview, folder_preview_generated_at, is_favorite FROM directories "
-                "WHERE source_id = :sid AND parent_relative_path = :path "
-                "ORDER BY name COLLATE NOCASE"
+                "SELECT d.relative_path, d.name, d.has_folder_preview, d.folder_preview_generated_at, d.is_favorite, "
+                "EXISTS(SELECT 1 FROM directories c WHERE c.source_id = d.source_id "
+                "AND c.parent_relative_path = d.relative_path) AS has_subdirectories "
+                "FROM directories d "
+                "WHERE d.source_id = :sid AND d.parent_relative_path = :path "
+                "ORDER BY d.name COLLATE NOCASE"
             ),
             {"sid": source.id, "path": path},
         ).all()
@@ -74,6 +78,7 @@ def get_directory_children(
                 "path": row.relative_path,
                 "name": row.name,
                 "is_favorite": bool(row.is_favorite),
+                "has_subdirectories": bool(row.has_subdirectories),
                 "has_folder_preview": bool(row.has_folder_preview),
                 "folder_preview_generated_at": row.folder_preview_generated_at,
             }
@@ -108,6 +113,27 @@ def get_directory_children(
             entry["has_preview_asset"] = preview_flags.get(entry["id"], entry["has_preview_asset"])
 
     return {"path": path, "directories": directories, "files": files}
+
+
+@router.post("/directories/refresh")
+def refresh_directory(path: str = Query(default="")):
+    """Quick single-folder sync against the source (one listing, no
+    recursion) -- the library calls it in the background whenever a folder is
+    opened. Writes only rows that differ; see `app/directory_refresh.py`.
+    503 when the source is busy or unreachable; the cached listing stays valid."""
+    engine = get_engine()
+    with engine.connect() as conn:
+        source = get_active_source_or_404(conn)
+    try:
+        result = directory_refresh.refresh_directory(engine, source.id, get_source_access(source), path)
+    except directory_refresh.DirectoryNotFoundError:
+        raise _directory_not_found_error(path)
+    except SourceBusyError:
+        raise HTTPException(
+            status_code=503,
+            detail={"error": {"code": "source_busy", "message": "The source is busy; try again shortly."}},
+        )
+    return result.to_dict()
 
 
 @router.get("/directories/search")

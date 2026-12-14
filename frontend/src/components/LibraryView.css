@@ -83,6 +83,17 @@
   border-color: var(--color-accent);
 }
 
+.library-view__folder-check {
+  flex-shrink: 0;
+  font-size: var(--font-size-sm, 0.8rem);
+  color: var(--color-text-muted);
+  white-space: nowrap;
+}
+
+.library-view__folder-check-changes {
+  color: var(--color-accent);
+}
+
 .library-view__icon-spin {
   animation: library-view-spin 1.2s linear infinite;
 }

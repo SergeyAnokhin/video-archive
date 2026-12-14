@@ -196,6 +196,7 @@ export interface DirectoryEntry {
   has_folder_preview: boolean
   folder_preview_generated_at?: string | null
   is_favorite: boolean
+  has_subdirectories?: boolean
 }
 
 export interface FavoriteDirectory {
@@ -234,6 +235,20 @@ export interface FileEntry {
   duration_seconds: number | null
   variant_tags?: VariantTag[]
   ai_tags?: FileTagSummary[]
+}
+
+/** `POST /api/directories/refresh`: result of re-listing one folder on the source. */
+export interface DirectoryRefreshResponse {
+  status: 'updated' | 'unchanged' | 'skipped'
+  reason: string | null
+  added: number
+  removed: number
+  changed: number
+  dirs_added: number
+  dirs_removed: number
+  file_count: number
+  total_size_bytes: number
+  elapsed_ms: number
 }
 
 export interface DirectoryChildrenResponse {

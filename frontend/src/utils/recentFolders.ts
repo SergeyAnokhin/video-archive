@@ -19,6 +19,35 @@ export function getRecentFolders(): string[] {
   }
 }
 
+const MOVE_MENU_STORAGE_KEY = 'video-archive:move-menu-recent'
+export const MOVE_MENU_RECENT_LIMIT = 3
+
+// Per-folder history for DirectoryMoveMenu: for each parent folder, the
+// subfolders most recently picked from its list (most recent first, deduped),
+// so the menu can pin them above the alphabetical rest.
+function readMoveMenuRecents(): Record<string, string[]> {
+  try {
+    const parsed = JSON.parse(window.localStorage.getItem(MOVE_MENU_STORAGE_KEY) ?? '{}')
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {}
+  } catch {
+    return {}
+  }
+}
+
+export function getMoveMenuRecents(parentPath: string): string[] {
+  const list = readMoveMenuRecents()[parentPath]
+  return Array.isArray(list) ? list.filter((path): path is string => typeof path === 'string') : []
+}
+
+export function recordMoveMenuPick(parentPath: string, childPath: string) {
+  const all = readMoveMenuRecents()
+  all[parentPath] = [childPath, ...getMoveMenuRecents(parentPath).filter((p) => p !== childPath)].slice(
+    0,
+    MOVE_MENU_RECENT_LIMIT,
+  )
+  window.localStorage.setItem(MOVE_MENU_STORAGE_KEY, JSON.stringify(all))
+}
+
 const NAV_STORAGE_KEY = 'video-archive:folder-nav-history'
 const NAV_MAX_ENTRIES = 10
 

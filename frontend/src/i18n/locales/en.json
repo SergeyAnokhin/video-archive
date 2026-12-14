@@ -248,6 +248,8 @@
     "quickFilterPlaceholder": "Filter…",
     "quickFilterNoMatches": "No matches in this folder.",
     "refreshFolder": "Refresh folder state and previews",
+    "folderChanges": "+{{added}} / −{{removed}} / ~{{changed}}",
+    "folderCheckedTitle": "Checked against the source in {{ms}} ms",
     "loading": "Loading…",
     "loadError": "Could not load this folder: {{message}}",
     "scanning": "Scanning the source for the first time — this can take a while for a large share. The library will appear as soon as it's done.",

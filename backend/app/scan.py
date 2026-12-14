@@ -87,6 +87,51 @@ def discover_folder_previews(access: SourceAccess, subtree_rel: str = "") -> set
     return found
 
 
+def file_attrs_for_listing(rel_dir: str, entries: list[Entry]) -> dict[str, dict]:
+    """The `files` attributes (keyed by path relative to the source root) for
+    one directory's listing: video/image classification, a video's own `.jpg`
+    collage absorbed (never its own row), `folder-preview.gif` skipped.
+    Shared by the recursive walk and the single-folder refresh."""
+    filenames = [e.name for e in entries if not e.is_dir]
+    lower_names = {name.lower() for name in filenames}
+    video_stems_lower = {
+        _stem_of(name).lower()
+        for name in filenames
+        if _extension_of(name) in SUPPORTED_VIDEO_EXTENSIONS
+    }
+
+    files: dict[str, dict] = {}
+    for entry in entries:
+        if entry.is_dir:
+            continue
+        filename = entry.name
+        if filename.lower() == FOLDER_PREVIEW_FILENAME:
+            continue
+        ext = _extension_of(filename)
+        stem = _stem_of(filename)
+
+        if ext in ("jpg", "jpeg") and stem.lower() in video_stems_lower:
+            # Matched video's own preview asset, not an independent item.
+            continue
+
+        rel_file = f"{rel_dir}/{filename}" if rel_dir else filename
+        is_video = ext in SUPPORTED_VIDEO_EXTENSIONS
+        is_image = ext in SUPPORTED_IMAGE_EXTENSIONS
+        has_preview = is_video and f"{stem.lower()}.jpg" in lower_names
+
+        files[rel_file] = {
+            "directory_rel": rel_dir,
+            "file_name": filename,
+            "extension": ext,
+            "size_bytes": entry.stat.size,
+            "modified_at": entry.stat.modified_at,
+            "is_video_supported": is_video,
+            "is_image_supported": is_image,
+            "has_preview_asset": has_preview,
+        }
+    return files
+
+
 def discover_filesystem(
     access: SourceAccess,
     subtree_rel: str = "",
@@ -112,46 +157,10 @@ def discover_filesystem(
     top_total = 0
 
     for rel_dir, parent_rel, entries in access.walk(subtree_rel, scandir=scandir):
-        filenames = [e.name for e in entries if not e.is_dir]
-        lower_names = {name.lower() for name in filenames}
-        video_stems_lower = {
-            _stem_of(name).lower()
-            for name in filenames
-            if _extension_of(name) in SUPPORTED_VIDEO_EXTENSIONS
-        }
-
         dir_name = rel_dir.rsplit("/", 1)[-1] if rel_dir else access.root_name()
         # Folder-preview flag is filled in after the walk (see below).
         touched_dirs[rel_dir] = (dir_name, parent_rel, False)
-
-        for entry in entries:
-            if entry.is_dir:
-                continue
-            filename = entry.name
-            if filename.lower() == FOLDER_PREVIEW_FILENAME:
-                continue
-            ext = _extension_of(filename)
-            stem = _stem_of(filename)
-
-            if ext in ("jpg", "jpeg") and stem.lower() in video_stems_lower:
-                # Matched video's own preview asset, not an independent item.
-                continue
-
-            rel_file = f"{rel_dir}/{filename}" if rel_dir else filename
-            is_video = ext in SUPPORTED_VIDEO_EXTENSIONS
-            is_image = ext in SUPPORTED_IMAGE_EXTENSIONS
-            has_preview = is_video and f"{stem.lower()}.jpg" in lower_names
-
-            touched_files[rel_file] = {
-                "directory_rel": rel_dir,
-                "file_name": filename,
-                "extension": ext,
-                "size_bytes": entry.stat.size,
-                "modified_at": entry.stat.modified_at,
-                "is_video_supported": is_video,
-                "is_image_supported": is_image,
-                "has_preview_asset": has_preview,
-            }
+        touched_files.update(file_attrs_for_listing(rel_dir, entries))
 
         if on_dir is None:
             continue

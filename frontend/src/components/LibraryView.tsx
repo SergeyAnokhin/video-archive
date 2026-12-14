@@ -41,7 +41,8 @@ import { SimilarFilesModal } from './SimilarFilesModal'
 import { TagDirectoryDialog } from './TagDirectoryDialog'
 import { TagLabModal } from './TagLabModal'
 import { api, ApiError, tryApi } from '../api/client'
-import type { DirectoryChildrenResponse, FileEntry, JobSummary } from '../types/api'
+import type { DirectoryChildrenResponse, DirectoryRefreshResponse, FileEntry, JobSummary } from '../types/api'
+import { formatSize } from '../utils/format'
 import { refreshPreviewCache } from '../utils/previewUrl'
 import { getRecentFolderVisits, recordFolderVisit, recordRecentFolder } from '../utils/recentFolders'
 import { recordRecentlyViewed } from '../utils/recentlyViewed'
@@ -106,6 +107,9 @@ export function LibraryView({ path, onNavigate, activeSearch, onSearch, onClearS
   const [quickFilterOpen, setQuickFilterOpen] = useState(false)
   const [quickFilterText, setQuickFilterText] = useState('')
   const [refreshing, setRefreshing] = useState(false)
+  // Background check of the opened folder against the source (see the effect below).
+  const [checking, setChecking] = useState(false)
+  const [folderCheck, setFolderCheck] = useState<DirectoryRefreshResponse | null>(null)
   const overflowRef = useRef<HTMLDivElement | null>(null)
   const historyRef = useRef<HTMLDivElement | null>(null)
   const quickFilterRef = useRef<HTMLDivElement | null>(null)
@@ -267,6 +271,37 @@ export function LibraryView({ path, onNavigate, activeSearch, onSearch, onClearS
       cancelled = true
     }
   }, [path, activeSearch, reloadTick])
+
+  // Quick single-folder sync against the source each time a folder is opened:
+  // the grid above shows the cached listing instantly, this re-lists just this
+  // folder (one round trip) and reloads the grid only if something differs --
+  // so a folder changed from another machine is current without a full rescan.
+  // Failures (source busy/unreachable) are silent; the cached listing stays.
+  useEffect(() => {
+    if (activeSearch) {
+      return
+    }
+    let cancelled = false
+    setFolderCheck(null)
+    setChecking(true)
+    void tryApi<DirectoryRefreshResponse>(`/api/directories/refresh?path=${encodeURIComponent(path)}`, {
+      method: 'POST',
+    }).then((result) => {
+      if (cancelled) {
+        return
+      }
+      setChecking(false)
+      if (result && result.status !== 'skipped') {
+        setFolderCheck(result)
+        if (result.status === 'updated') {
+          setReloadTick((tick) => tick + 1)
+        }
+      }
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [path, activeSearch])
 
   const segments = path ? path.split('/') : []
   const recentVisits = getRecentFolderVisits().filter((visitPath) => visitPath !== path)
@@ -615,8 +650,28 @@ export function LibraryView({ path, onNavigate, activeSearch, onSearch, onClearS
                 title={t('library.refreshFolder')}
                 onClick={handleManualRefresh}
               >
-                <RefreshCcw size={16} className={refreshing ? 'library-view__icon-spin' : undefined} />
+                <RefreshCcw size={16} className={refreshing || checking ? 'library-view__icon-spin' : undefined} />
               </button>
+              {folderCheck && (
+                <span
+                  className="library-view__folder-check"
+                  title={t('library.folderCheckedTitle', { ms: folderCheck.elapsed_ms })}
+                >
+                  {t('library.folderFileCount', { count: folderCheck.file_count })} •{' '}
+                  {formatSize(folderCheck.total_size_bytes)}
+                  {folderCheck.status === 'updated' && (
+                    <span className="library-view__folder-check-changes">
+                      {' '}
+                      •{' '}
+                      {t('library.folderChanges', {
+                        added: folderCheck.added,
+                        removed: folderCheck.removed,
+                        changed: folderCheck.changed,
+                      })}
+                    </span>
+                  )}
+                </span>
+              )}
             </>
           )}
         </nav>

@@ -79,6 +79,32 @@ def test_directory_children_excludes_non_video_files(tmp_path, monkeypatch):
     assert names == {"clip.mp4"}
 
 
+def test_directory_children_flags_subfolders_that_have_subfolders(tmp_path, monkeypatch):
+    monkeypatch.setattr(db_module, "DATABASE_PATH", tmp_path / "test.db")
+    monkeypatch.setattr(db_module, "_engine", None)
+
+    with TestClient(app) as client:
+        engine = db_module.get_engine()
+        _insert_source_dir_and_files(engine, tmp_path / "source")
+        with engine.begin() as conn:
+            source_id = conn.execute(text("SELECT id FROM sources")).scalar_one()
+            for rel, name, parent in (("a", "a", ""), ("b", "b", ""), ("a/deep", "deep", "a")):
+                conn.execute(
+                    text(
+                        "INSERT INTO directories (id, source_id, relative_path, name, parent_relative_path, "
+                        "has_folder_preview, last_scanned_at, created_at, updated_at) "
+                        "VALUES (:id, :sid, :rel, :name, :parent, 0, :now, :now, :now)"
+                    ),
+                    {"id": str(uuid.uuid4()), "sid": source_id, "rel": rel, "name": name, "parent": parent, "now": _now()},
+                )
+
+        res = client.get("/api/directories/children", params={"path": ""})
+        assert res.status_code == 200
+        flags = {d["path"]: d["has_subdirectories"] for d in res.json()["directories"]}
+
+    assert flags == {"a": True, "b": False}
+
+
 def test_directory_children_top_tags_is_opt_in(tmp_path, monkeypatch):
     monkeypatch.setattr(db_module, "DATABASE_PATH", tmp_path / "test.db")
     monkeypatch.setattr(db_module, "_engine", None)

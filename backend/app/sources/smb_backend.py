@@ -416,7 +416,7 @@ class SMBBackend:
         with _locked(description, wait_timeout=_wait_timeout) as lane:
             return self._call_on_lane(lane, func, *args, **kwargs)
 
-    def scandir(self, rel_dir: str) -> list[Entry]:
+    def scandir(self, rel_dir: str, *, wait_timeout: float | None = None) -> list[Entry]:
         def _do(**kw) -> list[Entry]:
             entries: list[Entry] = []
             for e in smbclient.scandir(self._unc(rel_dir), **kw):
@@ -437,7 +437,7 @@ class SMBBackend:
             return entries
 
         try:
-            return self._with_retry(_do)
+            return self._with_retry(_do, _wait_timeout=wait_timeout)
         except OSError:
             return []
 

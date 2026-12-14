@@ -1,8 +1,9 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ArrowLeft, Check, ChevronRight, Folder, FolderPlus } from 'lucide-react'
 import { tryApi } from '../api/client'
 import type { DirectoryEntry } from '../types/api'
+import { getMoveMenuRecents, recordMoveMenuPick } from '../utils/recentFolders'
 import { CreateFolderDialog } from './CreateFolderDialog'
 import './DirectoryMoveMenu.css'
 
@@ -61,6 +62,52 @@ export function DirectoryMoveMenu({ rootPath, rootName, onPick }: DirectoryMoveM
     }
   }, [current.path])
 
+  // Subfolders last picked from this level go first (the last few, most recent
+  // first), the rest stay alphabetical (the backend's order) below a divider.
+  const { recent, rest } = useMemo(() => {
+    const list = children ?? []
+    const byPath = new Map(list.map((dir) => [dir.path, dir]))
+    const recentDirs = getMoveMenuRecents(current.path)
+      .map((path) => byPath.get(path))
+      .filter((dir): dir is DirectoryEntry => dir !== undefined)
+    const recentPaths = new Set(recentDirs.map((dir) => dir.path))
+    return { recent: recentDirs, rest: list.filter((dir) => !recentPaths.has(dir.path)) }
+  }, [children, current.path])
+
+  function pickChild(dir: DirectoryEntry) {
+    recordMoveMenuPick(current.path, dir.path)
+    onPick(dir.path)
+  }
+
+  function pickHere() {
+    if (stack.length > 1) {
+      recordMoveMenuPick(stack[stack.length - 2].path, current.path)
+    }
+    onPick(current.path)
+  }
+
+  function renderRow(dir: DirectoryEntry) {
+    return (
+      <div key={dir.path} className="directory-move-menu__child-row">
+        <button type="button" className="directory-move-menu__child" onClick={() => pickChild(dir)}>
+          <Folder size={14} />
+          <span>{dir.name}</span>
+        </button>
+        {dir.has_subdirectories && (
+          <button
+            type="button"
+            className="directory-move-menu__drill"
+            aria-label={t('library.moveMenuOpenSubfolders', { name: dir.name })}
+            title={t('library.moveMenuOpenSubfolders', { name: dir.name })}
+            onClick={() => setStack((s) => [...s, { path: dir.path, name: dir.name }])}
+          >
+            <ChevronRight size={14} />
+          </button>
+        )}
+      </div>
+    )
+  }
+
   return (
     <div className="directory-move-menu" onClick={(event) => event.stopPropagation()}>
       <div className="directory-move-menu__header">
@@ -88,7 +135,7 @@ export function DirectoryMoveMenu({ rootPath, rootName, onPick }: DirectoryMoveM
         </button>
       </div>
 
-      <button type="button" className="directory-move-menu__here" onClick={() => onPick(current.path)}>
+      <button type="button" className="directory-move-menu__here" onClick={pickHere}>
         <Check size={14} /> {t('library.moveMenuHere')}
       </button>
 
@@ -96,23 +143,9 @@ export function DirectoryMoveMenu({ rootPath, rootName, onPick }: DirectoryMoveM
 
       {children && children.length > 0 && (
         <div className="directory-move-menu__children">
-          {children.map((dir) => (
-            <div key={dir.path} className="directory-move-menu__child-row">
-              <button type="button" className="directory-move-menu__child" onClick={() => onPick(dir.path)}>
-                <Folder size={14} />
-                <span>{dir.name}</span>
-              </button>
-              <button
-                type="button"
-                className="directory-move-menu__drill"
-                aria-label={t('library.moveMenuOpenSubfolders', { name: dir.name })}
-                title={t('library.moveMenuOpenSubfolders', { name: dir.name })}
-                onClick={() => setStack((s) => [...s, { path: dir.path, name: dir.name }])}
-              >
-                <ChevronRight size={14} />
-              </button>
-            </div>
-          ))}
+          {recent.map(renderRow)}
+          {recent.length > 0 && rest.length > 0 && <div className="directory-move-menu__divider" role="separator" />}
+          {rest.map(renderRow)}
         </div>
       )}
 

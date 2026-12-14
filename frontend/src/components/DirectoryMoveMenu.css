@@ -93,6 +93,12 @@
   flex-direction: column;
 }
 
+.directory-move-menu__divider {
+  height: 1px;
+  margin: var(--space-1) var(--space-2);
+  background: var(--color-border);
+}
+
 .directory-move-menu__child-row {
   display: flex;
   align-items: stretch;

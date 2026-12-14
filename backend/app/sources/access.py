@@ -27,7 +27,11 @@ class SourceAccess:
     def root_name(self) -> str:
         return self._backend.root_name()
 
-    def scandir(self, rel_dir: str) -> list[Entry]:
+    def scandir(self, rel_dir: str, *, wait_timeout: float | None = None) -> list[Entry]:
+        """`wait_timeout` only matters for SMB (queueing for a free
+        connection, raising `SourceBusyError`); other backends ignore it."""
+        if self.protocol == "smb":
+            return self._backend.scandir(rel_dir, wait_timeout=wait_timeout)
         return self._backend.scandir(rel_dir)
 
     def walk(

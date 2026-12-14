@@ -1,5 +1,12 @@
 import { beforeEach, describe, expect, it } from 'vitest'
-import { getRecentFolderVisits, getRecentFolders, recordFolderVisit, recordRecentFolder } from './recentFolders'
+import {
+  getMoveMenuRecents,
+  getRecentFolderVisits,
+  getRecentFolders,
+  recordFolderVisit,
+  recordMoveMenuPick,
+  recordRecentFolder,
+} from './recentFolders'
 
 // No jsdom in this project's vitest setup (see format.test.ts/eta.test.ts --
 // pure-function tests only): a minimal in-memory localStorage stub is enough
@@ -56,6 +63,28 @@ describe('recordRecentFolder / getRecentFolders', () => {
     const result = getRecentFolders()
     expect(result).toHaveLength(10)
     expect(result[0]).toBe('folder-14')
+  })
+})
+
+describe('recordMoveMenuPick / getMoveMenuRecents', () => {
+  it('starts empty for any parent', () => {
+    expect(getMoveMenuRecents('cats')).toEqual([])
+  })
+
+  it('keeps picks per parent folder, most recent first and deduped', () => {
+    recordMoveMenuPick('cats', 'cats/a')
+    recordMoveMenuPick('cats', 'cats/b')
+    recordMoveMenuPick('cats', 'cats/a')
+    recordMoveMenuPick('other', 'other/x')
+    expect(getMoveMenuRecents('cats')).toEqual(['cats/a', 'cats/b'])
+    expect(getMoveMenuRecents('other')).toEqual(['other/x'])
+  })
+
+  it('caps each parent at the recent limit', () => {
+    for (let i = 0; i < 6; i++) {
+      recordMoveMenuPick('cats', `cats/${i}`)
+    }
+    expect(getMoveMenuRecents('cats')).toEqual(['cats/5', 'cats/4', 'cats/3'])
   })
 })
 
