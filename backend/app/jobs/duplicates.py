@@ -8,7 +8,13 @@ parallel like the other bulk jobs -- and probe a video's duration/resolution
 when it was never probed) and `compare` (exact copies by size + sampled hash,
 similar ones by hash distance). The search scope is a folder's files (or the
 whole source) against everything: a pair is kept when at least one side is in
-scope. Not pausable: nothing is stored until the compare phase has finished.
+scope. Resumable: every signature and every exact-copy hash is cached the
+moment it is computed, so a paused, cancelled, failed or backend-restarted job
+re-run (resume / restart / the automatic requeue after a restart) only does the
+work that is still missing. The stored result is replaced only when the compare
+phase finishes, and a source that stops answering (a dropped network share)
+fails the job instead of silently producing a result with holes -- the
+previous result stays untouched.
 """
 
 from __future__ import annotations
@@ -23,8 +29,23 @@ from app import duplicates, media_probe, performance_settings
 from app.jobs import service
 from app.media import preview_gif_relative_path
 from app.sources import get_source_access
+from app.sources.errors import is_not_found
 
 _PROGRESS_INTERVAL_SECONDS = 1.0
+# Consecutive non-"file is gone" read errors that mean the source itself is
+# unreachable rather than one file being unreadable.
+_MAX_CONSECUTIVE_READ_FAILURES = 10
+
+
+class _SourceUnreachable(RuntimeError):
+    pass
+
+
+def _unreachable(where: str) -> _SourceUnreachable:
+    return _SourceUnreachable(
+        f"The source stopped responding ({_MAX_CONSECUTIVE_READ_FAILURES} read errors in a row) while {where}. "
+        "Progress is saved: restart the job to continue."
+    )
 
 
 def _stopped(engine, job: dict, message: str) -> tuple[str, str] | None:
@@ -51,6 +72,7 @@ def run_duplicates_job(engine, job: dict) -> tuple[str, str]:
 
     candidates = duplicates.list_candidates(engine, source.id, set(kinds))
     by_id = {c.id: c for c in candidates}
+    service.clear_job_items(engine, job["id"])  # a resumed/requeued run starts its items afresh
     service.set_job_total_items(engine, job["id"], 2)
 
     # --- phase 1: signatures ---------------------------------------------
@@ -68,18 +90,25 @@ def run_duplicates_job(engine, job: dict) -> tuple[str, str]:
         f"{len(todo)} to hash.",
     )
 
-    progress = {"done": 0, "last": 0.0}
+    progress = {"done": 0, "last": 0.0, "failures": 0}
     progress_lock = threading.Lock()
 
     def process_one(candidate) -> None:
+        failed = None
         try:
             _prepare(engine, access, candidate, bases)
         except Exception as exc:  # noqa: BLE001 - one file must not abort the job
+            failed = exc
             service.log_event(
                 engine, job["id"], None, "warning", "job_item_failed",
                 f"Could not hash {candidate.relative_path}: {exc}",
             )
         with progress_lock:
+            # A file that is simply gone says nothing about the connection.
+            if failed is not None and not is_not_found(failed):
+                progress["failures"] += 1
+            elif failed is None:
+                progress["failures"] = 0
             progress["done"] += 1
             now = time.monotonic()
             if now - progress["last"] >= _PROGRESS_INTERVAL_SECONDS or progress["done"] == len(todo):
@@ -90,14 +119,20 @@ def run_duplicates_job(engine, job: dict) -> tuple[str, str]:
                 )
 
     iterator = iter(todo)
+
+    def next_todo():
+        if progress["failures"] >= _MAX_CONSECUTIVE_READ_FAILURES:
+            return None  # the source is gone: stop feeding it work
+        return next(iterator, None)
+
     worker_count = max(1, performance_settings.get_settings(engine)["parallel_workers"])
-    _results, stop = service.run_sliding_window(
-        job["id"], worker_count, lambda: next(iterator, None), process_one
-    )
+    _results, stop = service.run_sliding_window(job["id"], worker_count, next_todo, process_one)
     if stop:
         stopped = _stopped(engine, job, f"after hashing {progress['done']} of {len(todo)} file(s).")
         if stopped:
             return stopped
+    if progress["failures"] >= _MAX_CONSECUTIVE_READ_FAILURES:
+        raise _unreachable(f"hashing (done {progress['done']} of {len(todo)} file(s))")
     service.complete_job_item(engine, sig_item, message=f"Hashed {len(todo)} file(s).")
 
     # --- phase 2: compare -------------------------------------------------
@@ -167,7 +202,9 @@ def _prepare(engine, access, candidate, bases: dict[str, str]) -> None:
             if candidate.has_preview_asset:
                 try:
                     data = access.read_bytes(preview_gif_relative_path(candidate.relative_path))
-                except Exception:  # noqa: BLE001
+                except Exception as exc:  # noqa: BLE001
+                    if not is_not_found(exc):
+                        raise  # a dropped connection is not "no preview": let the job notice
                     data = None
                 hashes = duplicates.signature_from_gif(data) if data else None
                 if hashes is not None:
@@ -200,7 +237,9 @@ def _find_exact_pairs(engine, job, access, candidates, scope_path: str) -> list[
         if candidate.size_bytes > 0:
             groups.setdefault((candidate.kind, candidate.size_bytes), []).append(candidate)
 
+    cache = duplicates.cached_quick_hashes(engine)
     pairs: list[tuple[str, str]] = []
+    failures = 0
     for members in groups.values():
         if len(members) < 2 or not any(duplicates.in_scope(m.relative_path, scope_path) for m in members):
             continue
@@ -208,6 +247,10 @@ def _find_exact_pairs(engine, job, access, candidates, scope_path: str) -> list[
             return None
         by_hash: dict[str, list[str]] = {}
         for member in members:
+            cached = cache.get(member.id)
+            if cached is not None and cached[0] == member.quick_basis:
+                by_hash.setdefault(cached[1], []).append(member.id)
+                continue
             try:
                 digest = duplicates.quick_hash(access, member.relative_path, member.size_bytes)
             except Exception as exc:  # noqa: BLE001 - an unreadable file just has no exact twin
@@ -215,7 +258,13 @@ def _find_exact_pairs(engine, job, access, candidates, scope_path: str) -> list[
                     engine, job["id"], None, "warning", "job_item_failed",
                     f"Could not read {member.relative_path}: {exc}",
                 )
+                if not is_not_found(exc):
+                    failures += 1
+                    if failures >= _MAX_CONSECUTIVE_READ_FAILURES:
+                        raise _unreachable("checking for exact copies")
                 continue
+            failures = 0
+            duplicates.store_quick_hash(engine, member.id, member.quick_basis, digest)
             by_hash.setdefault(digest, []).append(member.id)
         for ids in by_hash.values():
             for a, b in itertools.combinations(sorted(ids), 2):

@@ -67,8 +67,12 @@ export function ImageViewerModal({
         event.preventDefault()
         onOpenInfo()
       } else if (matchesHotkey(event, 'tags')) {
+        // preventDefault: see PlaybackModal.tsx (the autofocused field would
+        // otherwise receive the typed letter).
+        event.preventDefault()
         setOpenTagPicker((current) => (current === 'quick' ? null : 'quick'))
       } else if (matchesHotkey(event, 'userTags')) {
+        event.preventDefault()
         setOpenTagPicker((current) => (current === 'user' ? null : 'user'))
       }
     }

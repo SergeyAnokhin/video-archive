@@ -234,7 +234,7 @@ export function QuickTagAdd({ fileId, onTagAdded, open: controlledOpen, onOpenCh
         type="button"
         className="quick-tag-add__toggle"
         aria-label={t('library.tagsAddButton')}
-        title={dotTitle ?? withHotkey(t('hint.tags'), 'tags')}
+        title={withHotkey(dotTitle ?? t('hint.tags'), 'tags')}
         onClick={toggleOpen}
       >
         {open ? <X size={16} /> : <TagIcon size={16} />}

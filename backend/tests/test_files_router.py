@@ -624,6 +624,71 @@ def test_move_collision_keep_existing_discards_the_moved_file(engine, source):
         assert conn.execute(text("SELECT COUNT(*) FROM files WHERE id = :id"), {"id": existing_id}).scalar() == 1
 
 
+def test_move_collision_keep_both_adds_an_index_and_keeps_the_assets(engine, source):
+    root_id = _insert_directory(engine, source["id"], "", None)
+    dest_id = _insert_directory(engine, source["id"], "dest", "")
+    (source["root"] / "dest").mkdir()
+    (source["root"] / "clip.mp4").write_bytes(b"new")
+    (source["root"] / "clip.jpg").write_bytes(b"new-jpg")
+    (source["root"] / "dest" / "clip.mp4").write_bytes(b"old")
+    file_id = _insert_file(engine, source["id"], root_id, "clip.mp4", "clip.mp4")
+    existing_id = _insert_file(engine, source["id"], dest_id, "dest/clip.mp4", "clip.mp4")
+
+    with TestClient(app) as client:
+        res = client.post(
+            f"/api/files/{file_id}/move", json={"target_directory": "dest", "on_conflict": "keep_both"}
+        )
+    assert res.status_code == 200
+    body = res.json()
+    assert (body["id"], body["source_discarded"]) == (file_id, False)
+    assert (body["file_name"], body["relative_path"]) == ("clip_1.mp4", "dest/clip_1.mp4")
+
+    assert (source["root"] / "dest" / "clip.mp4").read_bytes() == b"old"
+    assert (source["root"] / "dest" / "clip_1.mp4").read_bytes() == b"new"
+    assert (source["root"] / "dest" / "clip_1.jpg").read_bytes() == b"new-jpg"
+    assert not (source["root"] / "clip.mp4").exists()
+    with engine.connect() as conn:
+        assert conn.execute(text("SELECT COUNT(*) FROM files WHERE id = :id"), {"id": existing_id}).scalar() == 1
+        row = conn.execute(text("SELECT file_name FROM files WHERE id = :id"), {"id": file_id}).fetchone()
+    assert row.file_name == "clip_1.mp4"
+
+
+def test_move_collision_keep_both_continues_an_existing_index(engine, source):
+    root_id = _insert_directory(engine, source["id"], "", None)
+    dest_id = _insert_directory(engine, source["id"], "dest", "")
+    (source["root"] / "dest").mkdir()
+    (source["root"] / "clip_1.jpg").write_bytes(b"new")
+    (source["root"] / "dest" / "clip_1.jpg").write_bytes(b"old")
+    (source["root"] / "dest" / "clip_3.jpg").write_bytes(b"unscanned")  # on disk only
+    file_id = _insert_file(engine, source["id"], root_id, "clip_1.jpg", "clip_1.jpg")
+    _insert_file(engine, source["id"], dest_id, "dest/clip_1.jpg", "clip_1.jpg")
+    _insert_file(engine, source["id"], dest_id, "dest/clip_2.jpg", "clip_2.jpg")
+
+    with TestClient(app) as client:
+        res = client.post(
+            f"/api/files/{file_id}/move", json={"target_directory": "dest", "on_conflict": "keep_both"}
+        )
+    assert res.status_code == 200
+    assert res.json()["file_name"] == "clip_4.jpg"
+    assert (source["root"] / "dest" / "clip_4.jpg").read_bytes() == b"new"
+    assert (source["root"] / "dest" / "clip_3.jpg").read_bytes() == b"unscanned"
+
+
+def test_move_collision_keep_both_does_not_mistake_a_camera_number_for_an_index(engine, source):
+    root_id = _insert_directory(engine, source["id"], "", None)
+    _insert_directory(engine, source["id"], "dest", "")
+    (source["root"] / "dest").mkdir()
+    (source["root"] / "IMG_0123.jpg").write_bytes(b"new")
+    (source["root"] / "dest" / "IMG_0123.jpg").write_bytes(b"old")
+    file_id = _insert_file(engine, source["id"], root_id, "IMG_0123.jpg", "IMG_0123.jpg")
+
+    with TestClient(app) as client:
+        res = client.post(
+            f"/api/files/{file_id}/move", json={"target_directory": "dest", "on_conflict": "keep_both"}
+        )
+    assert res.json()["file_name"] == "IMG_0123_1.jpg"
+
+
 def test_move_with_on_conflict_but_no_conflict_just_moves(engine, source):
     root_id = _insert_directory(engine, source["id"], "", None)
     _insert_directory(engine, source["id"], "dest", "")

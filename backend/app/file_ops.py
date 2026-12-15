@@ -9,6 +9,7 @@ the `app/sources/` layer, so they work for `local` and `smb` sources alike.
 
 from __future__ import annotations
 
+import re
 import uuid
 from datetime import datetime, timezone
 from pathlib import PurePosixPath
@@ -43,9 +44,15 @@ class FileOperationError(Exception):
 # What `move_file()` does when the destination already holds a file of that
 # name: "ask" rejects with `destination_collision` (the caller shows both files
 # and asks), "replace" deletes the destination file and moves in, "keep_existing"
-# deletes the file being moved and leaves the destination untouched. The
-# "deleted" file goes to the source's trash, like any other delete.
-OnConflict = Literal["ask", "replace", "keep_existing"]
+# deletes the file being moved and leaves the destination untouched, and
+# "keep_both" moves the file in under a free `<stem>_<N>.<ext>` name (see
+# `_free_indexed_name`). The "deleted" file goes to the source's trash, like any
+# other delete.
+OnConflict = Literal["ask", "replace", "keep_existing", "keep_both"]
+
+# A trailing `_<N>` index on a file stem. Capped at 3 digits so camera-style
+# stems (`IMG_0123`, `..._20260304`) aren't mistaken for an index we added.
+_INDEX_SUFFIX = re.compile(r"^(?P<base>.+)_(?P<n>\d{1,3})$")
 
 
 class MoveOutcome(NamedTuple):
@@ -102,6 +109,7 @@ def delete_file_rows(conn, file_id: str) -> None:
         text("DELETE FROM duplicate_pairs WHERE file_a_id = :id OR file_b_id = :id"), {"id": file_id}
     )
     conn.execute(text("DELETE FROM duplicate_signatures WHERE file_id = :id"), {"id": file_id})
+    conn.execute(text("DELETE FROM duplicate_quick_hashes WHERE file_id = :id"), {"id": file_id})
     conn.execute(text("DELETE FROM files WHERE id = :id"), {"id": file_id})
 
 
@@ -214,6 +222,33 @@ def _destination_row(conn, file_id: str):
     ).fetchone()
 
 
+def _free_indexed_name(conn, access, row, target_directory: str) -> str:
+    """The first free `<base>_<N>.<ext>` in the destination for the moved
+    file: `clip.mp4` -> `clip_1.mp4`, and a file that already carries an index
+    continues it (`clip_1.mp4` -> `clip_2.mp4`, then `_3`, ...). A name is
+    taken when a library row or a file on disk (scanned or not) holds it, or
+    when its sibling collage `.jpg` / GIF preview would collide."""
+    stem = PurePosixPath(row.file_name).stem
+    suffix = PurePosixPath(row.file_name).suffix
+    match = _INDEX_SUFFIX.match(stem)
+    base, index = (match["base"], int(match["n"]) + 1) if match else (stem, 1)
+    has_collage = _has_sibling_jpg_collage(row.extension)
+
+    while True:
+        name = f"{base}_{index}{suffix}"
+        rel = f"{target_directory}/{name}" if target_directory else name
+        taken = conn.execute(
+            text("SELECT 1 FROM files WHERE source_id = :sid AND relative_path = :path"),
+            {"sid": row.source_id, "path": rel},
+        ).fetchone() is not None
+        taken = taken or access.exists(rel) or access.exists(preview_gif_relative_path(rel))
+        if not taken and has_collage:
+            taken = access.exists(str(PurePosixPath(rel).with_suffix(".jpg")))
+        if not taken:
+            return name
+        index += 1
+
+
 def move_file(engine, file_id: str, target_directory: str, on_conflict: OnConflict = "ask") -> MoveOutcome:
     """Relocates a file to another already-scanned directory in the same
     source (renaming its sibling preview assets alongside) and returns the
@@ -257,7 +292,10 @@ def move_file(engine, file_id: str, target_directory: str, on_conflict: OnConfli
                         "existing_size_bytes": _size_or_none(access, new_rel),
                     },
                 )
-            if on_conflict == "keep_existing":
+            if on_conflict == "keep_both":
+                new_name = _free_indexed_name(conn, access, row, target_directory)
+                new_rel = f"{target_directory}/{new_name}" if target_directory else new_name
+            elif on_conflict == "keep_existing":
                 move_to_trash(
                     conn, access, source_id=row.source_id,
                     relative_path=row.relative_path, size_bytes=row.size_bytes,
@@ -265,12 +303,14 @@ def move_file(engine, file_id: str, target_directory: str, on_conflict: OnConfli
                 delete_file_rows(conn, file_id)
                 kept = _destination_row(conn, existing.id) if existing is not None else None
                 return MoveOutcome(kept, True)
-            # "replace": drop the destination file (its assets and rows) first.
-            move_to_trash(
-                conn, access, source_id=row.source_id, relative_path=new_rel, size_bytes=_size_or_none(access, new_rel)
-            )
-            if existing is not None:
-                delete_file_rows(conn, existing.id)
+            else:
+                # "replace": drop the destination file (its assets and rows) first.
+                move_to_trash(
+                    conn, access, source_id=row.source_id, relative_path=new_rel,
+                    size_bytes=_size_or_none(access, new_rel),
+                )
+                if existing is not None:
+                    delete_file_rows(conn, existing.id)
 
         access.remote_rename(row.relative_path, new_rel)
 
@@ -290,11 +330,17 @@ def move_file(engine, file_id: str, target_directory: str, on_conflict: OnConfli
             text(
                 """
                 UPDATE files
-                SET relative_path = :new_rel, directory_id = :dir_id, updated_at = :now
+                SET relative_path = :new_rel, file_name = :file_name, directory_id = :dir_id, updated_at = :now
                 WHERE id = :id
                 """
             ),
-            {"new_rel": new_rel, "dir_id": target_dir_row.id, "now": _now(), "id": file_id},
+            {
+                "new_rel": new_rel,
+                "file_name": PurePosixPath(new_rel).name,
+                "dir_id": target_dir_row.id,
+                "now": _now(),
+                "id": file_id,
+            },
         )
 
         return MoveOutcome(_destination_row(conn, file_id), False)

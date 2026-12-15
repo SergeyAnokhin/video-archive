@@ -20,6 +20,7 @@ interface TopBarProps {
   onLeftoversClick: () => void
   onJobsToggle: () => void
   onDuplicatesToggle: () => void
+  onLargestFilesToggle: () => void
   activeSearch: ActiveSearch | null
   onSearch: (search: ActiveSearch) => void
   onClearSearch: () => void
@@ -32,6 +33,7 @@ export function TopBar({
   onLeftoversClick,
   onJobsToggle,
   onDuplicatesToggle,
+  onLargestFilesToggle,
   activeSearch,
   onSearch,
   onClearSearch,
@@ -55,7 +57,7 @@ export function TopBar({
   )
 
   // Preview eye (H), theme cycle (L), the leftovers eraser (Shift+E) and the
-  // duplicates screen (Shift+D, button in NavTools.tsx) have keys too.
+  // duplicates and largest-files screens (Shift+D / Shift+L, buttons in NavTools.tsx) have keys too.
   // Re-registered each render so the handlers are never stale.
   useEffect(() => {
     function handleKeyDown(event: KeyboardEvent) {
@@ -74,6 +76,9 @@ export function TopBar({
       } else if (matchesHotkey(event, 'duplicates')) {
         event.preventDefault()
         onDuplicatesToggle()
+      } else if (matchesHotkey(event, 'largestFiles')) {
+        event.preventDefault()
+        onLargestFilesToggle()
       }
     }
     document.addEventListener('keydown', handleKeyDown)

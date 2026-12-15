@@ -38,6 +38,17 @@ def start_duplicates_job(body: StartDuplicatesRequest):
                     status_code=404,
                     detail={"error": {"code": "directory_not_found", "message": f"Directory not found: {path}"}},
                 )
+        # One search at a time (only the latest result is kept): asking again
+        # while one is queued, running or paused (a second tab, a double
+        # click, the screen opening twice) joins it instead of starting another.
+        active = conn.execute(
+            text(
+                "SELECT id FROM jobs WHERE job_type = 'duplicates' "
+                "AND status IN ('queued', 'running', 'paused') ORDER BY created_at DESC LIMIT 1"
+            )
+        ).fetchone()
+    if active is not None:
+        return service.get_job(engine, active.id)
     return service.create_job(
         engine,
         job_type="duplicates",

@@ -47,7 +47,7 @@ const RUN = {
 
 let calls: { method: string; url: string; body?: unknown }[]
 
-function mockBackend(response: DuplicatesResponse) {
+function mockBackend(response: DuplicatesResponse, jobs: unknown[] = []) {
   calls = []
   vi.stubGlobal(
     'fetch',
@@ -55,16 +55,19 @@ function mockBackend(response: DuplicatesResponse) {
       const url = typeof input === 'string' ? input : input.toString()
       const method = init?.method ?? 'GET'
       calls.push({ method, url, body: init?.body ? JSON.parse(String(init.body)) : undefined })
-      const body = url === '/api/duplicates' && method === 'GET' ? response : { ok: true }
+      let body: unknown = { ok: true }
+      if (url === '/api/duplicates' && method === 'GET') body = response
+      else if (url.startsWith('/api/jobs?')) body = { jobs }
+      else if (url === '/api/jobs/duplicates') body = { id: 'job-1' }
       return { ok: true, status: 200, json: async () => body } as Response
     }),
   )
 }
 
-async function renderView(response: DuplicatesResponse) {
-  mockBackend(response)
+async function renderView(response: DuplicatesResponse, jobs: unknown[] = []) {
+  mockBackend(response, jobs)
   render(<DuplicatesView path="" onClose={() => undefined} />)
-  await waitFor(() => expect(screen.queryByText(/Press “Find”|Нажмите «Найти»/)).toBeNull())
+  await screen.findAllByText(/\.jpg$/)
 }
 
 function press(code: string, init: KeyboardEventInit = {}) {
@@ -145,5 +148,55 @@ describe('DuplicatesView', () => {
     await renderView({ run: RUN, pairs: [pair(side('x'), side('y'), 90)] })
     press('Delete')
     expect(calls.some((c) => c.method === 'DELETE')).toBe(false)
+  })
+
+  it('starts a whole-source search on its own when nothing was ever searched, and says to wait', async () => {
+    mockBackend({ run: null, pairs: [] })
+    render(<DuplicatesView path="some/folder" onClose={() => undefined} />)
+
+    await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.url === '/api/jobs/duplicates')).toBe(true))
+    expect(calls.find((c) => c.url === '/api/jobs/duplicates')?.body).toEqual({ path: '', kinds: ['video', 'image'] })
+    expect(await screen.findByText(/Starting the search|Запускаю поиск/)).toBeTruthy()
+    expect(screen.queryByText(/Press “Find”|Нажмите «Найти»/)).toBeNull()
+  })
+
+  it('does not start anything when a result already exists, and offers to run again', async () => {
+    await renderView({ run: RUN, pairs: [pair(side('a'), side('b'), 95)] })
+    expect(calls.some((c) => c.method === 'POST')).toBe(false)
+
+    fireEvent.click(screen.getByRole('button', { name: /Run again|Запустить заново/ }))
+    await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.url === '/api/jobs/duplicates')).toBe(true))
+  })
+
+  it('follows a search that is already running instead of starting another', async () => {
+    mockBackend({ run: null, pairs: [] }, [
+      { id: 'running-1', job_type: 'duplicates', status: 'running', created_at: '2026-12-15T11:00:00Z', parameters: {} },
+    ])
+    render(<DuplicatesView path="" onClose={() => undefined} />)
+
+    await waitFor(() => expect(calls.some((c) => c.url === '/api/duplicates')).toBe(true))
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(calls.some((c) => c.method === 'POST')).toBe(false)
+  })
+
+  it('offers to continue an interrupted search with the same parameters', async () => {
+    mockBackend({ run: null, pairs: [] }, [
+      {
+        id: 'failed-1',
+        job_type: 'duplicates',
+        status: 'failed',
+        created_at: '2026-12-15T11:00:00Z',
+        summary_message: 'Interrupted: the backend restarted while this job was running.',
+        parameters: { path: 'x', kinds: ['image'] },
+      },
+    ])
+    render(<DuplicatesView path="" onClose={() => undefined} />)
+
+    const button = await screen.findByRole('button', { name: /^Continue$|^Продолжить$/ })
+    expect(calls.some((c) => c.method === 'POST')).toBe(false) // no silent restart loop
+    fireEvent.click(button)
+
+    await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.url === '/api/jobs/duplicates')).toBe(true))
+    expect(calls.find((c) => c.url === '/api/jobs/duplicates')?.body).toEqual({ path: 'x', kinds: ['image'] })
   })
 })

@@ -5,7 +5,9 @@ duration column."""
 
 from __future__ import annotations
 
+import errno
 import io
+import os
 import random
 
 import pytest
@@ -17,6 +19,7 @@ from app import duplicates, trash
 from app.jobs import service
 from app.jobs.duplicates import run_duplicates_job
 from app.scan import scan_source
+from app.sources import get_source_access
 
 
 def pattern(seed: int, size: tuple[int, int]) -> Image.Image:
@@ -273,6 +276,127 @@ def test_cancel_stops_before_storing(engine, source):
     assert duplicates.list_results(engine) == {"run": None, "pairs": []}
 
 
+# --- resuming ---------------------------------------------------------------
+
+
+def test_second_run_reuses_cached_exact_copy_hashes(engine, source, monkeypatch):
+    payload = b"\x00\x01 same bytes " * 1000
+    for rel in ("one/v.mp4", "two/v.mp4"):
+        (source["root"] / rel).parent.mkdir(parents=True, exist_ok=True)
+        (source["root"] / rel).write_bytes(payload)
+    scan_source(engine, source["id"], source["root"])
+    run_job(engine)
+
+    def boom(*_args):
+        raise AssertionError("the exact-copy hash should have been cached")
+
+    monkeypatch.setattr(duplicates, "quick_hash", boom)
+    status, _ = run_job(engine)
+
+    assert status == "completed"
+    assert list(stored_pairs(engine).values()) == [(0.0, 1)]
+
+
+def test_changed_file_gets_its_exact_copy_hash_recomputed(engine, source):
+    for rel in ("one/v.mp4", "two/v.mp4"):
+        (source["root"] / rel).parent.mkdir(parents=True, exist_ok=True)
+        (source["root"] / rel).write_bytes(b"A" * 5000)
+    scan_source(engine, source["id"], source["root"])
+    run_job(engine)
+    assert len(stored_pairs(engine)) == 1
+
+    changed = source["root"] / "two/v.mp4"
+    changed.write_bytes(b"B" * 5000)  # same size, other content
+    os.utime(changed, (1_700_000_000, 1_700_000_000))
+    scan_source(engine, source["id"], source["root"])
+    run_job(engine)
+
+    assert stored_pairs(engine) == {}
+
+
+def test_pause_then_resume_completes_the_same_job(engine, source):
+    save_image(source["root"], "a.jpg", 1, (320, 240))
+    save_image(source["root"], "b.jpg", 1, (640, 480))
+    scan_source(engine, source["id"], source["root"])
+    job = service.create_job(engine, "duplicates", "source", None, {"path": "", "kinds": ["image"]})
+    service.start_job(engine, job["id"])
+    service.request_pause(job["id"])
+
+    status, _ = run_duplicates_job(engine, job)
+
+    assert status == "paused"
+    assert duplicates.list_results(engine) == {"run": None, "pairs": []}
+    service.clear_pause_request(job["id"])
+    status, _ = run_duplicates_job(engine, job)  # what resume + the worker do
+    assert status == "completed"
+    assert len(stored_pairs(engine)) == 1
+
+
+def test_unreachable_source_fails_the_job_and_keeps_the_previous_result(engine, source, monkeypatch):
+    save_image(source["root"], "a.jpg", 1, (320, 240))
+    save_image(source["root"], "b.jpg", 1, (640, 480))
+    scan_source(engine, source["id"], source["root"])
+    run_job(engine)
+    assert len(stored_pairs(engine)) == 1
+    for index in range(14):
+        save_image(source["root"], f"new/{index}.jpg", 100 + index, (320, 240))
+    scan_source(engine, source["id"], source["root"])
+
+    class DroppedShare:
+        def __init__(self, real):
+            self._real = real
+
+        def __getattr__(self, name):
+            return getattr(self._real, name)
+
+        def read_bytes(self, _rel_path):
+            raise OSError(errno.EIO, "network name no longer available")
+
+    monkeypatch.setattr(
+        "app.jobs.duplicates.get_source_access", lambda src: DroppedShare(get_source_access(src))
+    )
+
+    with pytest.raises(RuntimeError, match="stopped responding"):
+        run_job(engine)
+
+    assert len(stored_pairs(engine)) == 1  # the earlier result was not replaced by a holey one
+
+
+def test_a_missing_file_does_not_count_as_a_dropped_source(engine, source):
+    for index in range(14):
+        save_image(source["root"], f"p/{index}.jpg", 200 + index, (160, 120))
+    scan_source(engine, source["id"], source["root"])
+    for index in range(14):
+        (source["root"] / f"p/{index}.jpg").unlink()  # vanished after the scan
+
+    status, _ = run_job(engine)
+
+    assert status == "completed"
+
+
+def test_backend_restart_requeues_a_running_search_once(engine, source):
+    job = service.create_job(engine, "duplicates", "source", None, {"path": "", "kinds": ["image"]})
+    service.start_job(engine, job["id"])
+
+    service.reap_orphaned_jobs(engine)
+    requeued = service.get_job(engine, job["id"])
+    assert requeued["status"] == "queued" and not requeued["interrupted"]
+
+    service.start_job(engine, job["id"])  # the worker picks it up and the backend dies again
+    service.reap_orphaned_jobs(engine)
+    failed = service.get_job(engine, job["id"])
+    assert failed["status"] == "failed" and failed["interrupted"]
+
+
+def test_backend_restart_still_fails_other_running_jobs(engine, source):
+    job = service.create_job(engine, "rescan", "source", None, {})
+    service.start_job(engine, job["id"])
+
+    service.reap_orphaned_jobs(engine)
+
+    assert service.get_job(engine, job["id"])["status"] == "failed"
+
+
 # --- results and API --------------------------------------------------------
 
 
@@ -335,6 +459,10 @@ def test_endpoints(engine, source):
         assert started.status_code == 200
         job = started.json()
         assert job["job_type"] == "duplicates" and job["scope_ref"] == "d"
+
+        # Asking again while that search is still queued joins it.
+        again = client.post("/api/jobs/duplicates", json={"path": "", "kinds": ["video"]})
+        assert again.json()["id"] == job["id"]
 
         run_duplicates_job(engine, {**job, "parameters": {"path": "d", "kinds": ["image"]}})
         body = client.get("/api/duplicates").json()

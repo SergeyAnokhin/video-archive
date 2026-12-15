@@ -6,6 +6,7 @@ import { NavTools } from './NavTools'
 import { SettingsModal, type TabId } from './SettingsModal'
 import { JobsModal } from './JobsModal'
 import { DuplicatesView } from './DuplicatesView'
+import { LargestFilesView } from './LargestFilesView'
 import { DirectoryTree } from './DirectoryTree'
 import { LibraryView } from './LibraryView'
 import { BackendStatusPanel } from './BackendStatusPanel'
@@ -22,6 +23,7 @@ export function AppLayout() {
   const [settingsTab, setSettingsTab] = useState<TabId>('source')
   const [jobsOpen, setJobsOpen] = useState(false)
   const [duplicatesOpen, setDuplicatesOpen] = useState(false)
+  const [largestOpen, setLargestOpen] = useState(false)
   const [selectedPath, setSelectedPath] = useState('')
   const [activeSearch, setActiveSearch] = useState<ActiveSearch | null>(null)
 
@@ -69,6 +71,7 @@ export function AppLayout() {
         }}
         onJobsToggle={() => setJobsOpen((open) => !open)}
         onDuplicatesToggle={() => setDuplicatesOpen((open) => !open)}
+        onLargestFilesToggle={() => setLargestOpen((open) => !open)}
         activeSearch={activeSearch}
         onSearch={setActiveSearch}
         onClearSearch={() => setActiveSearch(null)}
@@ -83,6 +86,10 @@ export function AppLayout() {
             onOpenDuplicates={() => {
               setNavOpen(false)
               setDuplicatesOpen(true)
+            }}
+            onOpenLargestFiles={() => {
+              setNavOpen(false)
+              setLargestOpen(true)
             }}
           />
           <h2 className="app-nav__title">{t('sidebar.title')}</h2>
@@ -129,6 +136,7 @@ export function AppLayout() {
         <JobsModal onClose={() => setJobsOpen(false)} onNavigate={handleSelectPath} />
       )}
       {duplicatesOpen && source && <DuplicatesView path={selectedPath} onClose={() => setDuplicatesOpen(false)} />}
+      {largestOpen && source && <LargestFilesView onClose={() => setLargestOpen(false)} />}
     </div>
   )
 }

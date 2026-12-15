@@ -79,6 +79,13 @@ describe('ImageViewerModal keyboard', () => {
     expect(screen.queryAllByRole('textbox')).toHaveLength(0)
   })
 
+  it('T and U keydowns are cancelled, so the letter is not typed into the popover field they open', () => {
+    setup()
+    // fireEvent returns false when the event was preventDefault()-ed.
+    expect(fireEvent.keyDown(document, { code: 'KeyT', key: 't' })).toBe(false)
+    expect(fireEvent.keyDown(document, { code: 'KeyU', key: 'u' })).toBe(false)
+  })
+
   it('Esc closes an open tag popover first and the viewer only on the next press', () => {
     const p = setup()
     press('KeyT')

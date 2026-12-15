@@ -1,4 +1,4 @@
-import { Check, Columns2, Film, Loader2, ScanSearch, Star, Trash2, X } from 'lucide-react'
+import { Check, Columns2, Film, Loader2, Pause, Play, RefreshCw, ScanSearch, Star, Trash2, X } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
@@ -9,6 +9,7 @@ import type { JobSummary } from '../types/api'
 import {
   biggerResolution,
   biggerSize,
+  decideOnOpen,
   pairKey,
   recommendKeep,
   visiblePairs,
@@ -44,6 +45,8 @@ export function DuplicatesView({ path, onClose }: DuplicatesViewProps) {
   const [limit, setLimit] = useState(PAGE_SIZE)
   const [jobId, setJobId] = useState<string | null>(null)
   const [message, setMessage] = useState<{ text: string; error?: boolean } | null>(null)
+  /** The last search that stopped half-way (failed, cancelled, backend restarted). */
+  const [interrupted, setInterrupted] = useState<JobSummary | null>(null)
   const [busyIds, setBusyIds] = useState<Set<string>>(new Set())
   const [selectedKey, setSelectedKey] = useState<string | null>(null)
   const [comparing, setComparing] = useState<DuplicatePair | null>(null)
@@ -57,22 +60,41 @@ export function DuplicatesView({ path, onClose }: DuplicatesViewProps) {
     }
   }
 
-  // First paint: the last result, and a search that is already running.
+  // On open: show the stored result and then decide what the search needs --
+  // follow one that is already queued / running / paused, offer to continue one
+  // that was interrupted, or (nothing was ever searched) start one for the
+  // whole source and let the user wait for it.
   useEffect(() => {
-    void load()
-  }, [])
-  const mountedJobs = useRef(jobs)
-  useEffect(() => {
-    const running = mountedJobs.current.find(
-      (job) => job.job_type === 'duplicates' && (job.status === 'running' || job.status === 'queued'),
-    )
-    if (running) {
-      setJobId(running.id)
+    let cancelled = false
+    void (async () => {
+      const [loaded, jobList] = await Promise.all([
+        tryApi<DuplicatesResponse>('/api/duplicates'),
+        tryApi<{ jobs: JobSummary[] }>('/api/jobs?limit=200'),
+      ])
+      if (cancelled || !loaded) {
+        return
+      }
+      setData(loaded)
+      const action = decideOnOpen(loaded.run, jobList?.jobs ?? [])
+      if (action.kind === 'attach') {
+        setJobId(action.job.id)
+      } else if (action.kind === 'interrupted') {
+        setInterrupted(action.job)
+      } else if (action.kind === 'start') {
+        void startSearch({ path: '', kinds: ['video', 'image'] })
+      }
+    })()
+    return () => {
+      cancelled = true
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
   const job: JobSummary | null = jobId ? (jobs.find((candidate) => candidate.id === jobId) ?? null) : null
-  const searching = job !== null && (job.status === 'queued' || job.status === 'running')
+  // `starting`: the job was just created and the jobs list has not caught up yet.
+  const starting = jobId !== null && job === null
+  const searching = starting || (job !== null && (job.status === 'queued' || job.status === 'running'))
+  const paused = job !== null && job.status === 'paused'
   const finishedStatus = job?.status
   useEffect(() => {
     if (!jobId || !finishedStatus) {
@@ -81,30 +103,49 @@ export function DuplicatesView({ path, onClose }: DuplicatesViewProps) {
     if (finishedStatus === 'completed') {
       void load()
       setMessage(null)
+      setInterrupted(null)
       setJobId(null)
     } else if (finishedStatus === 'failed' || finishedStatus === 'cancelled') {
-      setMessage({ text: job?.summary_message ?? t('duplicates.jobFailed'), error: finishedStatus === 'failed' })
+      setInterrupted(job)
       setJobId(null)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [jobId, finishedStatus])
 
-  async function startSearch() {
+  /** Starts a search -- `params` continue an interrupted one (the backend caches
+   * every hash, so only what is missing is redone); none = the controls above. */
+  async function startSearch(params?: { path: string; kinds: string[] }) {
     const selectedKinds = (['video', 'image'] as const).filter((kind) => kinds[kind])
-    if (selectedKinds.length === 0 || searching) {
+    const body = params ?? { path: scope === 'folder' ? path : '', kinds: selectedKinds }
+    if (body.kinds.length === 0 || searching || paused) {
       return
     }
     setMessage(null)
-    const started = await tryApi<JobSummary>('/api/jobs/duplicates', {
-      method: 'POST',
-      body: { path: scope === 'folder' ? path : '', kinds: selectedKinds },
-    })
+    setInterrupted(null)
+    const started = await tryApi<JobSummary>('/api/jobs/duplicates', { method: 'POST', body })
     if (started) {
       setJobId(started.id)
       void refresh()
     } else {
       setMessage({ text: t('duplicates.startFailed'), error: true })
     }
+  }
+
+  async function pauseOrResume(action: 'pause' | 'resume') {
+    if (!jobId) {
+      return
+    }
+    const result = await tryApi(`/api/jobs/${jobId}/${action}`, { method: 'POST' })
+    if (result === null) {
+      setMessage({ text: t('duplicates.startFailed'), error: true })
+    }
+    void refresh()
+  }
+
+  function continueInterrupted() {
+    const parameters = interrupted?.parameters ?? {}
+    const kindList = Array.isArray(parameters.kinds) ? (parameters.kinds as string[]) : ['video', 'image']
+    void startSearch({ path: typeof parameters.path === 'string' ? parameters.path : '', kinds: kindList })
   }
 
   const pairs = useMemo(() => visiblePairs(data?.pairs ?? [], minSimilarity), [data, minSimilarity])
@@ -241,11 +282,17 @@ export function DuplicatesView({ path, onClose }: DuplicatesViewProps) {
             type="button"
             className="duplicates__find"
             onClick={() => void startSearch()}
-            disabled={searching || (!kinds.video && !kinds.image)}
+            disabled={searching || paused || (!kinds.video && !kinds.image)}
             title={t('duplicates.findHint')}
           >
-            {searching ? <Loader2 size={14} className="duplicates__spin" /> : <ScanSearch size={14} />}
-            {run ? t('duplicates.findAgain') : t('duplicates.find')}
+            {searching ? (
+              <Loader2 size={14} className="duplicates__spin" />
+            ) : run ? (
+              <RefreshCw size={14} />
+            ) : (
+              <ScanSearch size={14} />
+            )}
+            {run ? t('duplicates.rerun') : t('duplicates.find')}
           </button>
 
           <label className="duplicates__slider" title={t('duplicates.similarityHint')}>
@@ -264,24 +311,57 @@ export function DuplicatesView({ path, onClose }: DuplicatesViewProps) {
           </label>
         </div>
 
-        {searching && (
+        {(searching || paused) && (
           <div className="duplicates__progress" role="status">
             <div className="duplicates__progress-text">
-              {progressItem?.step_name === 'compare' || (job && !progressItem)
-                ? t('duplicates.phaseCompare')
-                : t('duplicates.phaseSignatures', { message: progressItem?.message ?? '' })}
+              {paused
+                ? t('duplicates.paused')
+                : starting || !job
+                  ? t('duplicates.waiting')
+                  : progressItem?.step_name === 'compare' || !progressItem
+                    ? t('duplicates.phaseCompare')
+                    : t('duplicates.phaseSignatures', { message: progressItem.message ?? '' })}
+              {!run && <span className="duplicates__wait-note"> {t('duplicates.waitNote')}</span>}
             </div>
             <div className="duplicates__progress-bar">
               <div style={{ width: `${progressItem?.progress_pct ?? 0}%` }} />
             </div>
+            <div className="duplicates__progress-actions">
+              {paused ? (
+                <button type="button" className="duplicates__small-btn" onClick={() => void pauseOrResume('resume')}>
+                  <Play size={14} /> {t('duplicates.resume')}
+                </button>
+              ) : (
+                job && (
+                  <button
+                    type="button"
+                    className="duplicates__small-btn"
+                    title={t('duplicates.pauseHint')}
+                    onClick={() => void pauseOrResume('pause')}
+                  >
+                    <Pause size={14} /> {t('duplicates.pause')}
+                  </button>
+                )
+              )}
+            </div>
           </div>
+        )}
+        {interrupted && !searching && !paused && (
+          <p className="duplicates__message duplicates__message--error" role="alert">
+            {interrupted.status === 'cancelled' ? t('duplicates.cancelled') : t('duplicates.interrupted')}{' '}
+            {interrupted.summary_message && <span>{interrupted.summary_message} </span>}
+            <button type="button" className="duplicates__small-btn" onClick={continueInterrupted}>
+              <Play size={14} /> {t('duplicates.continue')}
+            </button>
+          </p>
         )}
         {message && (
           <p className={`duplicates__message${message.error ? ' duplicates__message--error' : ''}`}>{message.text}</p>
         )}
 
-        {run && !searching && (
+        {run && !searching && !paused && (
           <p className="duplicates__summary">
+            {t('duplicates.updatedAt', { date: new Date(run.finished_at).toLocaleString() })} ·{' '}
             {t('duplicates.summary', {
               pairs: pairs.length,
               files: run.compared_files,
@@ -297,8 +377,10 @@ export function DuplicatesView({ path, onClose }: DuplicatesViewProps) {
         )}
 
         <div className="duplicates__list">
-          {!run && !searching && <p className="duplicates__empty">{t('duplicates.intro')}</p>}
-          {run && !searching && pairs.length === 0 && <p className="duplicates__empty">{t('duplicates.empty')}</p>}
+          {data && !run && !searching && !paused && !interrupted && (
+            <p className="duplicates__empty">{t('duplicates.intro')}</p>
+          )}
+          {run && !searching && !paused && pairs.length === 0 && <p className="duplicates__empty">{t('duplicates.empty')}</p>}
           {shown.map((pair) => (
             <div
               key={pairKey(pair)}

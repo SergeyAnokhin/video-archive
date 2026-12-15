@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest'
+import type { JobSummary } from '../types/api'
 import {
   biggerResolution,
   biggerSize,
+  decideOnOpen,
   orderPair,
   pairKey,
   recommendKeep,
@@ -94,5 +96,63 @@ describe('withoutFiles / pairKey', () => {
   it('keys a pair the same way in either order', () => {
     const p = pair({}, {})
     expect(pairKey(p)).toBe(pairKey({ a: p.b, b: p.a }))
+  })
+})
+
+describe('decideOnOpen', () => {
+  const run = {
+    job_id: 'j0',
+    scope_path: '',
+    kinds: ['video', 'image'],
+    compared_files: 5,
+    skipped_without_signature: 0,
+    finished_at: '2026-12-15T10:00:00Z',
+  }
+  function job(status: JobSummary['status'], createdAt: string, jobType = 'duplicates'): JobSummary {
+    return {
+      id: `${jobType}-${status}-${createdAt}`,
+      job_type: jobType,
+      scope_type: 'source',
+      scope_ref: null,
+      scope_label: null,
+      status,
+      parameters: {},
+      started_at: null,
+      finished_at: null,
+      summary_message: null,
+      total_items: null,
+      failed_item_count: 0,
+      interrupted: false,
+      created_at: createdAt,
+      updated_at: createdAt,
+    }
+  }
+
+  it('starts a search when nothing was ever searched', () => {
+    expect(decideOnOpen(null, [])).toEqual({ kind: 'start' })
+    expect(decideOnOpen(null, [job('running', '2026-12-15T11:00:00Z', 'rescan')])).toEqual({ kind: 'start' })
+  })
+
+  it('shows the stored result when there is nothing newer to report', () => {
+    expect(decideOnOpen(run, [])).toEqual({ kind: 'show' })
+    expect(decideOnOpen(run, [job('completed', '2026-12-15T10:00:00Z')])).toEqual({ kind: 'show' })
+  })
+
+  it('follows a search that is queued, running or paused', () => {
+    for (const status of ['queued', 'running', 'paused'] as const) {
+      expect(decideOnOpen(run, [job(status, '2026-12-15T11:00:00Z')]).kind).toBe('attach')
+      expect(decideOnOpen(null, [job(status, '2026-12-15T11:00:00Z')]).kind).toBe('attach')
+    }
+  })
+
+  it('offers to continue the latest failed or cancelled search, even with no result yet', () => {
+    expect(decideOnOpen(null, [job('failed', '2026-12-15T11:00:00Z')]).kind).toBe('interrupted')
+    expect(decideOnOpen(run, [job('cancelled', '2026-12-15T11:00:00Z')]).kind).toBe('interrupted')
+  })
+
+  it('ignores a failed attempt that is older than the stored result and judges by the newest job', () => {
+    expect(decideOnOpen(run, [job('failed', '2026-12-15T09:00:00Z')])).toEqual({ kind: 'show' })
+    const jobs = [job('failed', '2026-12-15T11:00:00Z'), job('completed', '2026-12-15T12:00:00Z')]
+    expect(decideOnOpen(run, jobs)).toEqual({ kind: 'show' })
   })
 })

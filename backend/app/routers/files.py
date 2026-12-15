@@ -709,7 +709,8 @@ class MoveFileRequest(BaseModel):
     # What to do when the destination already has a file of this name: "ask"
     # answers 409 `destination_collision` (carrying `existing_file_id` /
     # `existing_size_bytes`), "replace" overwrites it, "keep_existing" deletes
-    # the file being moved instead. See `file_ops.OnConflict`.
+    # the file being moved instead, "keep_both" moves it in under a free
+    # `<name>_<N>` name. See `file_ops.OnConflict`.
     on_conflict: file_ops.OnConflict = "ask"
 
 

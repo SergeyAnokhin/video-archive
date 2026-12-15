@@ -1043,4 +1043,17 @@ MIGRATIONS: dict[int, list[str]] = {
           AND id NOT IN (SELECT DISTINCT tag_id FROM file_tags)
         """,
     ],
+    # Resumable duplicates search: the exact-copy check's sampled SHA-1 (three
+    # ranged reads per file of a same-size group, the slow part over SMB) is
+    # cached like `duplicate_signatures`, so a restarted/resumed `duplicates`
+    # job only reads files it has not hashed yet. `basis` = size + modified_at.
+    58: [
+        """
+        CREATE TABLE duplicate_quick_hashes (
+            file_id TEXT PRIMARY KEY,
+            basis TEXT NOT NULL,
+            digest TEXT NOT NULL
+        )
+        """,
+    ],
 }

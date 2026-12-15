@@ -30,6 +30,7 @@ from app.routers import (
     image_tune,
     interface_settings,
     jobs,
+    largest_files,
     log_files,
     log_rotation_settings,
     logs,
@@ -113,6 +114,7 @@ app.include_router(sources.router, prefix="/api")
 app.include_router(tree.router, prefix="/api")
 app.include_router(directories.router, prefix="/api")
 app.include_router(files.router, prefix="/api")
+app.include_router(largest_files.router, prefix="/api")
 app.include_router(trash.router, prefix="/api")
 app.include_router(duplicates.router, prefix="/api")
 app.include_router(interface_settings.router, prefix="/api")

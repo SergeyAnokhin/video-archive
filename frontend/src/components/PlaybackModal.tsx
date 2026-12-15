@@ -142,8 +142,12 @@ export function PlaybackModal({
       } else if (matchesHotkey(event, 'toggleMode') && info) {
         setMode((current) => (current === 'stream' ? 'direct_link' : 'stream'))
       } else if (matchesHotkey(event, 'tags')) {
+        // preventDefault: the popover autofocuses its text field, and without it
+        // the browser types this very keypress's letter into that field.
+        event.preventDefault()
         setOpenTagPicker((current) => (current === 'quick' ? null : 'quick'))
       } else if (matchesHotkey(event, 'userTags')) {
+        event.preventDefault()
         setOpenTagPicker((current) => (current === 'user' ? null : 'user'))
       }
     }

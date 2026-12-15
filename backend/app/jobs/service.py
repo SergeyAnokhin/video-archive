@@ -95,6 +95,7 @@ _EVENT_EMOJI = {
     "job_pause_requested": "⏸️",
     "job_pause_honored": "⏸️",
     "job_resumed": "▶️",
+    "job_requeued": "🔁",
     "job_item_started": "▶️",
     "job_item_progress": "⏳",
     "job_item_completed": "✅",
@@ -161,8 +162,15 @@ PAUSABLE_JOB_TYPES = frozenset(
         "cleanup",
         "migrate_legacy_previews",
         "split_by_date",
+        "duplicates",
     }
 )
+
+# Job types a backend restart puts back on the queue (once) instead of failing:
+# their handler caches its progress as it goes, so a re-run only does what is
+# missing. Once, because a job that itself keeps killing the process (an
+# out-of-memory compare) must not restart-loop forever.
+AUTO_REQUEUE_JOB_TYPES = frozenset({"duplicates"})
 
 
 def request_pause(job_id: str) -> None:
@@ -663,10 +671,23 @@ def reap_orphaned_jobs(engine) -> int:
     Marks each one `failed` with a clear summary instead of a bespoke
     "requeue" mechanism, so the existing Restart button (which already
     re-submits a failed/cancelled job's exact `parameters` unchanged) simply
-    becomes available for it. Returns how many jobs were reaped."""
+    becomes available for it. A job of an `AUTO_REQUEUE_JOB_TYPES` type is put
+    back on the queue instead -- the first time only. Returns how many jobs
+    were handled."""
     with engine.connect() as conn:
-        rows = conn.execute(text("SELECT id FROM jobs WHERE status = 'running'")).all()
+        rows = conn.execute(text("SELECT id, job_type FROM jobs WHERE status = 'running'")).all()
     for row in rows:
+        if row.job_type in AUTO_REQUEUE_JOB_TYPES and not _was_requeued(engine, row.id):
+            with engine.begin() as conn:
+                conn.execute(
+                    text("UPDATE jobs SET status = 'queued', updated_at = :now WHERE id = :id"),
+                    {"now": _now(), "id": row.id},
+                )
+            log_event(
+                engine, row.id, None, "info", "job_requeued",
+                "The backend restarted while this job was running: queued again, it continues where it stopped.",
+            )
+            continue
         finish_job(
             engine,
             row.id,
@@ -675,6 +696,25 @@ def reap_orphaned_jobs(engine) -> int:
             interrupted=True,
         )
     return len(rows)
+
+
+def clear_job_items(engine, job_id: str) -> None:
+    """Drops a job's items -- for a handler that starts over (after a resume or
+    a requeue) and would otherwise show the interrupted run's stale `running`
+    items next to its own."""
+    with engine.begin() as conn:
+        conn.execute(text("DELETE FROM job_items WHERE job_id = :id"), {"id": job_id})
+
+
+def _was_requeued(engine, job_id: str) -> bool:
+    with engine.connect() as conn:
+        return (
+            conn.execute(
+                text("SELECT 1 FROM app_events WHERE job_id = :id AND event_type = 'job_requeued' LIMIT 1"),
+                {"id": job_id},
+            ).fetchone()
+            is not None
+        )
 
 
 def set_job_total_items(engine, job_id: str, total: int) -> None:

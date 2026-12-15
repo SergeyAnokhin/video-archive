@@ -1,5 +1,7 @@
-// Data shapes of `GET /api/duplicates` and the "which copy to keep" rules of
-// the Duplicates screen.
+// Data shapes of `GET /api/duplicates`, the "which copy to keep" rules and the
+// "what to do on open" decision of the Duplicates screen.
+
+import type { JobStatus, JobSummary } from '../types/api'
 
 export interface DuplicateSide {
   id: string
@@ -41,6 +43,41 @@ export interface DuplicatesResponse {
 }
 
 export type Side = 'a' | 'b'
+
+/** What the screen does when it opens, given the stored result and the jobs list. */
+export type OpenAction =
+  | { kind: 'show' }
+  | { kind: 'attach'; job: JobSummary } // a search is queued / running / paused: follow it
+  | { kind: 'interrupted'; job: JobSummary } // the last search failed or was cancelled: offer to continue
+  | { kind: 'start' } // nothing was ever searched: start one for the whole source
+
+const ACTIVE_STATUSES: JobStatus[] = ['queued', 'running', 'paused']
+
+export function isActiveSearch(job: JobSummary): boolean {
+  return ACTIVE_STATUSES.includes(job.status)
+}
+
+export function latestDuplicatesJob(jobs: JobSummary[]): JobSummary | null {
+  const found = jobs.filter((job) => job.job_type === 'duplicates')
+  found.sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))
+  return found[0] ?? null
+}
+
+export function decideOnOpen(run: DuplicateRun | null, jobs: JobSummary[]): OpenAction {
+  const latest = latestDuplicatesJob(jobs)
+  if (latest && isActiveSearch(latest)) {
+    return { kind: 'attach', job: latest }
+  }
+  // A failed attempt older than the stored result no longer matters.
+  if (
+    latest &&
+    (latest.status === 'failed' || latest.status === 'cancelled') &&
+    (!run || Date.parse(latest.created_at) > Date.parse(run.finished_at))
+  ) {
+    return { kind: 'interrupted', job: latest }
+  }
+  return run ? { kind: 'show' } : { kind: 'start' }
+}
 
 export function pixelCount(side: DuplicateSide): number | null {
   return side.width && side.height ? side.width * side.height : null

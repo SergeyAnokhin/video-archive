@@ -145,6 +145,11 @@ class Candidate:
         stamp = self.preview_generated_at if self.kind == "video" else self.modified_at
         return f"{self.size_bytes}|{stamp}"
 
+    @property
+    def quick_basis(self) -> str:
+        """What the cached exact-copy hash was computed from."""
+        return f"{self.size_bytes}|{self.modified_at}"
+
 
 def is_excluded_name(file_name: str) -> bool:
     """Test-mode artifacts (`.original.`, `.variant-`, tune-preview clips) are
@@ -206,6 +211,28 @@ def store_signature(engine, file_id: str, basis: str, hashes: list[str]) -> None
                 """
             ),
             {"id": file_id, "basis": basis, "hashes": json.dumps(hashes), "now": _now()},
+        )
+
+
+def cached_quick_hashes(engine) -> dict[str, tuple[str, str]]:
+    """`file id -> (basis, digest)` of every cached exact-copy hash."""
+    with engine.connect() as conn:
+        return {
+            row.file_id: (row.basis, row.digest)
+            for row in conn.execute(text("SELECT file_id, basis, digest FROM duplicate_quick_hashes"))
+        }
+
+
+def store_quick_hash(engine, file_id: str, basis: str, digest: str) -> None:
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                """
+                INSERT INTO duplicate_quick_hashes (file_id, basis, digest) VALUES (:id, :basis, :digest)
+                ON CONFLICT(file_id) DO UPDATE SET basis = :basis, digest = :digest
+                """
+            ),
+            {"id": file_id, "basis": basis, "digest": digest},
         )
 
 

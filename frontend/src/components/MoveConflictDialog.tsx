@@ -1,4 +1,4 @@
-import { Film, Replace, Trash2, X } from 'lucide-react'
+import { Copy, Film, Replace, Trash2, X } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
@@ -47,7 +47,7 @@ export function MoveConflictDialog({ fileId, targetDirectory, conflict, onResolv
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
-  async function resolve(onConflict: 'replace' | 'keep_existing') {
+  async function resolve(onConflict: 'replace' | 'keep_existing' | 'keep_both') {
     setBusy(true)
     setError(null)
     try {
@@ -95,6 +95,9 @@ export function MoveConflictDialog({ fileId, targetDirectory, conflict, onResolv
             disabled={busy}
           >
             <Replace size={14} /> {t('library.moveConflictReplace')}
+          </button>
+          <button type="button" className="convert-dialog__button" onClick={() => void resolve('keep_both')} disabled={busy}>
+            <Copy size={14} /> {t('library.moveConflictKeepBoth')}
           </button>
           <button type="button" className="convert-dialog__button" onClick={() => void resolve('keep_existing')} disabled={busy}>
             <Trash2 size={14} /> {t('library.moveConflictKeepExisting')}
