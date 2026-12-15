@@ -33,6 +33,7 @@ class TaggingSettingsRequest(BaseModel):
     top_tag_count: int = service.DEFAULT_TOP_TAG_COUNT
     image_resolution: int = service.DEFAULT_IMAGE_RESOLUTION
     request_timeout_seconds: int = service.DEFAULT_REQUEST_TIMEOUT_SECONDS
+    quick_tag_provider_entry_id: str | None = None
 
 
 class TaggingPreviewRequest(BaseModel):

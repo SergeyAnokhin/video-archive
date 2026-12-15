@@ -6,6 +6,7 @@
 }
 
 .quick-tag-add__toggle {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -29,7 +30,7 @@
   min-width: 220px;
   max-width: min(80vw, 320px);
   padding: var(--space-2) var(--space-3);
-  background: rgba(0, 0, 0, 0.35);
+  background: rgba(0, 0, 0, 0.6);
   backdrop-filter: blur(6px);
   -webkit-backdrop-filter: blur(6px);
   border: 1px solid rgba(255, 255, 255, 0.25);
@@ -79,4 +80,107 @@
   margin: 0;
   font-size: 11px;
   color: #ff8080;
+}
+
+/* Status dot on the toggle: amber = the AI is working, green = its tags are
+   waiting to be looked at, red = the run failed. */
+.quick-tag-add__dot {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  width: 9px;
+  height: 9px;
+  border: 1px solid rgba(0, 0, 0, 0.6);
+  border-radius: 50%;
+}
+
+.quick-tag-add__dot--running {
+  background: #ffb020;
+  animation: quick-tag-add-pulse 1.1s ease-in-out infinite;
+}
+
+.quick-tag-add__dot--ready {
+  background: #3ddc84;
+}
+
+.quick-tag-add__dot--error {
+  background: #ff5c5c;
+}
+
+@keyframes quick-tag-add-pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
+
+.quick-tag-add__ai {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+}
+
+.quick-tag-add__ai-button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: 30px;
+  padding: 0 var(--space-3);
+  background: rgba(255, 255, 255, 0.16);
+  border: 1px solid rgba(255, 255, 255, 0.3);
+  border-radius: var(--radius-sm);
+  color: #fff;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.quick-tag-add__ai-button:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.28);
+}
+
+.quick-tag-add__ai-button:disabled {
+  cursor: default;
+  opacity: 0.8;
+}
+
+.quick-tag-add__ai-status {
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.75);
+}
+
+.quick-tag-add__ai-status--error {
+  color: #ff8080;
+}
+
+.quick-tag-add__spin {
+  animation: quick-tag-add-spin 1s linear infinite;
+}
+
+@keyframes quick-tag-add-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* "What is on this file" block shared by both overlay popovers. */
+.file-tag-chips {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.file-tag-chips__title {
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.7);
+}
+
+.file-tag-chips__empty {
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.55);
+}
+
+.file-tag-chips__list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
 }

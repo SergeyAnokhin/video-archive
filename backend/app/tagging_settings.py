@@ -35,6 +35,9 @@ def _row_to_dict(row) -> dict:
         "top_tag_count": row.top_tag_count,
         "image_resolution": row.image_resolution,
         "request_timeout_seconds": row.request_timeout_seconds,
+        # Provider entry the playback screen's one-tap AI tagging uses;
+        # None = the first enabled entry (see `app/quick_tag.py`).
+        "quick_tag_provider_entry_id": row.quick_tag_provider_entry_id,
         "updated_at": row.updated_at,
     }
 
@@ -47,6 +50,13 @@ def get_settings(engine) -> dict:
 
 def update_settings(engine, data: dict) -> dict:
     now = _now()
+    # A per-install id (provider entries are never exported/imported), so an
+    # update that doesn't mention it -- e.g. a settings import -- keeps it.
+    quick_entry_id = (
+        data["quick_tag_provider_entry_id"]
+        if "quick_tag_provider_entry_id" in data
+        else get_settings(engine)["quick_tag_provider_entry_id"]
+    )
     with engine.begin() as conn:
         conn.execute(
             text(
@@ -57,11 +67,13 @@ def update_settings(engine, data: dict) -> dict:
                     top_tag_count = :top_count,
                     image_resolution = :resolution,
                     request_timeout_seconds = :timeout,
+                    quick_tag_provider_entry_id = :quick_entry_id,
                     updated_at = :now
                 WHERE id = 1
                 """
             ),
             {
+                "quick_entry_id": quick_entry_id or None,
                 "frame_count": data.get("sample_frame_count", DEFAULT_SAMPLE_FRAME_COUNT),
                 "combine": bool(data.get("combine_into_collage", DEFAULT_COMBINE_INTO_COLLAGE)),
                 "top_count": data.get("top_tag_count", DEFAULT_TOP_TAG_COUNT),

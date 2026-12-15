@@ -20,6 +20,7 @@ router = APIRouter()
 class AppSettingsImportRequest(BaseModel):
     tags: dict | None = None
     conversion_profiles: list[dict] | None = None
+    image_profiles: list[dict] | None = None
     preview_layouts: list[dict] | None = None
     conversion_settings: dict | None = None
     preview_settings: dict | None = None

@@ -6,6 +6,7 @@ import { api, rawApi } from '../api/client'
 interface AppSettingsImportResult {
   tags_upserted: number
   profiles_created: number
+  image_profiles_created: number
   layouts_created: number
   settings_applied: string[]
 }
@@ -42,6 +43,7 @@ export function AppSettingsExportSection() {
         t('appSettingsExport.importResult', {
           tags: result.tags_upserted,
           profiles: result.profiles_created,
+          imageProfiles: result.image_profiles_created,
           layouts: result.layouts_created,
         }),
       )

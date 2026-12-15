@@ -620,7 +620,7 @@ export function FileInfoPanel({
               <Wand2 size={14} /> {t('library.convertFile')}
             </button>
           )}
-          {file.is_video_supported && (
+          {(file.is_video_supported || file.is_image_supported) && (
             <button type="button" className="convert-dialog__button" onClick={onTune}>
               <SlidersHorizontal size={14} /> {t('library.tuneFile')}
             </button>

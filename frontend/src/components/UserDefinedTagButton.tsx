@@ -2,7 +2,9 @@ import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 
 import { useTranslation } from 'react-i18next'
 import { Sparkles, X } from 'lucide-react'
 import { api, tryApi } from '../api/client'
+import { useFileTags } from '../hooks/useFileTags'
 import type { Tag } from '../types/api'
+import { FileTagChips } from './FileTagChips'
 import { TagBadge } from './TagBadge'
 import './QuickTagAdd.css'
 import './UserDefinedTagButton.css'
@@ -53,6 +55,15 @@ export function UserDefinedTagButton({
   // had registered at all, see TagBadge.tsx's `confirmed` prop).
   const [confirmedId, setConfirmedId] = useState<string | null>(null)
   const inputRef = useRef<HTMLInputElement | null>(null)
+  // The overlay (playback/image screens) also lists this file's user-defined
+  // tags with a remove button and stays open after a pick so several can be
+  // added/removed in a row; the panel variant sits next to the info panel's
+  // own tag list and keeps the original pick-one-and-close behaviour.
+  const overlay = variant === 'overlay'
+  const fileTags = useFileTags(fileId, open && overlay)
+  const userTags = fileTags.tags.filter((tag) => tag.is_user_defined)
+  const userTagIds = new Set(userTags.map((tag) => tag.tag_id))
+  const visibleOptions = overlay ? options.filter((tag) => !userTagIds.has(tag.id)) : options
 
   useEffect(() => {
     if (!open) {
@@ -87,7 +98,13 @@ export function UserDefinedTagButton({
       })
       setValue('')
       onTagAdded?.()
-      if (confirmId) {
+      if (overlay) {
+        void fileTags.refetch()
+        if (confirmId) {
+          setConfirmedId(confirmId)
+          window.setTimeout(() => setConfirmedId(null), 350)
+        }
+      } else if (confirmId) {
         setConfirmedId(confirmId)
         window.setTimeout(() => {
           setConfirmedId(null)
@@ -100,6 +117,16 @@ export function UserDefinedTagButton({
       setError(t('library.tagsAddError'))
     } finally {
       setAdding(false)
+    }
+  }
+
+  async function handleRemove(tagId: string) {
+    setError(null)
+    try {
+      await fileTags.remove(tagId)
+      onTagAdded?.()
+    } catch {
+      setError(t('library.tagsRemoveError'))
     }
   }
 
@@ -147,6 +174,14 @@ export function UserDefinedTagButton({
       </button>
       {open && (
         <form className={formClass} onSubmit={handleSubmit}>
+          {overlay && (
+            <FileTagChips
+              title={t('library.userDefinedTagsCurrentTitle')}
+              tags={userTags}
+              onRemove={(tagId) => void handleRemove(tagId)}
+              emptyText={t('library.tagsCurrentNone')}
+            />
+          )}
           <input
             ref={inputRef}
             type="text"
@@ -158,9 +193,9 @@ export function UserDefinedTagButton({
             onKeyDown={handleKeyDown}
             disabled={adding}
           />
-          {options.length > 0 && (
+          {visibleOptions.length > 0 && (
             <div className={suggestionsClass}>
-              {options.map((tag) => (
+              {visibleOptions.map((tag) => (
                 <TagBadge
                   key={tag.id}
                   displayName={tag.display_name}

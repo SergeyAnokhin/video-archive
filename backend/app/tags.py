@@ -462,6 +462,75 @@ def replace_scored_tags(engine, file_id: str, scored_tags: list[dict]) -> None:
         )
 
 
+def add_scored_tags(engine, file_id: str, scored_tags: list[dict]) -> int:
+    """Merge model-scored tags into `file_id` without disturbing what is
+    already there (unlike `replace_scored_tags()`, which wipes every
+    assignment): a tag the file already carries -- hand-picked, user-defined
+    or from an earlier AI run -- is left exactly as it is, ids that no longer
+    exist in `tag_catalog` are dropped. Used by the playback screen's quick
+    AI tagging (`app/quick_tag.py`). Each item is `{id, score,
+    provider_name, model_name}`; returns how many rows were inserted."""
+    if not scored_tags:
+        return 0
+    now = _now()
+    valid_ids = {
+        tag["id"] for tag in list_tags_by_ids(engine, [entry["id"] for entry in scored_tags]) if tag is not None
+    }
+    inserted = 0
+    with engine.begin() as conn:
+        present = {
+            row.tag_id
+            for row in conn.execute(text("SELECT tag_id FROM file_tags WHERE file_id = :file_id"), {"file_id": file_id})
+        }
+        for entry in scored_tags:
+            if entry["id"] not in valid_ids or entry["id"] in present:
+                continue
+            present.add(entry["id"])
+            conn.execute(
+                text(
+                    """
+                    INSERT INTO file_tags (id, file_id, tag_id, score, provider_name, model_name, assigned_at)
+                    VALUES (:id, :file_id, :tag_id, :score, :provider_name, :model_name, :now)
+                    """
+                ),
+                {
+                    "id": str(uuid.uuid4()),
+                    "file_id": file_id,
+                    "tag_id": entry["id"],
+                    "score": entry["score"],
+                    "provider_name": entry["provider_name"],
+                    "model_name": entry["model_name"],
+                    "now": now,
+                },
+            )
+            inserted += 1
+        if inserted:
+            conn.execute(
+                text("UPDATE files SET tagged_at = :now, updated_at = :now WHERE id = :id"),
+                {"now": now, "id": file_id},
+            )
+    return inserted
+
+
+def list_file_tag_ids(engine, file_id: str, *, ai_vocabulary_only: bool = False) -> set[str]:
+    """Ids of the tags currently assigned (score > 0) to `file_id`;
+    `ai_vocabulary_only` narrows them to the AI vocabulary pool -- the only
+    tags a vision model is ever asked to choose between."""
+    pool_sql = "AND tc.is_ai_vocabulary = 1" if ai_vocabulary_only else ""
+    with engine.connect() as conn:
+        rows = conn.execute(
+            text(
+                f"""
+                SELECT ft.tag_id FROM file_tags ft
+                JOIN tag_catalog tc ON tc.id = ft.tag_id
+                WHERE ft.file_id = :file_id AND ft.score > 0 {pool_sql}
+                """
+            ),
+            {"file_id": file_id},
+        ).all()
+    return {row.tag_id for row in rows}
+
+
 def remove_file_tag(engine, file_id: str, tag_id: str) -> bool:
     """Un-assign `tag_id` from `file_id` (user request -- editable tags in
     `FileInfoPanel`). Returns whether an assignment actually existed."""

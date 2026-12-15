@@ -145,6 +145,8 @@ def test_get_file_tags_and_tag_filtered_listing_over_http(tmp_path, monkeypatch)
                 "provider_name": "openrouter",
                 "model_name": None,
                 "assigned_at": now,
+                "is_user_defined": False,
+                "is_ai_vocabulary": True,
             }
         ]
 
@@ -178,6 +180,8 @@ def test_manual_tag_assign_and_remove_over_http(tmp_path, monkeypatch):
                 "provider_name": "manual",
                 "model_name": None,
                 "assigned_at": r.json()["tags"][0]["assigned_at"],
+                "is_user_defined": False,
+                "is_ai_vocabulary": True,
             }
         ]
 
@@ -285,6 +289,52 @@ def test_tagging_settings_roundtrip_over_http(tmp_path, monkeypatch):
         assert r.json()["sample_frame_count"] == 6
         assert r.json()["combine_into_collage"] is False
         assert r.json()["image_resolution"] == 720
+        assert r.json()["quick_tag_provider_entry_id"] is None
+
+
+def test_quick_tag_endpoints_over_http(tmp_path, monkeypatch):
+    from app import quick_tag, tag_lab
+
+    with _fresh_client(tmp_path, monkeypatch) as client:
+        engine = db_module.get_engine()
+        _source_id, file_id = _insert_source_and_folder(engine, tmp_path / "source")
+
+        # Nothing run yet -> idle.
+        assert client.get(f"/api/files/{file_id}/quick-tag").json()["status"] == "idle"
+
+        # No enabled provider -> refused with a readable code; unknown file -> 404.
+        r = client.post(f"/api/files/{file_id}/quick-tag")
+        assert r.status_code == 400
+        assert r.json()["detail"]["error"]["code"] == "no_provider_enabled"
+        r = client.post(f"/api/files/{uuid.uuid4()}/quick-tag")
+        assert r.status_code == 404
+
+        # With a provider the POST returns at once with a running state; the
+        # background body is replaced by a stub so no network is involved.
+        entry = client.post(
+            "/api/settings/provider-entries",
+            json={
+                "provider_type": "openrouter", "display_name": "or", "enabled": True,
+                "api_key": "sk-test", "vision_model": "model-a",
+            },
+        ).json()
+        monkeypatch.setattr(quick_tag._executor, "submit", lambda *_a, **_k: None)
+        r = client.post(f"/api/files/{file_id}/quick-tag")
+        assert r.status_code == 200
+        assert (r.json()["status"], r.json()["model_name"]) == ("running", "model-a")
+
+        # A second tap while it is running does not start another run.
+        assert client.post(f"/api/files/{file_id}/quick-tag").json()["status"] == "running"
+
+        # Finish it by hand the way the worker would, then clear the dot.
+        monkeypatch.setattr(
+            tag_lab, "run_tag_lab",
+            lambda *_a, **_k: (_ for _ in ()).throw(tag_lab.TagLabError("tag_lab_failed", "nope")),
+        )
+        quick_tag.run_quick_tag(engine, file_id, entry)
+        state = client.get(f"/api/files/{file_id}/quick-tag").json()
+        assert (state["status"], state["error"], state["unseen"]) == ("error", "nope", True)
+        assert client.post(f"/api/files/{file_id}/quick-tag/seen").json()["unseen"] is False
 
 
 @pytest.mark.skipif(ffmpeg_missing, reason="ffmpeg/ffprobe not on PATH")

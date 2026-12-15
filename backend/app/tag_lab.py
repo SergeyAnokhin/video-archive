@@ -157,7 +157,13 @@ def prepare_tag_lab(engine, file_id: str) -> dict:
     return {"images": images_out, "prompt": prompt}
 
 
-def run_tag_lab(engine, file_id: str, provider_entry_id: str) -> dict:
+def run_tag_lab(
+    engine, file_id: str, provider_entry_id: str, *, origin: str = "lab", suggested_limit: int | None = None
+) -> dict:
+    """`origin`/`suggested_limit` are for the playback screen's quick AI
+    tagging (`app/quick_tag.py`), which reuses this run unchanged: it records
+    the run as `'quick'` and snapshots only the top `suggested_limit` scoring
+    tags as "suggested", since that is all it goes on to apply."""
     row = _file_row(engine, file_id)
 
     entry = provider_entries.get_entry(engine, provider_entry_id)
@@ -207,7 +213,11 @@ def run_tag_lab(engine, file_id: str, provider_entry_id: str) -> dict:
 
     run_id = str(uuid.uuid4())
     suggested_tags = [tag for tag in tags_out if tag["score"] > 0]
-    tag_lab_feedback.record_run(engine, run_id, entry["provider_type"], entry["vision_model"], file_id, suggested_tags)
+    if suggested_limit is not None:
+        suggested_tags = suggested_tags[:suggested_limit]
+    tag_lab_feedback.record_run(
+        engine, run_id, entry["provider_type"], entry["vision_model"], file_id, suggested_tags, origin=origin
+    )
 
     return {
         "run_id": run_id,

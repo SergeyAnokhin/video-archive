@@ -1,6 +1,19 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Check, ChevronLeft, ChevronRight, Copy, ExternalLink, Info, Link, PlayCircle, Trash2, X } from 'lucide-react'
+import {
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  Copy,
+  ExternalLink,
+  FastForward,
+  Info,
+  Link,
+  PlayCircle,
+  SkipForward,
+  Trash2,
+  X,
+} from 'lucide-react'
 import { api } from '../api/client'
 import type { FileEntry, PlaybackInfo, PlaybackMode } from '../types/api'
 import { FolderQuickActions } from './FolderQuickActions'
@@ -185,6 +198,32 @@ export function PlaybackModal({
             open={openTagPicker === 'quick'}
             onOpenChange={(open) => setOpenTagPicker(open ? 'quick' : null)}
           />
+        </div>
+        <div className="playback-overlay__seek-row">
+          {info && mode === 'stream' && (
+            <div className="playback-overlay__seek">
+              <button
+                type="button"
+                className="playback-overlay__seek-btn"
+                aria-label={t('playbackModal.seekForward10')}
+                title={t('playbackModal.seekForward10')}
+                onClick={() => seekForward(10)}
+              >
+                <FastForward size={16} />
+                {t('playbackModal.seekForward10Short')}
+              </button>
+              <button
+                type="button"
+                className="playback-overlay__seek-btn"
+                aria-label={t('playbackModal.seekForward60')}
+                title={t('playbackModal.seekForward60')}
+                onClick={() => seekForward(60)}
+              >
+                <SkipForward size={16} />
+                {t('playbackModal.seekForward60Short')}
+              </button>
+            </div>
+          )}
           <UserDefinedTagButton
             fileId={file.id}
             onTagAdded={onTagAdded}
@@ -192,28 +231,6 @@ export function PlaybackModal({
             onOpenChange={(open) => setOpenTagPicker(open ? 'user' : null)}
           />
         </div>
-        {info && mode === 'stream' && (
-          <div className="playback-overlay__seek">
-            <button
-              type="button"
-              className="playback-overlay__seek-btn"
-              aria-label={t('playbackModal.seekForward10')}
-              title={t('playbackModal.seekForward10')}
-              onClick={() => seekForward(10)}
-            >
-              {t('playbackModal.seekForward10Short')}
-            </button>
-            <button
-              type="button"
-              className="playback-overlay__seek-btn"
-              aria-label={t('playbackModal.seekForward60')}
-              title={t('playbackModal.seekForward60')}
-              onClick={() => seekForward(60)}
-            >
-              {t('playbackModal.seekForward60Short')}
-            </button>
-          </div>
-        )}
         {onMoved && <FolderQuickActions fileId={file.id} onMoved={onMoved} placement="up" />}
       </div>
 

@@ -23,6 +23,7 @@ const SETTINGS = {
   top_tag_count: 10,
   image_resolution: 360,
   request_timeout_seconds: 30,
+  quick_tag_provider_entry_id: null,
   updated_at: '2026-01-01T00:00:00Z',
 }
 

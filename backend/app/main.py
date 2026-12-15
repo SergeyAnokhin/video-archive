@@ -25,6 +25,8 @@ from app.routers import (
     directories,
     files,
     health,
+    image_profiles,
+    image_tune,
     interface_settings,
     jobs,
     log_files,
@@ -42,6 +44,7 @@ from app.routers import (
     source,
     sources,
     system_stats,
+    quick_tag,
     tag_lab,
     tagging_settings,
     tags,
@@ -110,12 +113,15 @@ app.include_router(directories.router, prefix="/api")
 app.include_router(files.router, prefix="/api")
 app.include_router(interface_settings.router, prefix="/api")
 app.include_router(conversion_profiles.router, prefix="/api")
+app.include_router(image_profiles.router, prefix="/api")
+app.include_router(image_tune.router, prefix="/api")
 app.include_router(conversion_settings.router, prefix="/api")
 app.include_router(preview_layouts.router, prefix="/api")
 app.include_router(preview_settings.router, prefix="/api")
 app.include_router(tags.router, prefix="/api")
 app.include_router(tagging_settings.router, prefix="/api")
 app.include_router(tag_lab.router, prefix="/api")
+app.include_router(quick_tag.router, prefix="/api")
 app.include_router(providers.router, prefix="/api")
 app.include_router(playback.router, prefix="/api")
 app.include_router(playback_settings.router, prefix="/api")

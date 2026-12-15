@@ -53,38 +53,65 @@
   gap: var(--space-2);
 }
 
-/* The tag pickers' inline forms are laid out for a top-left anchor (growing
-   right/down); here they grow left, away from the screen edge. */
-/* Wide forward-seek buttons above the folder row. Only 10% see-through (user
-   request) so they stay easy to hit repeatedly while skimming. */
+/* Seek buttons and the user-defined-tag button share one row (user request),
+   the buttons pressed against the tag button on the right. */
+.playback-overlay__seek-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
 .playback-overlay__seek {
   display: flex;
   gap: var(--space-2);
 }
 
+/* Wide forward-seek buttons: same see-through chrome as every other button
+   here (shared rule below) so the video shows through while skimming. */
+.playback-overlay__seek-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
 .playback-overlay__seek-btn {
+  gap: var(--space-1);
   min-width: 88px;
-  min-height: var(--touch-target-min);
-  padding: 0 var(--space-4);
-  background: rgba(0, 0, 0, 0.9);
-  border: none;
-  border-radius: var(--radius-sm);
-  color: #fff;
+  padding: 0 var(--space-3);
   font-size: 14px;
   font-weight: 600;
-  cursor: pointer;
 }
 
-.playback-overlay__seek-btn:hover {
-  background: #000;
-}
-
-.playback-overlay__seek-btn:active {
-  background: rgba(60, 60, 60, 0.95);
-}
-
+/* The tag popovers open upward from their button, over the video, instead of
+   pushing the thumb-corner cluster around. */
+.playback-overlay__bottom-right .quick-tag-add,
 .playback-overlay__bottom-right .user-defined-tag-button {
-  flex-direction: row-reverse;
+  position: relative;
+}
+
+.playback-overlay__bottom-right .quick-tag-add__form {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + var(--space-2));
+  z-index: 5;
+  width: min(86vw, 340px);
+  max-height: 60vh;
+  overflow-y: auto;
+}
+
+/* The folder row below: same translucent look as the buttons above it
+   (user request); its menus stay opaque so the lists remain readable. */
+.playback-overlay__bottom-right .folder-quick-actions__button {
+  background: rgba(0, 0, 0, 0.55);
+  border: none;
+  color: #fff;
+}
+
+.playback-overlay__bottom-right .folder-quick-actions__button:hover:not(:disabled) {
+  background: rgba(0, 0, 0, 0.8);
+}
+
+.playback-overlay__bottom-right .folder-quick-actions__chevron {
+  color: rgba(255, 255, 255, 0.7);
 }
 
 .playback-overlay__bottom-right .quick-tag-add {
@@ -94,6 +121,7 @@
 .playback-overlay__close,
 .playback-overlay__mode-toggle,
 .playback-overlay__info-toggle,
+.playback-overlay__seek-btn,
 .playback-overlay__delete {
   display: inline-flex;
   align-items: center;
@@ -109,6 +137,7 @@
 
 .playback-overlay__close:hover,
 .playback-overlay__mode-toggle:hover,
+.playback-overlay__seek-btn:hover,
 .playback-overlay__info-toggle:hover {
   background: rgba(0, 0, 0, 0.8);
 }

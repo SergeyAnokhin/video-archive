@@ -27,6 +27,7 @@ import { CreateFolderDialog } from './CreateFolderDialog'
 import { FileConvertModal } from './FileConvertModal'
 import { FileInfoPanel } from './FileInfoPanel'
 import { FileTuneModal } from './FileTuneModal'
+import { ImageTuneModal } from './ImageTuneModal'
 import { GenerateScriptDialog } from './GenerateScriptDialog'
 import { HistoryFolderMenu } from './HistoryFolderMenu'
 import { ImageViewerModal } from './ImageViewerModal'
@@ -933,7 +934,15 @@ export function LibraryView({ path, onNavigate, activeSearch, onSearch, onClearS
         />
       )}
 
-      {tuneFile && (
+      {tuneFile && tuneFile.is_image_supported && (
+        <ImageTuneModal
+          file={tuneFile}
+          onClose={() => setTuneFile(null)}
+          onApplied={() => setReloadTick((tick) => tick + 1)}
+        />
+      )}
+
+      {tuneFile && !tuneFile.is_image_supported && (
         <FileTuneModal
           file={tuneFile}
           onClose={() => setTuneFile(null)}

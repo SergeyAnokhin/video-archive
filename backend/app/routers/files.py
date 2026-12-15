@@ -11,7 +11,7 @@ from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel
 from sqlalchemy import text
 
-from app import file_ops, media_probe, preview_cache, similarity
+from app import file_ops, media_probe, preview_cache, quick_tag, similarity
 from app.conversion_profiles import get_profile
 from app.db import get_engine
 from app.media import (
@@ -534,7 +534,7 @@ def get_file_tags(file_id: str):
             text(
                 """
                 SELECT tc.id AS tag_id, tc.display_name, tc.color, ft.score, ft.provider_name, ft.model_name,
-                       ft.assigned_at
+                       ft.assigned_at, tc.is_user_defined, tc.is_ai_vocabulary
                 FROM file_tags ft
                 JOIN tag_catalog tc ON tc.id = ft.tag_id
                 WHERE ft.file_id = :file_id AND ft.score > 0
@@ -554,6 +554,8 @@ def get_file_tags(file_id: str):
                 "provider_name": row.provider_name,
                 "model_name": row.model_name,
                 "assigned_at": row.assigned_at,
+                "is_user_defined": bool(row.is_user_defined),
+                "is_ai_vocabulary": bool(row.is_ai_vocabulary),
             }
             for row in rows
         ]
@@ -590,6 +592,7 @@ def add_file_tag(file_id: str, body: AssignTagRequest):
         )
 
     assign_file_tag(engine, file_id, tag_id)
+    quick_tag.note_tags_changed(engine, file_id)
     return {"assigned": True}
 
 
@@ -620,16 +623,19 @@ def add_user_defined_file_tag(file_id: str, body: AssignTagRequest):
             status_code=422,
             detail={"error": {"code": "tag_required", "message": "tag_id or display_name is required."}},
         )
+    quick_tag.note_tags_changed(engine, file_id)
     return {"assigned": True}
 
 
 @router.delete("/files/{file_id}/tags/{tag_id}")
 def delete_file_tag(file_id: str, tag_id: str):
-    if not remove_file_tag(get_engine(), file_id, tag_id):
+    engine = get_engine()
+    if not remove_file_tag(engine, file_id, tag_id):
         raise HTTPException(
             status_code=404,
             detail={"error": {"code": "tag_assignment_not_found", "message": "Tag is not assigned to this file."}},
         )
+    quick_tag.note_tags_changed(engine, file_id)
     return {"deleted": True}
 
 

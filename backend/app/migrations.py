@@ -938,4 +938,34 @@ MIGRATIONS: dict[int, list[str]] = {
         )
         """,
     ],
+    # Quick AI tagging on the playback screen (see app/quick_tag.py): which
+    # provider entry it uses (NULL = the first enabled one), the origin of a
+    # `tag_lab_runs` row ('lab' = reviewed in Tag Lab, 'quick' = applied
+    # straight from the player) and per-apply kept/removed/added tag counts so
+    # a model's accepted-vs-removed suggestions can be compared. The counts
+    # are NULL for applies recorded before this migration.
+    54: [
+        "ALTER TABLE tagging_settings ADD COLUMN quick_tag_provider_entry_id TEXT",
+        "ALTER TABLE tag_lab_runs ADD COLUMN origin TEXT NOT NULL DEFAULT 'lab'",
+        "ALTER TABLE tag_lab_applies ADD COLUMN kept_count INTEGER",
+        "ALTER TABLE tag_lab_applies ADD COLUMN removed_count INTEGER",
+        "ALTER TABLE tag_lab_applies ADD COLUMN added_count INTEGER",
+    ],
+    # Saved photo recompression parameter sets (see app/image_profiles.py):
+    # the photo counterpart of `conversion_profiles`. Output is always JPEG;
+    # `max_dimension` caps the longer side (NULL = keep the size).
+    55: [
+        """
+        CREATE TABLE image_profiles (
+            id TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            is_default INTEGER NOT NULL DEFAULT 0,
+            max_dimension INTEGER,
+            quality INTEGER NOT NULL DEFAULT 82,
+            progressive INTEGER NOT NULL DEFAULT 1,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )
+        """,
+    ],
 }

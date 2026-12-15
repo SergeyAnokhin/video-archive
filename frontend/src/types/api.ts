@@ -259,6 +259,45 @@ export interface DirectoryChildrenResponse {
 
 export type ConversionMode = 'production' | 'test'
 
+// Saved photo recompression parameters (GET/POST/PUT /api/image-profiles).
+export interface ImageProfile {
+  id: string
+  name: string
+  is_default: boolean
+  max_dimension: number | null
+  quality: number
+  progressive: boolean
+  created_at: string
+  updated_at: string
+}
+
+// POST /api/image-tune/run: one rendered variant of a photo.
+export interface ImageTuneVariant {
+  index: number
+  max_dimension: number | null
+  quality: number
+  progressive: boolean
+  width: number
+  height: number
+  size_bytes: number
+}
+
+export interface ImageTuneRunResponse {
+  session_id: string
+  original: { width: number; height: number }
+  variants: ImageTuneVariant[]
+}
+
+// POST /api/image-tune/apply
+export interface ImageTuneApplyResponse {
+  relative_path: string
+  file_name: string
+  size_bytes: number
+  source_size_bytes: number
+  width: number
+  height: number
+}
+
 export interface ConversionProfile {
   id: string
   name: string
@@ -391,6 +430,19 @@ export interface FileTagAssignment {
   provider_name: string | null
   model_name: string | null
   assigned_at: string
+  is_user_defined: boolean
+  is_ai_vocabulary: boolean
+}
+
+// Playback screen's one-tap AI tagging (`GET /api/files/{id}/quick-tag`);
+// `unseen` = a finished run whose result the viewer has not opened yet.
+export interface QuickTagState {
+  status: 'idle' | 'running' | 'done' | 'error'
+  unseen: boolean
+  tag_count: number
+  error: string | null
+  provider_type: ProviderType | null
+  model_name: string | null
 }
 
 export interface TaggingSettings {
@@ -399,6 +451,9 @@ export interface TaggingSettings {
   top_tag_count: number
   image_resolution: number
   request_timeout_seconds: number
+  // Provider entry used by the playback screen's AI tag button; null = the
+  // first enabled entry.
+  quick_tag_provider_entry_id: string | null
   updated_at: string
 }
 
@@ -501,6 +556,11 @@ export interface ModelStats {
   not_applied_count: number
   applied_unchanged_count: number
   applied_changed_count: number
+  // Outcome of the applied suggestions at tag level: suggested tags kept,
+  // suggested tags taken out, tags the user added that were not suggested.
+  tags_kept: number
+  tags_removed: number
+  tags_added: number
 }
 
 export interface BatchSubmission {

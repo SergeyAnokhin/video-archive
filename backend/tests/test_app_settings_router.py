@@ -1,5 +1,5 @@
 """HTTP-layer tests for the app-settings export/import bundle
-(`routers/app_settings.py`): tags (both pools), conversion profiles, preview
+(`routers/app_settings.py`): tags (both pools), conversion and photo profiles, preview
 layout presets, and every settings singleton -- excluding provider entries
 (own export/import, see `test_tagging_router.py`) and sources.
 """
@@ -41,12 +41,19 @@ def test_export_import_round_trips_tags_profiles_and_settings(tmp_path, monkeypa
             "/api/conversion-profiles",
             json={"name": "Fast", "video_codec": "h264", "container": "mp4", "crf": 28},
         )
+        client.post(
+            "/api/image-profiles",
+            json={"name": "Web", "max_dimension": 1920, "quality": 70, "progressive": False},
+        )
         client.put("/api/performance-settings", json={"parallel_workers": 9})
 
         exported = client.get("/api/settings/app-settings/export").json()
         assert [t["display_name"] for t in exported["tags"]["ai_vocabulary"]] == ["Beach"]
         assert [t["display_name"] for t in exported["tags"]["user_defined"]] == ["Favorite"]
         assert exported["performance_settings"]["parallel_workers"] == 9
+        assert exported["image_profiles"] == [
+            {"name": "Web", "is_default": False, "max_dimension": 1920, "quality": 70, "progressive": False}
+        ]
 
         # Re-importing into a fresh database recreates everything; tags
         # upsert by name so a second import in place doesn't duplicate them.
@@ -58,6 +65,7 @@ def test_export_import_round_trips_tags_profiles_and_settings(tmp_path, monkeypa
             body = r.json()
             assert body["tags_upserted"] == 2
             assert body["profiles_created"] == 1
+            assert body["image_profiles_created"] == 1
             assert set(body["settings_applied"]) == {
                 "conversion_settings",
                 "preview_settings",
@@ -74,6 +82,10 @@ def test_export_import_round_trips_tags_profiles_and_settings(tmp_path, monkeypa
             assert ai_tags[0]["color"] == "#123456"
             profiles = client2.get("/api/conversion-profiles").json()["profiles"]
             assert [p["name"] for p in profiles] == ["Fast"]
+            image_profiles = client2.get("/api/image-profiles").json()["profiles"]
+            assert [(p["name"], p["max_dimension"], p["quality"], p["progressive"]) for p in image_profiles] == [
+                ("Web", 1920, 70, False)
+            ]
 
             # Re-import: tags upsert in place instead of duplicating.
             client2.post("/api/settings/app-settings/import", json=exported)

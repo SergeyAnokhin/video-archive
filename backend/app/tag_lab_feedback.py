@@ -31,19 +31,23 @@ def _now() -> str:
 
 
 def record_run(
-    engine, run_id: str, provider_type: str, model_name: str | None, file_id: str, suggested_tags: list[dict]
+    engine, run_id: str, provider_type: str, model_name: str | None, file_id: str, suggested_tags: list[dict],
+    origin: str = "lab",
 ) -> None:
     """`suggested_tags`: `[{tag_id, display_name, score}]`, already filtered
-    to `score > 0` by the caller (`app/tag_lab.py::run_tag_lab`)."""
+    to `score > 0` by the caller (`app/tag_lab.py::run_tag_lab`). `origin`:
+    `'lab'` (reviewed in Tag Lab) or `'quick'` (applied straight from the
+    playback screen, `app/quick_tag.py`)."""
     with engine.begin() as conn:
         conn.execute(
             text(
                 """
-                INSERT INTO tag_lab_runs (id, provider_type, model_name, file_id, suggested_tags_json, created_at)
-                VALUES (:id, :provider_type, :model_name, :file_id, :suggested_tags_json, :now)
+                INSERT INTO tag_lab_runs (id, provider_type, model_name, file_id, suggested_tags_json, origin, created_at)
+                VALUES (:id, :provider_type, :model_name, :file_id, :suggested_tags_json, :origin, :now)
                 """
             ),
             {
+                "origin": origin,
                 "id": run_id,
                 "provider_type": provider_type,
                 "model_name": model_name,
@@ -91,17 +95,29 @@ def record_apply(engine, run_id: str, applied_tag_ids: list[str]) -> None:
     if row is None:
         return
     suggested_ids = {tag["tag_id"] for tag in json.loads(row.suggested_tags_json)}
-    unchanged = suggested_ids == set(applied_tag_ids)
+    applied_ids = set(applied_tag_ids)
+    unchanged = suggested_ids == applied_ids
     with engine.begin() as conn:
         conn.execute(
             text(
                 """
-                INSERT INTO tag_lab_applies (run_id, unchanged, created_at)
-                VALUES (:run_id, :unchanged, :now)
-                ON CONFLICT(run_id) DO UPDATE SET unchanged = :unchanged, created_at = :now
+                INSERT INTO tag_lab_applies (run_id, unchanged, kept_count, removed_count, added_count, created_at)
+                VALUES (:run_id, :unchanged, :kept, :removed, :added, :now)
+                ON CONFLICT(run_id) DO UPDATE SET
+                    unchanged = :unchanged, kept_count = :kept, removed_count = :removed,
+                    added_count = :added, created_at = :now
                 """
             ),
-            {"run_id": run_id, "unchanged": unchanged, "now": _now()},
+            {
+                "run_id": run_id,
+                "unchanged": unchanged,
+                # Of what the model suggested: still there / taken out; plus
+                # what the user put in that it had not suggested.
+                "kept": len(suggested_ids & applied_ids),
+                "removed": len(suggested_ids - applied_ids),
+                "added": len(applied_ids - suggested_ids),
+                "now": _now(),
+            },
         )
 
 
@@ -126,7 +142,10 @@ def get_model_stats(engine, provider_type: str, model_name: str | None) -> dict:
                 SELECT
                     COUNT(r.id) AS runs_total,
                     COUNT(a.run_id) AS applied_count,
-                    SUM(CASE WHEN a.unchanged THEN 1 ELSE 0 END) AS applied_unchanged_count
+                    SUM(CASE WHEN a.unchanged THEN 1 ELSE 0 END) AS applied_unchanged_count,
+                    SUM(a.kept_count) AS tags_kept,
+                    SUM(a.removed_count) AS tags_removed,
+                    SUM(a.added_count) AS tags_added
                 FROM tag_lab_runs r
                 LEFT JOIN tag_lab_applies a ON a.run_id = r.id
                 WHERE r.provider_type = :provider_type AND r.model_name IS :model_name
@@ -148,6 +167,13 @@ def get_model_stats(engine, provider_type: str, model_name: str | None) -> dict:
         "not_applied_count": runs_total - applied_count,
         "applied_unchanged_count": applied_unchanged_count,
         "applied_changed_count": applied_count - applied_unchanged_count,
+        # Tag-level outcome of the suggestions that were applied (applies
+        # recorded before these counts existed don't contribute): suggested
+        # tags kept, suggested tags taken out, tags the user added that the
+        # model had not suggested.
+        "tags_kept": apply_row.tags_kept or 0,
+        "tags_removed": apply_row.tags_removed or 0,
+        "tags_added": apply_row.tags_added or 0,
     }
 
 

@@ -84,6 +84,16 @@ function ModelRow({ entry, prices, ratings }: { entry: ProviderEntry; prices: Mo
                     percent: Math.round((stats.applied_changed_count / stats.runs_total) * 100),
                   })}
                 </span>
+                {stats.tags_kept + stats.tags_removed + stats.tags_added > 0 && (
+                  <span title={t('tagLab.statsTagsTooltip')}>
+                    🏷{' '}
+                    {t('tagLab.statsTagsValue', {
+                      kept: stats.tags_kept,
+                      removed: stats.tags_removed,
+                      added: stats.tags_added,
+                    })}
+                  </span>
+                )}
                 <span title={t('tagLab.statsTotalRunsTooltip')}>🔁 {stats.runs_total}</span>
               </>
             )}

@@ -6,6 +6,9 @@
   justify-content: center;
   background: #000;
   z-index: 50;
+  /* No native controls bar along the bottom edge (the player's cluster
+     lifts itself above one). */
+  --playback-controls-clearance: 0px;
 }
 
 .image-viewer-overlay__image {
@@ -15,36 +18,17 @@
   background: #000;
 }
 
-.image-viewer-overlay__top-left,
 .image-viewer-overlay__top-right {
   position: absolute;
   top: var(--space-3);
+  right: var(--space-3);
   z-index: 2;
   display: flex;
-  gap: var(--space-2);
-}
-
-.image-viewer-overlay__top-left {
-  left: var(--space-3);
-  flex-direction: column;
-  align-items: flex-start;
-}
-
-.image-viewer-overlay__top-right {
-  right: var(--space-3);
   align-items: center;
-}
-
-.image-viewer-overlay__quick-actions {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
   gap: var(--space-2);
 }
 
-.image-viewer-overlay__close,
-.image-viewer-overlay__info-toggle,
-.image-viewer-overlay__delete {
+.image-viewer-overlay__close {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -57,18 +41,8 @@
   cursor: pointer;
 }
 
-.image-viewer-overlay__close:hover,
-.image-viewer-overlay__info-toggle:hover {
+.image-viewer-overlay__close:hover {
   background: rgba(0, 0, 0, 0.8);
-}
-
-.image-viewer-overlay__delete {
-  color: var(--color-danger, #ff4d4f);
-}
-
-.image-viewer-overlay__delete:hover {
-  background: var(--color-danger, #ff4d4f);
-  color: #fff;
 }
 
 /* Prev/next: a wide invisible click zone spanning the vertical middle of

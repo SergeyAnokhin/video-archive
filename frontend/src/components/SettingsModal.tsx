@@ -5,6 +5,7 @@ import { SourceSection } from './SourceSection'
 import { SavedSourcesSection } from './SavedSourcesSection'
 import { SourceAccessSection } from './SourceAccessSection'
 import { ConversionProfilesSection } from './ConversionProfilesSection'
+import { ImageProfilesSection } from './ImageProfilesSection'
 import { PreviewSettingsSection } from './PreviewSettingsSection'
 import { TaggingSettingsSection } from './TaggingSettingsSection'
 import { ProviderSettingsSection } from './ProviderSettingsSection'
@@ -64,6 +65,15 @@ function BackupSettingsSection() {
   )
 }
 
+function ProfilesTabSection() {
+  return (
+    <>
+      <ConversionProfilesSection />
+      <ImageProfilesSection />
+    </>
+  )
+}
+
 function NetworkSettingsSection() {
   return (
     <>
@@ -86,7 +96,7 @@ function PerformanceTabSection() {
 
 const TABS: TabDef[] = [
   { id: 'source', icon: HardDrive, labelKey: 'settings.sourceSection', Component: SourceSettingsSection },
-  { id: 'profiles', icon: Wand2, labelKey: 'conversionProfiles.title', Component: ConversionProfilesSection },
+  { id: 'profiles', icon: Wand2, labelKey: 'conversionProfiles.title', Component: ProfilesTabSection },
   { id: 'preview', icon: Images, labelKey: 'previewSettings.title', Component: PreviewSettingsSection },
   { id: 'playback', icon: PlayCircle, labelKey: 'playbackSettings.title', Component: PlaybackSettingsSection },
   { id: 'tagging', icon: Tags, labelKey: 'tagging.title', Component: TaggingSettingsSection },

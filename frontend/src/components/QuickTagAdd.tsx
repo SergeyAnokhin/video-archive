@@ -1,10 +1,13 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Tag as TagIcon, X } from 'lucide-react'
+import { Bot, Loader2, Tag as TagIcon, X } from 'lucide-react'
 import { getRecentTags, recordRecentTag } from '../utils/recentTags'
 import { buildTagSuggestions } from '../utils/tagSuggestions'
 import { api } from '../api/client'
+import { useFileTags } from '../hooks/useFileTags'
+import { useQuickTag } from '../hooks/useQuickTag'
 import type { Tag } from '../types/api'
+import { FileTagChips } from './FileTagChips'
 import { TagBadge } from './TagBadge'
 import './QuickTagAdd.css'
 
@@ -20,16 +23,19 @@ interface QuickTagAddProps {
   onOpenChange?: (open: boolean) => void
 }
 
-// Compact inline tag-add control meant to sit directly over the playback
-// screen's video (user request): no modal, a transparent input that toggles
-// open/closed. Suggestions (user request) put the 10 tags most recently
+// Compact inline tag control meant to sit directly over the playback
+// screen's video (user request): no modal, a transparent button that toggles
+// a popover. The popover shows what is on the file right now (every tag but
+// the user-defined ones, which have their own button) with a remove button on
+// each, a one-tap "tag with AI" action that runs in the background -- a dot on
+// the button tells when it is working and when new tags are waiting -- and
+// the add field. Suggestions (user request) put the 10 tags most recently
 // added manually through a "+"-style control first (`recentTags.ts`, shared
 // across QuickTagAdd/FileInfoPanel/TagLabModal), then up to 10 more of the
-// best-matching tags actually assigned somewhere in this archive (not the
-// full Settings vocabulary -- see `GET /api/tags/used`), each rendered as
-// its own colored `TagBadge` (user request -- every tag has one color shown
-// identically everywhere, and this suggestion list was a plain-text
-// exception to that).
+// best-matching tags in the archive's vocabulary or already in use (see
+// `GET /api/tags/used`), each rendered as its own colored `TagBadge` (user
+// request -- every tag has one color shown identically everywhere), leaving
+// out the ones already on the file.
 export function QuickTagAdd({ fileId, onTagAdded, open: controlledOpen, onOpenChange }: QuickTagAddProps) {
   const { t } = useTranslation()
   const [uncontrolledOpen, setUncontrolledOpen] = useState(false)
@@ -50,6 +56,23 @@ export function QuickTagAdd({ fileId, onTagAdded, open: controlledOpen, onOpenCh
   // possibly reshuffled; see TagBadge.tsx's `confirmed` prop).
   const [confirmedId, setConfirmedId] = useState<string | null>(null)
   const inputRef = useRef<HTMLInputElement | null>(null)
+  const fileTags = useFileTags(fileId, open)
+  const quickTag = useQuickTag(fileId, () => {
+    void fileTags.refetch()
+    onTagAdded?.()
+  })
+  const aiStatus = quickTag.state?.status ?? 'idle'
+  const ownTags = fileTags.tags.filter((tag) => !tag.is_user_defined)
+  const ownTagIds = new Set(fileTags.tags.map((tag) => tag.tag_id))
+
+  // Opening the popover is what "seeing" the AI result means.
+  const { markSeen } = quickTag
+  const unseen = quickTag.state?.unseen ?? false
+  useEffect(() => {
+    if (open && unseen && aiStatus !== 'running') {
+      markSeen()
+    }
+  }, [open, unseen, aiStatus, markSeen])
 
   useEffect(() => {
     if (!open) {
@@ -97,6 +120,7 @@ export function QuickTagAdd({ fileId, onTagAdded, open: controlledOpen, onOpenCh
       })
       recordRecentTag(trimmed)
       setValue('')
+      void fileTags.refetch()
       onTagAdded?.()
       inputRef.current?.focus()
       if (confirmId) {
@@ -107,6 +131,16 @@ export function QuickTagAdd({ fileId, onTagAdded, open: controlledOpen, onOpenCh
       setError(t('library.tagsAddError'))
     } finally {
       setAdding(false)
+    }
+  }
+
+  async function handleRemove(tagId: string) {
+    setError(null)
+    try {
+      await fileTags.remove(tagId)
+      onTagAdded?.()
+    } catch {
+      setError(t('library.tagsRemoveError'))
     }
   }
 
@@ -132,19 +166,71 @@ export function QuickTagAdd({ fileId, onTagAdded, open: controlledOpen, onOpenCh
     setOpen(next)
   }
 
+  // Dot on the toggle: amber while the model works, green once its tags are
+  // waiting to be looked at, red if the run failed.
+  const dot =
+    aiStatus === 'running'
+      ? 'running'
+      : quickTag.state?.unseen && (aiStatus === 'done' || aiStatus === 'error')
+        ? aiStatus === 'done'
+          ? 'ready'
+          : 'error'
+        : null
+  const dotTitle = dot === 'running' ? t('library.quickAiTagRunningDot') : dot === 'ready' ? t('library.quickAiTagReadyDot') : undefined
+
+  const visibleSuggestions = suggestions.filter((tag) => !ownTagIds.has(tag.id))
+
   return (
     <div className="quick-tag-add" onClick={(event) => event.stopPropagation()}>
       <button
         type="button"
         className="quick-tag-add__toggle"
         aria-label={t('library.tagsAddButton')}
-        title={t('library.tagsAddButton')}
+        title={dotTitle ?? t('library.tagsAddButton')}
         onClick={toggleOpen}
       >
         {open ? <X size={16} /> : <TagIcon size={16} />}
+        {!open && dot && <span className={`quick-tag-add__dot quick-tag-add__dot--${dot}`} aria-hidden="true" />}
       </button>
       {open && (
         <form className="quick-tag-add__form" onSubmit={handleSubmit}>
+          <div className="quick-tag-add__ai">
+            <button
+              type="button"
+              className="quick-tag-add__ai-button"
+              disabled={aiStatus === 'running'}
+              onClick={() => void quickTag.start()}
+            >
+              {aiStatus === 'running' ? <Loader2 size={14} className="quick-tag-add__spin" /> : <Bot size={14} />}
+              {aiStatus === 'running' ? t('library.quickAiTagRunning') : t('library.quickAiTag')}
+            </button>
+            {aiStatus === 'done' && (
+              <span className="quick-tag-add__ai-status">
+                {quickTag.state && quickTag.state.tag_count > 0
+                  ? t('library.quickAiTagDone', { count: quickTag.state.tag_count })
+                  : t('library.quickAiTagNothingNew')}
+              </span>
+            )}
+            {aiStatus === 'error' && (
+              <span className="quick-tag-add__ai-status quick-tag-add__ai-status--error">
+                {t('library.quickAiTagError', { message: quickTag.state?.error ?? '' })}
+              </span>
+            )}
+            {quickTag.startError && (
+              <span className="quick-tag-add__ai-status quick-tag-add__ai-status--error">{quickTag.startError}</span>
+            )}
+            {quickTag.state?.model_name && aiStatus !== 'idle' && (
+              <span className="quick-tag-add__ai-status">
+                {t('library.quickAiTagModel', { model: quickTag.state.model_name })}
+              </span>
+            )}
+          </div>
+          <FileTagChips
+            title={t('library.tagsCurrentTitle')}
+            tags={ownTags}
+            onRemove={(tagId) => void handleRemove(tagId)}
+            emptyText={t('library.tagsCurrentNone')}
+          />
           <input
             ref={inputRef}
             type="text"
@@ -156,9 +242,9 @@ export function QuickTagAdd({ fileId, onTagAdded, open: controlledOpen, onOpenCh
             onKeyDown={handleKeyDown}
             disabled={adding}
           />
-          {suggestions.length > 0 && (
+          {visibleSuggestions.length > 0 && (
             <div className="quick-tag-add__suggestions">
-              {suggestions.map((tag) => (
+              {visibleSuggestions.map((tag) => (
                 <TagBadge
                   key={tag.id}
                   displayName={tag.display_name}

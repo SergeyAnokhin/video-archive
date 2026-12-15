@@ -2,7 +2,7 @@
 setting that is shared app-wide and not tied to a specific source -- the tag
 vocabulary (both the AI pool and the user-defined pool; ad-hoc per-file tags
 are not included, since those describe individual files rather than app
-configuration), conversion profiles, custom preview layout presets, and every
+configuration), conversion profiles, photo (image) profiles, custom preview layout presets, and every
 settings singleton (conversion/preview/playback/tagging/backup/interface/
 performance).
 
@@ -19,6 +19,7 @@ from datetime import datetime, timezone
 
 from app import backup_settings, conversion_settings, interface_settings
 from app import conversion_profiles as conversion_profiles_service
+from app import image_profiles as image_profiles_service
 from app import performance_settings, playback_settings
 from app import preview_layouts as preview_layouts_service
 from app import preview_settings, tagging_settings
@@ -36,6 +37,9 @@ _SETTINGS_MODULES = {
 }
 
 
+_PER_INSTALL_KEYS = {"tagging_settings": ("quick_tag_provider_entry_id",)}
+
+
 def _strip(data: dict, *extra_keys: str) -> dict:
     excluded = {"id", "created_at", "updated_at", *extra_keys}
     return {key: value for key, value in data.items() if key not in excluded}
@@ -50,12 +54,18 @@ def build_export_payload(engine) -> dict:
             "user_defined": [_strip(tag) for tag in tags_service.list_tags(engine, category="user")],
         },
         "conversion_profiles": [_strip(profile) for profile in conversion_profiles_service.list_profiles(engine)],
+        "image_profiles": [_strip(profile) for profile in image_profiles_service.list_profiles(engine)],
         "preview_layouts": [
             _strip(preset, "is_builtin")
             for preset in preview_layouts_service.list_presets(engine)
             if not preset["is_builtin"]
         ],
-        **{key: _strip(module.get_settings(engine)) for key, module in _SETTINGS_MODULES.items()},
+        # `quick_tag_provider_entry_id` points at a per-install provider entry
+        # (entries are deliberately never exported), so it stays behind.
+        **{
+            key: _strip(module.get_settings(engine), *_PER_INSTALL_KEYS.get(key, ()))
+            for key, module in _SETTINGS_MODULES.items()
+        },
     }
 
 
@@ -89,6 +99,11 @@ def apply_import(engine, data: dict) -> dict:
         conversion_profiles_service.create_profile(engine, item)
         profiles_created += 1
 
+    image_profiles_created = 0
+    for item in data.get("image_profiles") or []:
+        image_profiles_service.create_profile(engine, item)
+        image_profiles_created += 1
+
     layouts_created = 0
     for item in data.get("preview_layouts") or []:
         preview_layouts_service.create_preset(engine, item)
@@ -104,6 +119,7 @@ def apply_import(engine, data: dict) -> dict:
     return {
         "tags_upserted": tags_upserted,
         "profiles_created": profiles_created,
+        "image_profiles_created": image_profiles_created,
         "layouts_created": layouts_created,
         "settings_applied": settings_applied,
     }

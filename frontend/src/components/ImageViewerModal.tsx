@@ -5,6 +5,9 @@ import type { FileEntry } from '../types/api'
 import { FolderQuickActions } from './FolderQuickActions'
 import { QuickTagAdd } from './QuickTagAdd'
 import { UserDefinedTagButton } from './UserDefinedTagButton'
+// The thumb-corner cluster (delete / info / tags / folders) is the player's own
+// layout, reused as-is -- see PlaybackModal.css.
+import './PlaybackModal.css'
 import './ImageViewerModal.css'
 
 interface ImageViewerModalProps {
@@ -62,13 +65,25 @@ export function ImageViewerModal({
 
   return (
     <div className="image-viewer-overlay" role="dialog" aria-modal="true" aria-label={file.file_name} onClick={onClose}>
-      <div className="image-viewer-overlay__top-left" onClick={(event) => event.stopPropagation()}>
-        {onMoved && <FolderQuickActions fileId={file.id} onMoved={onMoved} />}
-        <div className="image-viewer-overlay__quick-actions">
+      {/* Same bottom-right cluster as the player (user request); the player's
+          +10 s / +1 min seek buttons become previous / next picture here. */}
+      <div className="playback-overlay__bottom-right" onClick={(event) => event.stopPropagation()}>
+        {onDelete && (
+          <button
+            type="button"
+            className="playback-overlay__delete"
+            aria-label={t('library.deleteFile')}
+            title={t('library.deleteFile')}
+            onClick={handleDelete}
+          >
+            <Trash2 size={16} />
+          </button>
+        )}
+        <div className="playback-overlay__quick-actions">
           {onOpenInfo && (
             <button
               type="button"
-              className="image-viewer-overlay__info-toggle"
+              className="playback-overlay__info-toggle"
               aria-label={t('imageViewerModal.info')}
               title={t('imageViewerModal.info')}
               onClick={onOpenInfo}
@@ -82,6 +97,32 @@ export function ImageViewerModal({
             open={openTagPicker === 'quick'}
             onOpenChange={(open) => setOpenTagPicker(open ? 'quick' : null)}
           />
+        </div>
+        <div className="playback-overlay__seek-row">
+          <div className="playback-overlay__seek">
+            <button
+              type="button"
+              className="playback-overlay__seek-btn"
+              aria-label={t('imageViewerModal.previous')}
+              title={t('imageViewerModal.previous')}
+              disabled={!hasPrev || !onPrev}
+              onClick={onPrev}
+            >
+              <ChevronLeft size={16} />
+              {t('imageViewerModal.previousShort')}
+            </button>
+            <button
+              type="button"
+              className="playback-overlay__seek-btn"
+              aria-label={t('imageViewerModal.next')}
+              title={t('imageViewerModal.next')}
+              disabled={!hasNext || !onNext}
+              onClick={onNext}
+            >
+              {t('imageViewerModal.nextShort')}
+              <ChevronRight size={16} />
+            </button>
+          </div>
           <UserDefinedTagButton
             fileId={file.id}
             onTagAdded={onTagAdded}
@@ -89,20 +130,10 @@ export function ImageViewerModal({
             onOpenChange={(open) => setOpenTagPicker(open ? 'user' : null)}
           />
         </div>
+        {onMoved && <FolderQuickActions fileId={file.id} onMoved={onMoved} placement="up" />}
       </div>
 
       <div className="image-viewer-overlay__top-right" onClick={(event) => event.stopPropagation()}>
-        {onDelete && (
-          <button
-            type="button"
-            className="image-viewer-overlay__delete"
-            aria-label={t('library.deleteFile')}
-            title={t('library.deleteFile')}
-            onClick={handleDelete}
-          >
-            <Trash2 size={16} />
-          </button>
-        )}
         <button
           type="button"
           className="image-viewer-overlay__close"

@@ -3,8 +3,9 @@ import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useTags } from '../context/TagsContext'
 import { api, tryApi } from '../api/client'
-import type { TaggingSettings } from '../types/api'
+import type { ProviderEntry, TaggingSettings } from '../types/api'
 import { loadPreviewSampleFileIds } from '../utils/recentlyViewed'
+import { ModelStatsTable } from './ModelStatsTable'
 import { TagChipEditor } from './TagChipEditor'
 import { UserDefinedTagsSection } from './UserDefinedTagsSection'
 
@@ -18,6 +19,7 @@ export function TaggingSettingsSection() {
   const { t } = useTranslation()
   const { tags, refresh: refreshTags } = useTags()
   const [settings, setSettings] = useState<TaggingSettings | null>(null)
+  const [entries, setEntries] = useState<ProviderEntry[]>([])
   const [previewImages, setPreviewImages] = useState<TaggingPreviewImage[] | null>(null)
   const [previewCombined, setPreviewCombined] = useState(false)
   const [previewLoading, setPreviewLoading] = useState(false)
@@ -30,6 +32,13 @@ export function TaggingSettingsSection() {
       if (loaded) {
         setSettings(loaded)
       }
+    })()
+  }, [])
+
+  useEffect(() => {
+    void (async () => {
+      const data = await tryApi<{ entries: ProviderEntry[] }>('/api/settings/provider-entries')
+      setEntries((data?.entries ?? []).filter((entry) => entry.enabled))
     })()
   }, [])
 
@@ -164,6 +173,29 @@ export function TaggingSettingsSection() {
           </div>
           <p className="settings-modal__hint">{t('tagging.imageResolutionHint')}</p>
           <p className="settings-modal__hint">{t('tagging.requestTimeoutSecondsHint')}</p>
+
+          <label className="settings-modal__label">
+            {t('tagging.quickTagModel')}
+            <select
+              className="settings-modal__input"
+              value={settings.quick_tag_provider_entry_id ?? ''}
+              onChange={(event) => {
+                const next = { ...settings, quick_tag_provider_entry_id: event.target.value || null }
+                setSettings(next)
+                void handleSaveSettings(next)
+              }}
+            >
+              <option value="">{t('tagging.quickTagModelAuto')}</option>
+              {entries.map((entry) => (
+                <option key={entry.id} value={entry.id}>
+                  {entry.display_name}
+                  {entry.vision_model ? ` — ${entry.vision_model}` : ''}
+                </option>
+              ))}
+            </select>
+          </label>
+          <p className="settings-modal__hint">{t('tagging.quickTagModelHint')}</p>
+          <ModelStatsTable />
 
           <label className="settings-modal__field">
             <span className="settings-modal__field-label">{t('tagging.combineIntoCollage')}</span>
