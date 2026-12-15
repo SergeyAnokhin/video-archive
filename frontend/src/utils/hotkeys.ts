@@ -50,6 +50,10 @@ export type HotkeyId =
   | 'convertFile'
   | 'tuneFile'
   | 'similar'
+  | 'duplicates'
+  | 'trashLeft'
+  | 'trashRight'
+  | 'notDuplicate'
 
 interface HotkeyDef {
   /** `KeyboardEvent.code` of the physical key (used for non-character keys and non-Latin layouts). */
@@ -102,6 +106,10 @@ export const HOTKEYS: Record<HotkeyId, HotkeyDef> = {
   convertFile: { code: 'KeyC', char: 'c', label: 'C' },
   tuneFile: { code: 'KeyE', char: 'e', label: 'E' },
   similar: { code: 'KeyD', char: 'd', label: 'D' },
+  duplicates: { code: 'KeyD', char: 'd', shift: true, label: 'Shift+D' },
+  trashLeft: { code: 'ArrowLeft', shift: true, label: 'Shift+←' },
+  trashRight: { code: 'ArrowRight', shift: true, label: 'Shift+→' },
+  notDuplicate: { code: 'KeyN', char: 'n', label: 'N' },
 }
 
 const PLAIN_ASCII = /^[\x20-\x7e]$/
@@ -128,6 +136,16 @@ export function matchesHotkey(event: KeyboardEvent, id: HotkeyId): boolean {
 /** Tooltip text: the description followed by the shortcut in brackets. */
 export function withHotkey(text: string, id: HotkeyId): string {
   return `${text} (${HOTKEYS[id].label})`
+}
+
+/**
+ * A mouse/trackpad (and so, in practice, a real keyboard) is the main input.
+ * False on phones and tablets, where focusing a text field pops up the screen
+ * keyboard -- popovers must not do that on their own there. Without
+ * `matchMedia` (tests) it counts as a desktop.
+ */
+export function hasPrimaryKeyboard(): boolean {
+  return typeof window.matchMedia !== 'function' || window.matchMedia('(hover: hover) and (pointer: fine)').matches
 }
 
 /** Focus is in a field where plain keys (letters, Backspace, Del) are typing. */

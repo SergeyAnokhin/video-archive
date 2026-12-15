@@ -167,9 +167,7 @@ export function PlaybackModal({
   }
 
   function handleDelete() {
-    if (onDelete && window.confirm(t('library.confirmDeleteFile', { name: file.file_name }))) {
-      onDelete()
-    }
+    onDelete?.()
   }
 
   function handlePointerDown(event: ReactPointerEvent<HTMLDivElement>) {

@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { TopBar } from './TopBar'
 import { SettingsModal, type TabId } from './SettingsModal'
 import { JobsModal } from './JobsModal'
+import { DuplicatesView } from './DuplicatesView'
 import { DirectoryTree } from './DirectoryTree'
 import { LibraryView } from './LibraryView'
 import { BackendStatusPanel } from './BackendStatusPanel'
@@ -19,6 +20,7 @@ export function AppLayout() {
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [settingsTab, setSettingsTab] = useState<TabId>('source')
   const [jobsOpen, setJobsOpen] = useState(false)
+  const [duplicatesOpen, setDuplicatesOpen] = useState(false)
   const [selectedPath, setSelectedPath] = useState('')
   const [activeSearch, setActiveSearch] = useState<ActiveSearch | null>(null)
 
@@ -65,6 +67,7 @@ export function AppLayout() {
           setSettingsOpen(true)
         }}
         onJobsToggle={() => setJobsOpen((open) => !open)}
+        onDuplicatesToggle={() => setDuplicatesOpen((open) => !open)}
         activeSearch={activeSearch}
         onSearch={setActiveSearch}
         onClearSearch={() => setActiveSearch(null)}
@@ -118,6 +121,7 @@ export function AppLayout() {
       {jobsOpen && (
         <JobsModal onClose={() => setJobsOpen(false)} onNavigate={handleSelectPath} />
       )}
+      {duplicatesOpen && source && <DuplicatesView path={selectedPath} onClose={() => setDuplicatesOpen(false)} />}
     </div>
   )
 }

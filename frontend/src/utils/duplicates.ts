@@ -1,0 +1,95 @@
+// Data shapes of `GET /api/duplicates` and the "which copy to keep" rules of
+// the Duplicates screen.
+
+export interface DuplicateSide {
+  id: string
+  relative_path: string
+  file_name: string
+  kind: 'video' | 'image'
+  is_video_supported: boolean
+  is_image_supported: boolean
+  size_bytes: number | null
+  width: number | null
+  height: number | null
+  duration_seconds: number | null
+  has_preview_asset: boolean
+  preview_generated_at: string | null
+  /** The file sits in a starred folder (or below one). */
+  in_favorite: boolean
+}
+
+export interface DuplicatePair {
+  /** 0-100; exact copies are always 100. */
+  similarity: number
+  exact: boolean
+  a: DuplicateSide
+  b: DuplicateSide
+}
+
+export interface DuplicateRun {
+  job_id: string
+  scope_path: string
+  kinds: string[]
+  compared_files: number
+  skipped_without_signature: number
+  finished_at: string
+}
+
+export interface DuplicatesResponse {
+  run: DuplicateRun | null
+  pairs: DuplicatePair[]
+}
+
+export type Side = 'a' | 'b'
+
+export function pixelCount(side: DuplicateSide): number | null {
+  return side.width && side.height ? side.width * side.height : null
+}
+
+/** The side that is strictly larger by `value`, or null when equal / unknown. */
+function larger(a: number | null, b: number | null): Side | null {
+  if (a === null || b === null || a === b) {
+    return null
+  }
+  return a > b ? 'a' : 'b'
+}
+
+export function biggerSize(pair: Pick<DuplicatePair, 'a' | 'b'>): Side | null {
+  return larger(pair.a.size_bytes, pair.b.size_bytes)
+}
+
+export function biggerResolution(pair: Pick<DuplicatePair, 'a' | 'b'>): Side | null {
+  return larger(pixelCount(pair.a), pixelCount(pair.b))
+}
+
+/**
+ * Which copy to keep: the one in a starred folder (already sorted out), else
+ * the one with more pixels, else the bigger file. Null when nothing tells
+ * them apart -- the user decides.
+ */
+export function recommendKeep(pair: Pick<DuplicatePair, 'a' | 'b'>): Side | null {
+  if (pair.a.in_favorite !== pair.b.in_favorite) {
+    return pair.a.in_favorite ? 'a' : 'b'
+  }
+  return biggerResolution(pair) ?? biggerSize(pair)
+}
+
+/** The same pair with the recommended copy on the left (`a`). */
+export function orderPair(pair: DuplicatePair): DuplicatePair {
+  return recommendKeep(pair) === 'b' ? { ...pair, a: pair.b, b: pair.a } : pair
+}
+
+/** Pairs at or above the similarity threshold, each ordered keep-left. */
+export function visiblePairs(pairs: DuplicatePair[], minSimilarity: number): DuplicatePair[] {
+  return pairs.filter((pair) => pair.similarity >= minSimilarity).map(orderPair)
+}
+
+/** Drops every pair that involves one of `fileIds` (they were just trashed). */
+export function withoutFiles(pairs: DuplicatePair[], fileIds: string[]): DuplicatePair[] {
+  const gone = new Set(fileIds)
+  return pairs.filter((pair) => !gone.has(pair.a.id) && !gone.has(pair.b.id))
+}
+
+export function pairKey(pair: Pick<DuplicatePair, 'a' | 'b'>): string {
+  return [pair.a.id, pair.b.id].sort().join(':')
+}

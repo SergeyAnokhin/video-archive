@@ -27,7 +27,7 @@ def _http_error(err: FileOperationError) -> HTTPException:
 
 @router.get("/trash")
 def list_trash():
-    return {"items": trash.list_trashed(get_engine())}
+    return {"items": trash.list_trashed(get_engine()), "retention_days": trash.RETENTION_DAYS}
 
 
 @router.post("/trash/{trash_id}/restore")

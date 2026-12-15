@@ -62,7 +62,7 @@ export function SimilarFilesModal({ file, onClose }: SimilarFilesModalProps) {
               <li key={entry.file_id} className="similar-files-modal__item">
                 <span className="similar-files-modal__path">{entry.relative_path}</span>
                 <span className="similar-files-modal__distance">
-                  {t('library.similarDistance', { distance: entry.distance })}
+                  {t('library.similarPercent', { similarity: entry.similarity })}
                 </span>
               </li>
             ))}

@@ -739,4 +739,6 @@ export interface SimilarFile {
   relative_path: string
   file_name: string
   distance: number
+  /** 0-100, derived from `distance`. */
+  similarity: number
 }

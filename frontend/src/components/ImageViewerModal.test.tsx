@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 //
 // Keyboard shortcuts of the full-screen viewer (the player shares the same
-// wiring): Esc closes, arrows walk the list, Del deletes after a confirm,
+// wiring): Esc closes, arrows walk the list, Del deletes at once,
 // Alt+Enter opens the info card, T/U open the two tag popovers -- and none of
 // the plain keys fire while a tag field has focus. Tooltips carry the key.
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
@@ -52,13 +52,11 @@ describe('ImageViewerModal keyboard', () => {
     expect(p.onClose).toHaveBeenCalledTimes(1)
   })
 
-  it('Del deletes only after the confirmation, and not when cancelled', () => {
+  it('Del deletes at once, without asking (the file goes to the trash)', () => {
     const p = setup()
-    const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true)
+    const confirm = vi.spyOn(window, 'confirm')
     press('Delete')
-    expect(p.onDelete).not.toHaveBeenCalled()
-    press('Delete')
-    expect(confirm).toHaveBeenCalledTimes(2)
+    expect(confirm).not.toHaveBeenCalled()
     expect(p.onDelete).toHaveBeenCalledTimes(1)
   })
 

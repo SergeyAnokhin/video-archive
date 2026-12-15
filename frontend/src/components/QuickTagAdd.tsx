@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { Bot, Loader2, Tag as TagIcon, X } from 'lucide-react'
 import { getRecentTags, recordRecentTag } from '../utils/recentTags'
 import { buildTagSuggestions } from '../utils/tagSuggestions'
-import { withHotkey } from '../utils/hotkeys'
+import { hasPrimaryKeyboard, withHotkey } from '../utils/hotkeys'
 import { api } from '../api/client'
 import { useFileTags } from '../hooks/useFileTags'
 import { useQuickTag } from '../hooks/useQuickTag'
@@ -123,7 +123,9 @@ export function QuickTagAdd({ fileId, onTagAdded, open: controlledOpen, onOpenCh
       setValue('')
       void fileTags.refetch()
       onTagAdded?.()
-      inputRef.current?.focus()
+      if (hasPrimaryKeyboard() || document.activeElement === inputRef.current) {
+        inputRef.current?.focus()
+      }
       if (confirmId) {
         setConfirmedId(confirmId)
         window.setTimeout(() => setConfirmedId(null), 350)
@@ -235,7 +237,9 @@ export function QuickTagAdd({ fileId, onTagAdded, open: controlledOpen, onOpenCh
           <input
             ref={inputRef}
             type="text"
-            autoFocus
+            // Not on a phone: it would raise the screen keyboard when all the
+            // user wants is to tap a suggested tag.
+            autoFocus={hasPrimaryKeyboard()}
             className="quick-tag-add__input"
             placeholder={t('library.tagsAddPlaceholder')}
             value={value}

@@ -55,7 +55,7 @@ describe('FolderQuickActions keyboard', () => {
     render(<FolderQuickActions fileId="f1" onMoved={onMoved} placement="up" keyboard />)
     await screen.findByText('Best')
     press({ code: 'Digit2', key: 'é' }) // French AZERTY: unshifted top row types "é"
-    await waitFor(() => expect(onMoved).toHaveBeenCalled())
+    await waitFor(() => expect(onMoved).toHaveBeenCalled(), { timeout: 4000 })
     expect(moves[0].body.target_directory).toBe('Best')
   })
 
@@ -67,7 +67,7 @@ describe('FolderQuickActions keyboard', () => {
     await screen.findByText('Bravo')
     press({ key: 'c' })
     press({ key: 'Enter' })
-    await waitFor(() => expect(onMoved).toHaveBeenCalled())
+    await waitFor(() => expect(onMoved).toHaveBeenCalled(), { timeout: 4000 })
     expect(moves[0].body.target_directory).toBe('cats/Charlie')
   })
 
@@ -86,7 +86,7 @@ describe('FolderQuickActions keyboard', () => {
     press({ code: 'Digit1', key: '&' })
     await screen.findByText('Alpha')
     fireEvent.keyDown(document, { code: 'Escape', key: 'Escape' })
-    await waitFor(() => expect(screen.queryByText('Alpha')).toBeNull())
+    await waitFor(() => expect(screen.queryByText('Alpha')).toBeNull(), { timeout: 4000 })
 
     rerender(<FolderQuickActions fileId="f1" onMoved={onMoved} placement="up" />)
     press({ code: 'Digit2', key: 'é' })

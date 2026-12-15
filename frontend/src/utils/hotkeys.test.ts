@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest'
-import { HOTKEYS, isTypingTarget, matchesHotkey, withHotkey, type HotkeyId } from './hotkeys'
+import { HOTKEYS, hasPrimaryKeyboard, isTypingTarget, matchesHotkey, withHotkey, type HotkeyId } from './hotkeys'
 
 function key(code: string, mods: Partial<KeyboardEventInit> = {}): KeyboardEvent {
   return new KeyboardEvent('keydown', { code, ...mods })
@@ -70,5 +70,21 @@ describe('isTypingTarget', () => {
     expect(isTypingTarget(document.createElement('button'))).toBe(false)
     expect(isTypingTarget(document.body)).toBe(false)
     expect(isTypingTarget(null)).toBe(false)
+  })
+})
+
+describe('hasPrimaryKeyboard', () => {
+  it('is true for a mouse/trackpad device and false on a touch phone', () => {
+    let fine = true
+    const original = window.matchMedia
+    try {
+      window.matchMedia = ((query: string) => ({ matches: query.includes('hover: hover') && fine })) as typeof window.matchMedia
+      fine = true
+      expect(hasPrimaryKeyboard()).toBe(true)
+      fine = false
+      expect(hasPrimaryKeyboard()).toBe(false)
+    } finally {
+      window.matchMedia = original
+    }
   })
 })

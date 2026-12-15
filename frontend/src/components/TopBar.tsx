@@ -1,4 +1,4 @@
-import { Eraser, Eye, EyeOff, ListChecks, Maximize2, Menu, Minimize2, Settings } from 'lucide-react'
+import { Copy, Eraser, Eye, EyeOff, ListChecks, Maximize2, Menu, Minimize2, Settings } from 'lucide-react'
 import { useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useMediaFit } from '../context/MediaFitContext'
@@ -20,6 +20,7 @@ interface TopBarProps {
   onSettingsToggle: () => void
   onLeftoversClick: () => void
   onJobsToggle: () => void
+  onDuplicatesToggle: () => void
   activeSearch: ActiveSearch | null
   onSearch: (search: ActiveSearch) => void
   onClearSearch: () => void
@@ -31,6 +32,7 @@ export function TopBar({
   onSettingsToggle,
   onLeftoversClick,
   onJobsToggle,
+  onDuplicatesToggle,
   activeSearch,
   onSearch,
   onClearSearch,
@@ -70,6 +72,9 @@ export function TopBar({
       } else if (matchesHotkey(event, 'leftovers') && leftovers && leftovers.count > 0) {
         event.preventDefault()
         onLeftoversClick()
+      } else if (matchesHotkey(event, 'duplicates')) {
+        event.preventDefault()
+        onDuplicatesToggle()
       }
     }
     document.addEventListener('keydown', handleKeyDown)
@@ -166,6 +171,16 @@ export function TopBar({
             </span>
           </button>
         )}
+
+        <button
+          type="button"
+          className="top-bar__icon-btn"
+          aria-label={t('topBar.duplicates')}
+          title={withHotkey(t('hint.duplicates'), 'duplicates')}
+          onClick={onDuplicatesToggle}
+        >
+          <Copy size={20} />
+        </button>
 
         <button
           type="button"

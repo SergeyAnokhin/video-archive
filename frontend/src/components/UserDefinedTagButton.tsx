@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { Sparkles, X } from 'lucide-react'
 import { api, tryApi } from '../api/client'
 import { useFileTags } from '../hooks/useFileTags'
-import { withHotkey } from '../utils/hotkeys'
+import { hasPrimaryKeyboard, withHotkey } from '../utils/hotkeys'
 import type { Tag } from '../types/api'
 import { FileTagChips } from './FileTagChips'
 import { TagBadge } from './TagBadge'
@@ -187,7 +187,8 @@ export function UserDefinedTagButton({
           <input
             ref={inputRef}
             type="text"
-            autoFocus
+            // Not on a phone: it would raise the screen keyboard (see QuickTagAdd).
+            autoFocus={hasPrimaryKeyboard()}
             className={inputClass}
             placeholder={t('library.userDefinedTagPlaceholder')}
             value={value}

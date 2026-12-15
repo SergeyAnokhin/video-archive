@@ -368,11 +368,7 @@ export function FileInfoPanel({
     ),
   )
 
-  function handleDelete() {
-    if (window.confirm(t('library.confirmDeleteFile', { name: file.file_name }))) {
-      onDelete()
-    }
-  }
+  const handleDelete = onDelete
 
   const na = t('library.mediaInfoUnavailable')
   const mediaFields: { label: string; value: string }[] = [

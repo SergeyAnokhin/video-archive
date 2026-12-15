@@ -321,9 +321,7 @@ export function FileCard({
               title={t('library.deleteFile')}
               onClick={(event) => {
                 event.stopPropagation()
-                if (window.confirm(t('library.confirmDeleteFile', { name: file.file_name }))) {
-                  onDelete()
-                }
+                onDelete()
               }}
             >
               <Trash2 size={14} />

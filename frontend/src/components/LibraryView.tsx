@@ -417,10 +417,12 @@ export function LibraryView({ path, onNavigate, activeSearch, onSearch, onClearS
   const infoIndex = infoFile ? visibleFiles.findIndex((f) => f.id === infoFile.id) : -1
   const tagLabIndex = tagLabFile ? visibleFiles.findIndex((f) => f.id === tagLabFile.id) : -1
 
-  // Moving a file from the full-screen player/viewer keeps the viewer open on
-  // the next file (the previous one when it was the last), so a folder can be
-  // sorted through one file after another; it closes only when none is left.
-  function handleMovedFromViewer() {
+  // Moving or deleting a file from the full-screen player/viewer keeps the
+  // viewer open on the next file (the previous one when it was the last), so a
+  // folder can be sorted through one file after another; it closes only when
+  // none is left. "Next" is the neighbour in `visibleFiles`, i.e. in the sort
+  // order (and quick filter) the grid is showing.
+  function advanceViewerAfterRemoval() {
     const target =
       playingIndex >= 0 ? (visibleFiles[playingIndex + 1] ?? visibleFiles[playingIndex - 1] ?? null) : null
     if (target?.is_video_supported) {
@@ -428,6 +430,17 @@ export function LibraryView({ path, onNavigate, activeSearch, onSearch, onClearS
     }
     setPlayingFile(target)
     setReloadTick((tick) => tick + 1)
+  }
+
+  function handleMovedFromViewer() {
+    advanceViewerAfterRemoval()
+  }
+
+  async function handleDeleteFromViewer(fileId: string) {
+    const deleted = await tryApi(`/api/files/${fileId}`, { method: 'DELETE' })
+    if (deleted !== null) {
+      advanceViewerAfterRemoval()
+    }
   }
 
   function handleMoved() {
@@ -638,7 +651,7 @@ export function LibraryView({ path, onNavigate, activeSearch, onSearch, onClearS
 
   async function handleDeleteSelected() {
     const ids = selection.selectedFileIds
-    if (ids.length === 0 || bulkBusy || !window.confirm(t('selection.confirmDelete', { count: ids.length }))) {
+    if (ids.length === 0 || bulkBusy) {
       return
     }
     setBulkBusy(true)
@@ -800,7 +813,7 @@ export function LibraryView({ path, onNavigate, activeSearch, onSearch, onClearS
           void handleDeleteSelected()
         } else if (selection.cursorKey?.startsWith('file:')) {
           const file = visibleFiles.find((candidate) => `file:${candidate.id}` === selection.cursorKey)
-          if (file && window.confirm(t('library.confirmDeleteFile', { name: file.file_name }))) {
+          if (file) {
             event.preventDefault()
             void handleDeleteFile(file.id)
           }
@@ -1289,7 +1302,7 @@ export function LibraryView({ path, onNavigate, activeSearch, onSearch, onClearS
           onClose={closePlayback}
           onMoved={handleMovedFromViewer}
           onOpenInfo={openInfoFromPlayback}
-          onDelete={() => void handleDeleteFile(playingFile.id)}
+          onDelete={() => void handleDeleteFromViewer(playingFile.id)}
           onTagAdded={() => {
             playingTagsChangedRef.current = true
           }}
@@ -1305,7 +1318,7 @@ export function LibraryView({ path, onNavigate, activeSearch, onSearch, onClearS
           onClose={closePlayback}
           onMoved={handleMovedFromViewer}
           onOpenInfo={openInfoFromPlayback}
-          onDelete={() => void handleDeleteFile(playingFile.id)}
+          onDelete={() => void handleDeleteFromViewer(playingFile.id)}
           onTagAdded={() => {
             playingTagsChangedRef.current = true
           }}
