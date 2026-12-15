@@ -20,6 +20,8 @@ import { FolderQuickActions } from './FolderQuickActions'
 import { QuickTagAdd } from './QuickTagAdd'
 import { UserDefinedTagButton } from './UserDefinedTagButton'
 import { isCloseSwipe } from '../utils/swipeToClose'
+import { isTypingTarget, matchesHotkey, modalCount, withHotkey } from '../utils/hotkeys'
+import { hasEscapeHandlers } from '../hooks/useEscapeClose'
 import './PlaybackModal.css'
 
 // Native <video controls> bar height: a swipe starting this close to the
@@ -102,14 +104,42 @@ export function PlaybackModal({
     }
   }, [file.id])
 
+  // Re-registered on every render on purpose: the shortcuts below call
+  // handlers that close over fresh state (mode, open popover, file), and a
+  // document listener is cheap to swap.
   useEffect(() => {
     function handleKeyDown(event: KeyboardEvent) {
-      if (event.key === 'Escape') {
-        onClose()
-      } else if (event.key === 'ArrowLeft' && hasPrev && onPrev) {
+      if (matchesHotkey(event, 'close')) {
+        // A dialog opened on top of the player (move-conflict) owns Esc.
+        if (!hasEscapeHandlers()) {
+          onClose()
+        }
+        return
+      }
+      // Plain keys are typing while a tag field has focus; with a dialog open
+      // on top of this screen (move-conflict) they belong to that dialog.
+      if (isTypingTarget(event.target) || modalCount() > 1) {
+        return
+      }
+      if (matchesHotkey(event, 'prev') && hasPrev && onPrev) {
         onPrev()
-      } else if (event.key === 'ArrowRight' && hasNext && onNext) {
+      } else if (matchesHotkey(event, 'next') && hasNext && onNext) {
         onNext()
+      } else if (matchesHotkey(event, 'seek10') && mode === 'stream') {
+        event.preventDefault()
+        seekForward(10)
+      } else if (matchesHotkey(event, 'seek60') && mode === 'stream') {
+        event.preventDefault()
+        seekForward(60)
+      } else if (matchesHotkey(event, 'delete') && onDelete) {
+        handleDelete()
+      } else if (matchesHotkey(event, 'info') && onOpenInfo) {
+        event.preventDefault()
+        onOpenInfo()
+      } else if (matchesHotkey(event, 'tags')) {
+        setOpenTagPicker((current) => (current === 'quick' ? null : 'quick'))
+      } else if (matchesHotkey(event, 'userTags')) {
+        setOpenTagPicker((current) => (current === 'user' ? null : 'user'))
       }
     }
     // Capture phase (user report: arrow keys did nothing once the focused
@@ -120,7 +150,7 @@ export function PlaybackModal({
     // element does with it afterward.
     document.addEventListener('keydown', handleKeyDown, true)
     return () => document.removeEventListener('keydown', handleKeyDown, true)
-  }, [onClose, hasPrev, hasNext, onPrev, onNext])
+  })
 
   async function handleCopyPath() {
     if (!info) {
@@ -174,7 +204,7 @@ export function PlaybackModal({
             type="button"
             className="playback-overlay__delete"
             aria-label={t('library.deleteFile')}
-            title={t('library.deleteFile')}
+            title={withHotkey(t('hint.deleteFile'), 'delete')}
             onClick={handleDelete}
           >
             <Trash2 size={16} />
@@ -186,7 +216,7 @@ export function PlaybackModal({
               type="button"
               className="playback-overlay__info-toggle"
               aria-label={t('playbackModal.info')}
-              title={t('playbackModal.info')}
+              title={withHotkey(t('hint.fileInfo'), 'info')}
               onClick={onOpenInfo}
             >
               <Info size={16} />
@@ -206,7 +236,7 @@ export function PlaybackModal({
                 type="button"
                 className="playback-overlay__seek-btn"
                 aria-label={t('playbackModal.seekForward10')}
-                title={t('playbackModal.seekForward10')}
+                title={withHotkey(t('hint.seek10'), 'seek10')}
                 onClick={() => seekForward(10)}
               >
                 <FastForward size={16} />
@@ -216,7 +246,7 @@ export function PlaybackModal({
                 type="button"
                 className="playback-overlay__seek-btn"
                 aria-label={t('playbackModal.seekForward60')}
-                title={t('playbackModal.seekForward60')}
+                title={withHotkey(t('hint.seek60'), 'seek60')}
                 onClick={() => seekForward(60)}
               >
                 <SkipForward size={16} />
@@ -253,6 +283,7 @@ export function PlaybackModal({
           type="button"
           className="playback-overlay__close"
           aria-label={t('playbackModal.close')}
+          title={withHotkey(t('hint.close'), 'close')}
           onClick={onClose}
         >
           <X size={20} />
@@ -265,7 +296,7 @@ export function PlaybackModal({
           role="button"
           tabIndex={0}
           aria-label={t('playbackModal.previous')}
-          title={t('playbackModal.previous')}
+          title={withHotkey(t('hint.prevItem'), 'prev')}
           onClick={(event) => {
             event.stopPropagation()
             onPrev()
@@ -289,7 +320,7 @@ export function PlaybackModal({
           role="button"
           tabIndex={0}
           aria-label={t('playbackModal.next')}
-          title={t('playbackModal.next')}
+          title={withHotkey(t('hint.nextItem'), 'next')}
           onClick={(event) => {
             event.stopPropagation()
             onNext()

@@ -1,6 +1,7 @@
 import { Check, Plus, Save, SlidersHorizontal, Trash2, Wand2, X } from 'lucide-react'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { useEscapeClose } from '../hooks/useEscapeClose'
 import { api } from '../api/client'
 import { useImageProfiles } from '../hooks/useImageProfiles'
 import type { FileEntry, ImageProfile, ImageTuneApplyResponse, ImageTuneRunResponse, ImageTuneVariant } from '../types/api'
@@ -61,6 +62,12 @@ export function ImageTuneModal({ file, onClose, onApplied }: ImageTuneModalProps
   const [rows, setRows] = useState<VariantRow[]>(() => [newRow('1920', '85'), newRow('1920', '75'), newRow('1280', '75')])
   const [progressive, setProgressive] = useState(true)
   const [result, setResult] = useState<ImageTuneRunResponse | null>(null)
+  // Same rule as the backdrop: once variants are rendered only the buttons close it.
+  useEscapeClose(() => {
+    if (!result) {
+      onClose()
+    }
+  })
   const [nonce, setNonce] = useState(0)
   const [running, setRunning] = useState(false)
   const [selected, setSelected] = useState<number | null>(null)

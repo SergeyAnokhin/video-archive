@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { FileVideo, Folder, Search, Tag as TagIcon, X } from 'lucide-react'
 import { tryApi } from '../api/client'
 import { useInterfaceSettings } from '../context/InterfaceSettingsContext'
+import { matchesHotkey, modalCount, withHotkey } from '../utils/hotkeys'
 import type { DirectoryEntry, DirectorySearchResponse, FileEntry, Tag } from '../types/api'
 import {
   formatSearchQuery,
@@ -36,6 +37,20 @@ export function LibrarySearchBox({ activeSearch, onSearch, onClear, onOpenDirect
   const [fileMatches, setFileMatches] = useState<FileEntry[]>([])
   const [dirMatches, setDirMatches] = useState<DirectoryEntry[]>([])
   const containerRef = useRef<HTMLDivElement | null>(null)
+  const inputRef = useRef<HTMLInputElement | null>(null)
+
+  // Ctrl+F jumps to the search box instead of the browser's own find bar.
+  useEffect(() => {
+    function handleKeyDown(event: KeyboardEvent) {
+      if (matchesHotkey(event, 'search') && modalCount() === 0) {
+        event.preventDefault()
+        inputRef.current?.focus()
+        inputRef.current?.select()
+      }
+    }
+    document.addEventListener('keydown', handleKeyDown)
+    return () => document.removeEventListener('keydown', handleKeyDown)
+  }, [])
 
   useEffect(() => {
     tryApi<{ tags: Tag[] }>('/api/tags/used?limit=500').then((data) => setTags(data?.tags ?? []))
@@ -155,8 +170,10 @@ export function LibrarySearchBox({ activeSearch, onSearch, onClear, onOpenDirect
       <Search size={14} className="library-search__icon" />
       <input
         type="text"
+        ref={inputRef}
         className="library-search__input"
         placeholder={t('library.searchPlaceholder')}
+        title={withHotkey(t('hint.search'), 'search')}
         value={value}
         onChange={(event) => {
           setValue(event.target.value)

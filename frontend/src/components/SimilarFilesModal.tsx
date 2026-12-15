@@ -1,6 +1,7 @@
 import { X } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { useEscapeClose } from '../hooks/useEscapeClose'
 import { api } from '../api/client'
 import type { FileEntry, SimilarFile } from '../types/api'
 import './ConvertDialog.css'
@@ -13,6 +14,7 @@ interface SimilarFilesModalProps {
 
 export function SimilarFilesModal({ file, onClose }: SimilarFilesModalProps) {
   const { t } = useTranslation()
+  useEscapeClose(onClose)
   const [results, setResults] = useState<SimilarFile[] | null>(null)
   const [error, setError] = useState<string | null>(null)
 

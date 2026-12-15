@@ -21,6 +21,7 @@ import {
 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { useEscapeClose } from '../hooks/useEscapeClose'
 import { tryApi } from '../api/client'
 import { useJobs } from '../context/JobsContext'
 import type { JobItem, JobStatus, JobSummary, PerformanceSettings } from '../types/api'
@@ -69,6 +70,7 @@ const STATUS_ICON: Record<JobStatus, LucideIcon> = {
 
 export function JobsModal({ onClose, onNavigate }: JobsModalProps) {
   const { t } = useTranslation()
+  useEscapeClose(onClose)
   const { jobs, jobItemsById, refresh } = useJobs()
   const [logJobId, setLogJobId] = useState<string | null>(null)
   const [busyJobId, setBusyJobId] = useState<string | null>(null)

@@ -1,6 +1,7 @@
 import { ChevronLeft, ChevronRight, Pencil, Play, Plus, Tags, ThumbsDown, ThumbsUp, X } from 'lucide-react'
 import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { useTranslation } from 'react-i18next'
+import { useEscapeClose } from '../hooks/useEscapeClose'
 import { api, ApiError, tryApi } from '../api/client'
 import { getRecentTags, recordRecentTag } from '../utils/recentTags'
 import { buildTagSuggestions } from '../utils/tagSuggestions'
@@ -74,6 +75,7 @@ function RawResponseDetails({ rawResponse, rawFullResponse }: { rawResponse?: st
 
 export function TagLabModal({ file, onClose, onApplied, hasPrev, hasNext, onPrev, onNext }: TagLabModalProps) {
   const { t } = useTranslation()
+  useEscapeClose(onClose)
   const [tagOptions, setTagOptions] = useState<Tag[]>([])
   const [entries, setEntries] = useState<ProviderEntry[]>([])
   const [entriesLoaded, setEntriesLoaded] = useState(false)

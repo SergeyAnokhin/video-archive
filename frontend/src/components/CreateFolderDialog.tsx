@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { useEscapeClose } from '../hooks/useEscapeClose'
 import { FolderPlus, X } from 'lucide-react'
 import { api, ApiError } from '../api/client'
 import './ConvertDialog.css'
@@ -12,6 +13,7 @@ interface CreateFolderDialogProps {
 
 export function CreateFolderDialog({ parentPath, onClose, onCreated }: CreateFolderDialogProps) {
   const { t } = useTranslation()
+  useEscapeClose(onClose)
   const [name, setName] = useState('')
   const [creating, setCreating] = useState(false)
   const [error, setError] = useState<string | null>(null)

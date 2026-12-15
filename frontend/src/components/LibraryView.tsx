@@ -44,6 +44,7 @@ import { TagLabModal } from './TagLabModal'
 import { api, ApiError, tryApi } from '../api/client'
 import type { DirectoryChildrenResponse, DirectoryRefreshResponse, FileEntry, JobSummary } from '../types/api'
 import { formatSize } from '../utils/format'
+import { isTypingTarget, matchesHotkey, modalCount, withHotkey } from '../utils/hotkeys'
 import { refreshPreviewCache } from '../utils/previewUrl'
 import { getRecentFolderVisits, recordFolderVisit, recordRecentFolder } from '../utils/recentFolders'
 import { recordRecentlyViewed } from '../utils/recentlyViewed'
@@ -489,9 +490,27 @@ export function LibraryView({ path, onNavigate, activeSearch, onSearch, onClearS
   const sortToggleLabel = t('library.sortToggle', { mode: t(SORT_LABEL_KEY[nextSortBy]) })
 
   const directoryActions = [
-    { key: 'convert', label: t('library.convert'), icon: <Wand2 size={16} />, onClick: () => setConvertDirOpen(true) },
-    { key: 'preview', label: t('library.preview'), icon: <Images size={16} />, onClick: () => setPreviewDirOpen(true) },
-    { key: 'tag', label: t('library.tag'), icon: <Tags size={16} />, onClick: () => setTagDirOpen(true) },
+    {
+      key: 'convert',
+      label: t('library.convert'),
+      hint: t('hint.convertFolder'),
+      icon: <Wand2 size={16} />,
+      onClick: () => setConvertDirOpen(true),
+    },
+    {
+      key: 'preview',
+      label: t('library.preview'),
+      hint: t('hint.previewFolder'),
+      icon: <Images size={16} />,
+      onClick: () => setPreviewDirOpen(true),
+    },
+    {
+      key: 'tag',
+      label: t('library.tag'),
+      hint: t('hint.tagFolder'),
+      icon: <Tags size={16} />,
+      onClick: () => setTagDirOpen(true),
+    },
   ]
 
   async function handleRescan() {
@@ -600,6 +619,36 @@ export function LibraryView({ path, onNavigate, activeSearch, onSearch, onClearS
     }
   }
 
+  // Folder-level shortcuts (Total Commander style, see utils/hotkeys.ts). They
+  // stay quiet while typing in a field and while any dialog -- the player, the
+  // info panel, a convert dialog -- is open on top of the library.
+  // Re-registered on every render so the handlers are never stale.
+  useEffect(() => {
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.defaultPrevented || isTypingTarget(event.target) || modalCount() > 0) {
+        return
+      }
+      if (matchesHotkey(event, 'createFolder')) {
+        event.preventDefault()
+        setCreateFolderOpen(true)
+      } else if (matchesHotkey(event, 'parentFolder') && !activeSearch && segments.length > 0) {
+        event.preventDefault()
+        onNavigate(segments.slice(0, -1).join('/'))
+      } else if (matchesHotkey(event, 'refresh') && !activeSearch) {
+        event.preventDefault()
+        handleManualRefresh()
+      } else if (matchesHotkey(event, 'quickFilter') && !activeSearch) {
+        event.preventDefault()
+        handleQuickFilterToggle()
+      } else if (matchesHotkey(event, 'folderHistory') && recentVisits.length > 0) {
+        event.preventDefault()
+        setHistoryOpen(true)
+      }
+    }
+    document.addEventListener('keydown', handleKeyDown)
+    return () => document.removeEventListener('keydown', handleKeyDown)
+  })
+
   return (
     <div className="library-view">
       <div className="library-view__toolbar" ref={toolbarRef}>
@@ -627,7 +676,7 @@ export function LibraryView({ path, onNavigate, activeSearch, onSearch, onClearS
                   type="button"
                   className="library-view__icon-btn"
                   aria-label={t('library.quickFilterLabel')}
-                  title={t('library.quickFilterLabel')}
+                  title={withHotkey(t('hint.quickFilter'), 'quickFilter')}
                   aria-expanded={quickFilterOpen}
                   onClick={handleQuickFilterToggle}
                 >
@@ -648,7 +697,7 @@ export function LibraryView({ path, onNavigate, activeSearch, onSearch, onClearS
                 type="button"
                 className="library-view__icon-btn"
                 aria-label={t('library.refreshFolder')}
-                title={t('library.refreshFolder')}
+                title={withHotkey(t('hint.refreshFolder'), 'refresh')}
                 onClick={handleManualRefresh}
               >
                 <RefreshCcw size={16} className={refreshing || checking ? 'library-view__icon-spin' : undefined} />
@@ -686,7 +735,7 @@ export function LibraryView({ path, onNavigate, activeSearch, onSearch, onClearS
               type="button"
               className="library-view__icon-btn library-view__actions-inline--secondary"
               aria-label={t('library.folderNavHistory')}
-              title={t('library.folderNavHistory')}
+              title={withHotkey(t('hint.folderHistory'), 'folderHistory')}
               aria-haspopup="menu"
               aria-expanded={historyOpen}
               disabled={recentVisits.length === 0}
@@ -714,7 +763,7 @@ export function LibraryView({ path, onNavigate, activeSearch, onSearch, onClearS
             type="button"
             className="library-view__icon-btn library-view__actions-inline--secondary"
             aria-label={t('library.createFolder')}
-            title={t('library.createFolder')}
+            title={withHotkey(t('hint.createFolder'), 'createFolder')}
             onClick={() => setCreateFolderOpen(true)}
           >
             <FolderPlus size={16} />
@@ -741,7 +790,7 @@ export function LibraryView({ path, onNavigate, activeSearch, onSearch, onClearS
               type="button"
               className="library-view__icon-btn library-view__actions-inline"
               aria-label={action.label}
-              title={action.label}
+              title={action.hint}
               onClick={action.onClick}
             >
               {action.icon}
@@ -760,7 +809,7 @@ export function LibraryView({ path, onNavigate, activeSearch, onSearch, onClearS
               type="button"
               className="library-view__icon-btn library-view__overflow-trigger"
               aria-label={t('library.moreActions')}
-              title={t('library.moreActions')}
+              title={t('hint.moreActions')}
               aria-haspopup="menu"
               aria-expanded={overflowOpen}
               onClick={() => setOverflowOpen((open) => !open)}
@@ -831,7 +880,13 @@ export function LibraryView({ path, onNavigate, activeSearch, onSearch, onClearS
       {activeSearch && (
         <div className="library-view__search-banner">
           <span>{t('library.searchResultsFor', { query: activeSearch.label })}</span>
-          <button type="button" className="library-view__icon-btn" onClick={onClearSearch}>
+          <button
+            type="button"
+            className="library-view__icon-btn"
+            aria-label={t('hint.clearSearch')}
+            title={t('hint.clearSearch')}
+            onClick={onClearSearch}
+          >
             <X size={14} />
           </button>
         </div>

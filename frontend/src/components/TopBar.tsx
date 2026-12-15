@@ -10,6 +10,7 @@ import { THEME_ICON } from '../themeIcons'
 import { BackendHealthWidget } from './BackendHealthWidget'
 import { useTuneLeftovers } from '../hooks/useTuneLeftovers'
 import { formatSize } from '../utils/format'
+import { withHotkey } from '../utils/hotkeys'
 import './TopBar.css'
 
 interface TopBarProps {
@@ -79,6 +80,12 @@ export function TopBar({
       : t('topBar.jobsToggle')
   const jobsToggleLabel =
     queuedCount > 0 ? `${baseJobsLabel} · ${t('jobs.queuedBadge', { count: queuedCount })}` : baseJobsLabel
+  // Idle jobs button gets the fuller description; a running/failed/queued
+  // state keeps its live status text, which is more useful than the blurb.
+  const jobsTitle = withHotkey(
+    !hasFailedJobs && !activeJob && queuedCount === 0 ? t('hint.jobs') : jobsToggleLabel,
+    'jobs',
+  )
   const jobsToggleClassName = [
     'top-bar__icon-btn',
     'top-bar__jobs-toggle',
@@ -94,6 +101,7 @@ export function TopBar({
         type="button"
         className="top-bar__icon-btn top-bar__menu-toggle"
         aria-label={t('topBar.menuToggle')}
+        title={withHotkey(t('hint.menuToggle'), 'toggleTree')}
         onClick={onMenuToggle}
       >
         <Menu size={20} />
@@ -131,7 +139,7 @@ export function TopBar({
           type="button"
           className={jobsToggleClassName}
           aria-label={jobsToggleLabel}
-          title={jobsToggleLabel}
+          title={jobsTitle}
           onClick={onJobsToggle}
         >
           <ListChecks size={20} />
@@ -155,7 +163,7 @@ export function TopBar({
           className="top-bar__icon-btn"
           aria-pressed={previewsVisible}
           aria-label={previewToggleLabel}
-          title={previewToggleLabel}
+          title={previewsVisible ? t('hint.hidePreviews') : t('hint.showPreviews')}
           onClick={toggle}
         >
           {previewsVisible ? <Eye size={20} /> : <EyeOff size={20} />}
@@ -175,7 +183,7 @@ export function TopBar({
           type="button"
           className="top-bar__icon-btn"
           aria-label={t('topBar.settingsToggle')}
-          title={t('topBar.settingsToggle')}
+          title={withHotkey(t('hint.settings'), 'settings')}
           onClick={onSettingsToggle}
         >
           <Settings size={20} />

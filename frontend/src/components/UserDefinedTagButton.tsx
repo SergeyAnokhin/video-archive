@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { Sparkles, X } from 'lucide-react'
 import { api, tryApi } from '../api/client'
 import { useFileTags } from '../hooks/useFileTags'
+import { withHotkey } from '../utils/hotkeys'
 import type { Tag } from '../types/api'
 import { FileTagChips } from './FileTagChips'
 import { TagBadge } from './TagBadge'
@@ -167,7 +168,8 @@ export function UserDefinedTagButton({
         type="button"
         className={toggleClass}
         aria-label={t('library.userDefinedTagButton')}
-        title={t('library.userDefinedTagButton')}
+        // The U shortcut exists only on the player/viewer screens (overlay).
+        title={variant === 'overlay' ? withHotkey(t('hint.userTag'), 'userTags') : t('hint.userTag')}
         onClick={toggleOpen}
       >
         {open ? <X size={16} /> : <Sparkles size={16} />}

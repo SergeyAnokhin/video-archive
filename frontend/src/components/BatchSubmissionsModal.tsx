@@ -1,6 +1,7 @@
 import { X } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { useEscapeClose } from '../hooks/useEscapeClose'
 import { api, tryApi } from '../api/client'
 import type { BatchSubmission } from '../types/api'
 import './ConvertDialog.css'
@@ -14,6 +15,7 @@ const REFRESH_INTERVAL_MS = 5000
 
 export function BatchSubmissionsModal({ onClose }: BatchSubmissionsModalProps) {
   const { t } = useTranslation()
+  useEscapeClose(onClose)
   const [submissions, setSubmissions] = useState<BatchSubmission[] | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busyId, setBusyId] = useState<string | null>(null)

@@ -1,6 +1,7 @@
 import { CalendarDays, X } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { useEscapeClose } from '../hooks/useEscapeClose'
 import { api } from '../api/client'
 import './ConvertDialog.css'
 
@@ -35,6 +36,7 @@ const COMFORTABLE_FOLDER_SIZE = 100
 
 export function SplitByDateDialog({ path, onClose, onStarted }: SplitByDateDialogProps) {
   const { t } = useTranslation()
+  useEscapeClose(onClose)
   const [preview, setPreview] = useState<DateSplitPreview | null>(null)
   const [loading, setLoading] = useState(true)
   const [selected, setSelected] = useState(0)

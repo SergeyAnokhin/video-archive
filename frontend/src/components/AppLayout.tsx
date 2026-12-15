@@ -1,5 +1,5 @@
 import { Settings } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { TopBar } from './TopBar'
 import { SettingsModal, type TabId } from './SettingsModal'
@@ -8,6 +8,7 @@ import { DirectoryTree } from './DirectoryTree'
 import { LibraryView } from './LibraryView'
 import { BackendStatusPanel } from './BackendStatusPanel'
 import type { ActiveSearch } from '../utils/searchQuery'
+import { matchesHotkey, modalCount } from '../utils/hotkeys'
 import { useSource } from '../context/SourceContext'
 import './AppLayout.css'
 
@@ -20,6 +21,31 @@ export function AppLayout() {
   const [jobsOpen, setJobsOpen] = useState(false)
   const [selectedPath, setSelectedPath] = useState('')
   const [activeSearch, setActiveSearch] = useState<ActiveSearch | null>(null)
+
+  // App-wide shortcuts (see utils/hotkeys.ts). Settings/Jobs are modals
+  // themselves, so their own shortcut still toggles them closed; any *other*
+  // open dialog (player, info panel, ...) blocks all of these.
+  useEffect(() => {
+    function handleKeyDown(event: KeyboardEvent) {
+      const ownModals = (settingsOpen ? 1 : 0) + (jobsOpen ? 1 : 0)
+      if (event.defaultPrevented || modalCount() > ownModals) {
+        return
+      }
+      if (matchesHotkey(event, 'settings')) {
+        event.preventDefault()
+        setSettingsTab('source')
+        setSettingsOpen((open) => !open)
+      } else if (matchesHotkey(event, 'jobs')) {
+        event.preventDefault()
+        setJobsOpen((open) => !open)
+      } else if (matchesHotkey(event, 'toggleTree') && !settingsOpen && !jobsOpen) {
+        event.preventDefault()
+        setNavOpen((open) => !open)
+      }
+    }
+    document.addEventListener('keydown', handleKeyDown)
+    return () => document.removeEventListener('keydown', handleKeyDown)
+  }, [settingsOpen, jobsOpen])
 
   function handleSelectPath(path: string) {
     setSelectedPath(path)

@@ -1,6 +1,7 @@
 import { Trash2, X } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { useEscapeClose } from '../hooks/useEscapeClose'
 import { api } from '../api/client'
 import './ConvertDialog.css'
 
@@ -17,6 +18,7 @@ interface DryRunResult {
 
 export function OrphanedPreviewsDialog({ path, onClose, onDeleted }: OrphanedPreviewsDialogProps) {
   const { t } = useTranslation()
+  useEscapeClose(onClose)
   const [result, setResult] = useState<DryRunResult | null>(null)
   const [loading, setLoading] = useState(true)
   const [deleting, setDeleting] = useState(false)

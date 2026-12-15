@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { Bot, Loader2, Tag as TagIcon, X } from 'lucide-react'
 import { getRecentTags, recordRecentTag } from '../utils/recentTags'
 import { buildTagSuggestions } from '../utils/tagSuggestions'
+import { withHotkey } from '../utils/hotkeys'
 import { api } from '../api/client'
 import { useFileTags } from '../hooks/useFileTags'
 import { useQuickTag } from '../hooks/useQuickTag'
@@ -186,7 +187,7 @@ export function QuickTagAdd({ fileId, onTagAdded, open: controlledOpen, onOpenCh
         type="button"
         className="quick-tag-add__toggle"
         aria-label={t('library.tagsAddButton')}
-        title={dotTitle ?? t('library.tagsAddButton')}
+        title={dotTitle ?? withHotkey(t('hint.tags'), 'tags')}
         onClick={toggleOpen}
       >
         {open ? <X size={16} /> : <TagIcon size={16} />}

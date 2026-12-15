@@ -1,6 +1,7 @@
 import { Play, Wand2, X } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { useEscapeClose } from '../hooks/useEscapeClose'
 import { useConversionProfiles } from '../context/ConversionProfilesContext'
 import { api } from '../api/client'
 import type { ConversionMode, FileEntry } from '../types/api'
@@ -14,6 +15,7 @@ interface FileConvertModalProps {
 
 export function FileConvertModal({ file, onClose, onStarted }: FileConvertModalProps) {
   const { t } = useTranslation()
+  useEscapeClose(onClose)
   const { profiles, loading, ensureDefaultProfile } = useConversionProfiles()
   const [profileId, setProfileId] = useState(profiles.find((p) => p.is_default)?.id ?? profiles[0]?.id ?? '')
   const [mode, setMode] = useState<ConversionMode>('production')

@@ -1,6 +1,7 @@
 import { Check, Copy, Download, Play, X } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { useEscapeClose } from '../hooks/useEscapeClose'
 import { useConversionProfiles } from '../context/ConversionProfilesContext'
 import { api } from '../api/client'
 import './ConvertDialog.css'
@@ -22,6 +23,7 @@ const PRESETS = [
 
 export function GenerateScriptDialog({ path, onClose }: GenerateScriptDialogProps) {
   const { t } = useTranslation()
+  useEscapeClose(onClose)
   const { profiles } = useConversionProfiles()
   const [profileId, setProfileId] = useState(profiles.find((p) => p.is_default)?.id ?? profiles[0]?.id ?? '')
   const selectedProfile = profiles.find((p) => p.id === profileId) ?? null

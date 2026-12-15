@@ -30,6 +30,8 @@ import { formatBitrate, formatDuration, formatSize } from '../utils/format'
 import { fileCollageUrl, refreshPreviewCache } from '../utils/previewUrl'
 import { getRecentTags, recordRecentTag } from '../utils/recentTags'
 import { buildTagSuggestions } from '../utils/tagSuggestions'
+import { isTypingTarget, matchesHotkey, modalCount, withHotkey } from '../utils/hotkeys'
+import { useEscapeClose } from '../hooks/useEscapeClose'
 import { api, ApiError, tryApi } from '../api/client'
 import type { FileEntry, FileMediaInfo, FileRefreshResponse, FileTagAssignment, Tag } from '../types/api'
 import { FolderQuickActions } from './FolderQuickActions'
@@ -111,20 +113,39 @@ export function FileInfoPanel({
   const [tagError, setTagError] = useState<string | null>(null)
   const [tagOptions, setTagOptions] = useState<Tag[]>([])
 
-  // Arrow-key prev/next (user request, matches PlaybackModal/
-  // ImageViewerModal): ignored while focus is on the split-divider (its own
-  // ArrowLeft/ArrowRight resize the panels, see handleDividerKeyDown) or a
-  // text field (cursor movement).
+  // Esc closes the full-size view first, then the panel itself.
+  useEscapeClose(() => {
+    if (lightboxOpen) {
+      setLightboxOpen(false)
+    } else {
+      onClose()
+    }
+  })
+
+  // Keyboard (user request, matches PlaybackModal/ImageViewerModal): arrows =
+  // prev/next, Del = delete (still asks to confirm), F6 = move. Ignored while
+  // focus is on the split-divider (its own ArrowLeft/ArrowRight resize the
+  // panels, see handleDividerKeyDown) or a text field, and while a dialog
+  // opened on top of the panel (move, convert, tag lab, ...) has the keyboard.
+  // Re-registered on every render so the handlers below are never stale.
   useEffect(() => {
     function handleKeyDown(event: KeyboardEvent) {
       const target = event.target as HTMLElement | null
-      if (target && (target.closest('.file-info-panel__divider') || target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) {
+      if (target?.closest('.file-info-panel__divider') || isTypingTarget(target)) {
         return
       }
-      if (event.key === 'ArrowLeft' && hasPrev && onPrev) {
+      if (modalCount() > (lightboxOpen ? 2 : 1)) {
+        return
+      }
+      if (matchesHotkey(event, 'prev') && hasPrev && onPrev) {
         onPrev()
-      } else if (event.key === 'ArrowRight' && hasNext && onNext) {
+      } else if (matchesHotkey(event, 'next') && hasNext && onNext) {
         onNext()
+      } else if (matchesHotkey(event, 'delete')) {
+        handleDelete()
+      } else if (matchesHotkey(event, 'move')) {
+        event.preventDefault()
+        onMove()
       }
     }
     // Capture phase for consistency with PlaybackModal/ImageViewerModal
@@ -132,7 +153,7 @@ export function FileInfoPanel({
     // identically in either phase.
     document.addEventListener('keydown', handleKeyDown, true)
     return () => document.removeEventListener('keydown', handleKeyDown, true)
-  }, [hasPrev, hasNext, onPrev, onNext])
+  })
 
   const refreshTagOptions = useCallback(async () => {
     const data = await tryApi<{ tags: Tag[] }>('/api/tags/used?limit=1000&include_unused=true')
@@ -370,7 +391,7 @@ export function FileInfoPanel({
           type="button"
           className="file-info-panel__close"
           aria-label={t('playbackModal.close')}
-          title={t('playbackModal.close')}
+          title={withHotkey(t('hint.close'), 'close')}
           onClick={onClose}
         >
           <X size={20} />
@@ -388,7 +409,7 @@ export function FileInfoPanel({
               type="button"
               className="file-info-panel__nav"
               aria-label={t('playbackModal.previous')}
-              title={t('playbackModal.previous')}
+              title={withHotkey(t('hint.prevItem'), 'prev')}
               onClick={onPrev}
               disabled={!hasPrev || !onPrev}
             >
@@ -398,7 +419,7 @@ export function FileInfoPanel({
               type="button"
               className="file-info-panel__nav"
               aria-label={t('playbackModal.next')}
-              title={t('playbackModal.next')}
+              title={withHotkey(t('hint.nextItem'), 'next')}
               onClick={onNext}
               disabled={!hasNext || !onNext}
             >
@@ -603,35 +624,35 @@ export function FileInfoPanel({
 
         <div className="convert-dialog__actions">
           {file.is_video_supported && onOpenPlayback && (
-            <button type="button" className="convert-dialog__button" onClick={onOpenPlayback}>
+            <button type="button" className="convert-dialog__button" title={t('hint.playFile')} onClick={onOpenPlayback}>
               <PlayCircle size={14} /> {t('library.playFile')}
             </button>
           )}
           {file.is_video_supported && (
-            <button type="button" className="convert-dialog__button" onClick={onPreview} disabled={previewing}>
+            <button type="button" className="convert-dialog__button" title={t('hint.previewFile')} onClick={onPreview} disabled={previewing}>
               <Images size={14} /> {t('library.previewFile')}
             </button>
           )}
-          <button type="button" className="convert-dialog__button" onClick={onTag}>
+          <button type="button" className="convert-dialog__button" title={t('hint.tagFile')} onClick={onTag}>
             <Tags size={14} /> {t('library.tagFile')}
           </button>
           {file.is_video_supported && (
-            <button type="button" className="convert-dialog__button" onClick={onConvert}>
+            <button type="button" className="convert-dialog__button" title={t('hint.convertFile')} onClick={onConvert}>
               <Wand2 size={14} /> {t('library.convertFile')}
             </button>
           )}
           {(file.is_video_supported || file.is_image_supported) && (
-            <button type="button" className="convert-dialog__button" onClick={onTune}>
+            <button type="button" className="convert-dialog__button" title={t('hint.tuneFile')} onClick={onTune}>
               <SlidersHorizontal size={14} /> {t('library.tuneFile')}
             </button>
           )}
-          <button type="button" className="convert-dialog__button" onClick={onSimilar}>
+          <button type="button" className="convert-dialog__button" title={t('hint.similar')} onClick={onSimilar}>
             <Copy size={14} /> {t('library.similar')}
           </button>
-          <button type="button" className="convert-dialog__button" onClick={onMove}>
+          <button type="button" className="convert-dialog__button" title={withHotkey(t('hint.moveFile'), 'move')} onClick={onMove}>
             <FolderInput size={14} /> {t('library.moveFile')}
           </button>
-          <button type="button" className="convert-dialog__button" onClick={handleDelete}>
+          <button type="button" className="convert-dialog__button" title={withHotkey(t('hint.deleteFile'), 'delete')} onClick={handleDelete}>
             <Trash2 size={14} /> {t('library.deleteFile')}
           </button>
         </div>
@@ -653,7 +674,7 @@ export function FileInfoPanel({
               type="button"
               className="file-info-panel__lightbox-delete"
               aria-label={t('library.deleteFile')}
-              title={t('library.deleteFile')}
+              title={withHotkey(t('hint.deleteFile'), 'delete')}
               onClick={handleDelete}
             >
               <Trash2 size={18} />
@@ -662,7 +683,7 @@ export function FileInfoPanel({
               type="button"
               className="file-info-panel__lightbox-close"
               aria-label={t('playbackModal.close')}
-              title={t('playbackModal.close')}
+              title={withHotkey(t('hint.close'), 'close')}
               onClick={() => setLightboxOpen(false)}
             >
               <X size={20} />

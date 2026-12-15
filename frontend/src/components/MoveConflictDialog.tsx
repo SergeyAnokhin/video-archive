@@ -2,6 +2,7 @@ import { Film, Replace, Trash2, X } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
+import { useEscapeClose } from '../hooks/useEscapeClose'
 import { api, ApiError, tryApi } from '../api/client'
 import type { FileEntry, FileMediaInfo } from '../types/api'
 import { formatBitrate, formatDuration, formatSize } from '../utils/format'
@@ -42,6 +43,7 @@ interface MoveConflictDialogProps {
 
 export function MoveConflictDialog({ fileId, targetDirectory, conflict, onResolved, onCancel }: MoveConflictDialogProps) {
   const { t } = useTranslation()
+  useEscapeClose(onCancel)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 

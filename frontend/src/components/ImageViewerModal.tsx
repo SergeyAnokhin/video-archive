@@ -5,6 +5,8 @@ import type { FileEntry } from '../types/api'
 import { FolderQuickActions } from './FolderQuickActions'
 import { QuickTagAdd } from './QuickTagAdd'
 import { UserDefinedTagButton } from './UserDefinedTagButton'
+import { isTypingTarget, matchesHotkey, modalCount, withHotkey } from '../utils/hotkeys'
+import { hasEscapeHandlers } from '../hooks/useEscapeClose'
 // The thumb-corner cluster (delete / info / tags / folders) is the player's own
 // layout, reused as-is -- see PlaybackModal.css.
 import './PlaybackModal.css'
@@ -40,14 +42,31 @@ export function ImageViewerModal({
   // one while the other was already open left both stacked on screen).
   const [openTagPicker, setOpenTagPicker] = useState<'quick' | 'user' | null>(null)
 
+  // Re-registered on every render on purpose, see PlaybackModal.tsx.
   useEffect(() => {
     function handleKeyDown(event: KeyboardEvent) {
-      if (event.key === 'Escape') {
-        onClose()
-      } else if (event.key === 'ArrowLeft' && hasPrev && onPrev) {
+      if (matchesHotkey(event, 'close')) {
+        if (!hasEscapeHandlers()) {
+          onClose()
+        }
+        return
+      }
+      if (isTypingTarget(event.target) || modalCount() > 1) {
+        return
+      }
+      if (matchesHotkey(event, 'prev') && hasPrev && onPrev) {
         onPrev()
-      } else if (event.key === 'ArrowRight' && hasNext && onNext) {
+      } else if (matchesHotkey(event, 'next') && hasNext && onNext) {
         onNext()
+      } else if (matchesHotkey(event, 'delete') && onDelete) {
+        handleDelete()
+      } else if (matchesHotkey(event, 'info') && onOpenInfo) {
+        event.preventDefault()
+        onOpenInfo()
+      } else if (matchesHotkey(event, 'tags')) {
+        setOpenTagPicker((current) => (current === 'quick' ? null : 'quick'))
+      } else if (matchesHotkey(event, 'userTags')) {
+        setOpenTagPicker((current) => (current === 'user' ? null : 'user'))
       }
     }
     // Capture phase, see the identical comment in PlaybackModal.tsx --
@@ -55,7 +74,7 @@ export function ImageViewerModal({
     // with it since both are wired the same way from LibraryView.
     document.addEventListener('keydown', handleKeyDown, true)
     return () => document.removeEventListener('keydown', handleKeyDown, true)
-  }, [onClose, hasPrev, hasNext, onPrev, onNext])
+  })
 
   function handleDelete() {
     if (onDelete && window.confirm(t('library.confirmDeleteFile', { name: file.file_name }))) {
@@ -73,7 +92,7 @@ export function ImageViewerModal({
             type="button"
             className="playback-overlay__delete"
             aria-label={t('library.deleteFile')}
-            title={t('library.deleteFile')}
+            title={withHotkey(t('hint.deleteFile'), 'delete')}
             onClick={handleDelete}
           >
             <Trash2 size={16} />
@@ -85,7 +104,7 @@ export function ImageViewerModal({
               type="button"
               className="playback-overlay__info-toggle"
               aria-label={t('imageViewerModal.info')}
-              title={t('imageViewerModal.info')}
+              title={withHotkey(t('hint.fileInfo'), 'info')}
               onClick={onOpenInfo}
             >
               <Info size={16} />
@@ -104,7 +123,7 @@ export function ImageViewerModal({
               type="button"
               className="playback-overlay__seek-btn"
               aria-label={t('imageViewerModal.previous')}
-              title={t('imageViewerModal.previous')}
+              title={withHotkey(t('hint.prevItem'), 'prev')}
               disabled={!hasPrev || !onPrev}
               onClick={onPrev}
             >
@@ -115,7 +134,7 @@ export function ImageViewerModal({
               type="button"
               className="playback-overlay__seek-btn"
               aria-label={t('imageViewerModal.next')}
-              title={t('imageViewerModal.next')}
+              title={withHotkey(t('hint.nextItem'), 'next')}
               disabled={!hasNext || !onNext}
               onClick={onNext}
             >
@@ -138,6 +157,7 @@ export function ImageViewerModal({
           type="button"
           className="image-viewer-overlay__close"
           aria-label={t('imageViewerModal.close')}
+          title={withHotkey(t('hint.close'), 'close')}
           onClick={onClose}
         >
           <X size={20} />
@@ -150,7 +170,7 @@ export function ImageViewerModal({
           role="button"
           tabIndex={0}
           aria-label={t('imageViewerModal.previous')}
-          title={t('imageViewerModal.previous')}
+          title={withHotkey(t('hint.prevItem'), 'prev')}
           onClick={(event) => {
             event.stopPropagation()
             onPrev()
@@ -174,7 +194,7 @@ export function ImageViewerModal({
           role="button"
           tabIndex={0}
           aria-label={t('imageViewerModal.next')}
-          title={t('imageViewerModal.next')}
+          title={withHotkey(t('hint.nextItem'), 'next')}
           onClick={(event) => {
             event.stopPropagation()
             onNext()

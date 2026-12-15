@@ -1,6 +1,7 @@
 import { Play, X } from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { useEscapeClose } from '../hooks/useEscapeClose'
 import { api } from '../api/client'
 import './ConvertDialog.css'
 
@@ -12,6 +13,7 @@ interface TagDirectoryDialogProps {
 
 export function TagDirectoryDialog({ path, onClose, onStarted }: TagDirectoryDialogProps) {
   const { t } = useTranslation()
+  useEscapeClose(onClose)
   const [skipProcessed, setSkipProcessed] = useState(true)
   const [starting, setStarting] = useState(false)
   const [error, setError] = useState<string | null>(null)

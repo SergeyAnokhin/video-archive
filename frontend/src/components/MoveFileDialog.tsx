@@ -1,6 +1,7 @@
 import { ChevronRight, Folder, FolderInput, X } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { useEscapeClose } from '../hooks/useEscapeClose'
 import { api, ApiError, tryApi } from '../api/client'
 import type { DirectoryEntry, FileEntry } from '../types/api'
 import { recordFolderVisit, recordRecentFolder } from '../utils/recentFolders'
@@ -17,6 +18,7 @@ interface MoveFileDialogProps {
 
 export function MoveFileDialog({ file, currentPath, onClose, onMoved }: MoveFileDialogProps) {
   const { t } = useTranslation()
+  useEscapeClose(onClose)
   const [selected, setSelected] = useState(currentPath)
   const [moving, setMoving] = useState(false)
   const [error, setError] = useState<string | null>(null)

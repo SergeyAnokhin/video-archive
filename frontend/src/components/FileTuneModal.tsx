@@ -1,6 +1,7 @@
 import { ChevronDown, ChevronUp, Play, Save, SlidersHorizontal, Trash2, X } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { useEscapeClose } from '../hooks/useEscapeClose'
 import { useConversionProfiles } from '../context/ConversionProfilesContext'
 import { api, ApiError, tryApi } from '../api/client'
 import { useBackendStatus } from '../hooks/useBackendStatus'
@@ -531,6 +532,12 @@ export function FileTuneModal({ file, onClose, onStarted }: FileTuneModalProps) 
 
   const baseProfile = profiles.find((p) => p.id === profileId)
   const previewing = mode === 'preview' && previewJobId !== null
+  // Esc follows the backdrop rule below: with encoded clips on screen only the buttons close.
+  useEscapeClose(() => {
+    if (!previewing) {
+      onClose()
+    }
+  })
   const showSettings = !sweepJobId && (mode === 'full' || settingsOpen)
 
   return (
