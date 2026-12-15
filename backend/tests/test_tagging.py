@@ -117,35 +117,6 @@ def test_delete_tag_cascades_file_tags(engine, source):
     assert remaining == 0
 
 
-def test_assign_tuning_parameter_tags_excluded_from_vocabulary(engine, source):
-    """User request (surfaced by Tag Lab): a swept encode parameter like
-    "640px" must not appear in the tag vocabulary -- not in Settings'
-    listing, not in the prompt sent to a vision provider."""
-    with engine.begin() as conn:
-        conn.execute(
-            text(
-                "INSERT INTO files (id, source_id, directory_id, relative_path, file_name, extension, "
-                "size_bytes, discovered_at, last_scanned_at, is_video_supported, created_at, updated_at) "
-                "VALUES ('f1', :sid, 'd1', 'clip.mp4', 'clip.mp4', 'mp4', 1, '2024', '2024', 1, '2024', '2024')"
-            ),
-            {"sid": source["id"]},
-        )
-    tags_service.create_tag(engine, {"display_name": "Beach"})
-    tags_service.assign_tuning_parameter_tags(engine, "f1", ["640px", "H265"])
-
-    assert [t["display_name"] for t in tags_service.list_tags(engine)] == ["Beach"]
-
-    # But the parameter tags are still real, queryable file_tags rows.
-    with engine.connect() as conn:
-        rows = conn.execute(
-            text(
-                "SELECT tc.display_name FROM file_tags ft JOIN tag_catalog tc ON tc.id = ft.tag_id "
-                "WHERE ft.file_id = 'f1' ORDER BY tc.display_name"
-            )
-        ).all()
-    assert [row.display_name for row in rows] == ["640px", "H265"]
-
-
 def test_list_tags_category_user_returns_only_user_defined_pool(engine):
     tags_service.create_tag(engine, {"display_name": "Favorite", "is_ai_vocabulary": False, "is_user_defined": True})
     tags_service.create_tag(engine, {"display_name": "Beach"})  # AI vocabulary, default
@@ -212,7 +183,7 @@ def test_list_used_tags_covers_every_pool(engine, source):
             ),
             {"sid": source["id"]},
         )
-    tags_service.assign_tuning_parameter_tags(engine, "f1", ["640px"])  # neither pool
+    tags_service.assign_file_tag(engine, "f1", tags_service.get_or_create_tag(engine, "640px")["id"])  # neither pool
     tags_service.assign_user_defined_tag(engine, "f1", display_name="Rewatch")  # user-defined pool
     ai_tag = tags_service.create_tag(engine, {"display_name": "Beach"})  # AI vocabulary pool
     tags_service.assign_file_tag(engine, "f1", ai_tag["id"])
@@ -915,3 +886,44 @@ def test_tag_job_files_scope_tags_only_the_listed_files(engine, source, stub_pro
     with engine.connect() as conn:
         tagged = conn.execute(text("SELECT relative_path FROM files WHERE tagged_at IS NOT NULL")).scalars().all()
     assert tagged == ["clips/a.mp4"]
+
+
+def test_migration_57_drops_tuning_assignments_and_orphan_adhoc_tags(engine, source):
+    """Tuning-parameter tags are gone for good (user request): their
+    `provider_name = 'tuning'` rows and the ad-hoc catalog entries nothing
+    else references are deleted; tags in a managed pool, or still on a file
+    through another origin, stay."""
+    import app.db as db_module
+
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                "INSERT INTO files (id, source_id, directory_id, relative_path, file_name, extension, "
+                "size_bytes, discovered_at, last_scanned_at, is_video_supported, created_at, updated_at) "
+                "VALUES ('f1', :sid, 'd1', 'clip.mp4', 'clip.mp4', 'mp4', 1, '2024', '2024', 1, '2024', '2024')"
+            ),
+            {"sid": source["id"]},
+        )
+    tuning_only = tags_service.get_or_create_tag(engine, "640px")
+    adhoc_kept = tags_service.get_or_create_tag(engine, "Cozy")
+    vocab = tags_service.create_tag(engine, {"display_name": "Beach"})
+    tags_service.assign_file_tag(engine, "f1", adhoc_kept["id"])
+    with engine.begin() as conn:
+        for index, tag_id in enumerate((tuning_only["id"], vocab["id"])):
+            conn.execute(
+                text(
+                    "INSERT INTO file_tags (id, file_id, tag_id, score, provider_name, assigned_at) "
+                    f"VALUES ('ft{index}', 'f1', :tag_id, 100, 'tuning', '2024')"
+                ),
+                {"tag_id": tag_id},
+            )
+        for statement in db_module.MIGRATIONS[57]:
+            conn.execute(text(statement))
+
+    with engine.connect() as conn:
+        assigned = {row.display_name for row in conn.execute(text(
+            "SELECT tc.display_name FROM file_tags ft JOIN tag_catalog tc ON tc.id = ft.tag_id"
+        ))}
+        catalog = {row.display_name for row in conn.execute(text("SELECT display_name FROM tag_catalog"))}
+    assert assigned == {"Cozy"}
+    assert catalog == {"Cozy", "Beach"}

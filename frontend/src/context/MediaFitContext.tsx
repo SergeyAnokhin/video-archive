@@ -2,22 +2,22 @@ import { createContext, useContext, useEffect, useMemo, useState, type ReactNode
 import { isTypingTarget, matchesHotkey } from '../utils/hotkeys'
 
 // One persisted switch for how every picture/video fills its frame (user
-// request): "default" keeps each place's own look -- grid thumbnails crop to
-// fill (cover), viewers/players/the info card show the whole picture with
-// black bars (contain) -- and "swapped" inverts all of them at once, so the
-// grid shows whole frames and the viewers fill the screen, cropping the
-// edges. Applied as `data-media-fit` on <html>, consumed by the
-// `--fit-grid` / `--fit-view` custom properties in LibraryView.css.
+// request), the SAME everywhere -- grid thumbnails, the image viewer, the
+// player and the info card: "fit" shows the whole frame with black bars
+// (contain), "fill" fills the frame and crops the edges (cover). Applied as
+// `data-media-fit` on <html>, consumed by the `--media-fit` custom property
+// in LibraryView.css. Video grid previews are pre-rendered collages, so only
+// the player is affected for videos.
 interface MediaFitContextValue {
-  swapped: boolean
+  fill: boolean
   toggle: () => void
 }
 
 const MediaFitContext = createContext<MediaFitContextValue | null>(null)
 
-const STORAGE_KEY = 'video-archive:media-fit-swapped'
+const STORAGE_KEY = 'video-archive:media-fit-fill'
 
-function getInitialSwapped(): boolean {
+function getInitialFill(): boolean {
   try {
     return window.localStorage.getItem(STORAGE_KEY) === 'true'
   } catch {
@@ -26,16 +26,16 @@ function getInitialSwapped(): boolean {
 }
 
 export function MediaFitProvider({ children }: { children: ReactNode }) {
-  const [swapped, setSwapped] = useState(getInitialSwapped)
+  const [fill, setFill] = useState(getInitialFill)
 
   useEffect(() => {
-    document.documentElement.dataset.mediaFit = swapped ? 'swapped' : 'default'
+    document.documentElement.dataset.mediaFit = fill ? 'fill' : 'fit'
     try {
-      window.localStorage.setItem(STORAGE_KEY, String(swapped))
+      window.localStorage.setItem(STORAGE_KEY, String(fill))
     } catch {
       // Private browsing / quota exceeded -- session-only.
     }
-  }, [swapped])
+  }, [fill])
 
   // Document-wide on purpose: it must also work inside the player, the image
   // viewer and the info card, where other handlers own most keys.
@@ -45,13 +45,13 @@ export function MediaFitProvider({ children }: { children: ReactNode }) {
         return
       }
       event.preventDefault()
-      setSwapped((current) => !current)
+      setFill((current) => !current)
     }
     document.addEventListener('keydown', handleKeyDown)
     return () => document.removeEventListener('keydown', handleKeyDown)
   }, [])
 
-  const value = useMemo(() => ({ swapped, toggle: () => setSwapped((current) => !current) }), [swapped])
+  const value = useMemo(() => ({ fill, toggle: () => setFill((current) => !current) }), [fill])
   return <MediaFitContext.Provider value={value}>{children}</MediaFitContext.Provider>
 }
 

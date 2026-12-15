@@ -48,6 +48,7 @@ import { TagLabModal } from './TagLabModal'
 import { api, ApiError, tryApi } from '../api/client'
 import type { DirectoryChildrenResponse, DirectoryRefreshResponse, FileEntry, JobSummary } from '../types/api'
 import { formatSize } from '../utils/format'
+import { hasEscapeHandlers } from '../hooks/useEscapeClose'
 import { isTypingTarget, matchesHotkey, modalCount, withHotkey } from '../utils/hotkeys'
 import { refreshPreviewCache } from '../utils/previewUrl'
 import { getRecentFolderVisits, recordFolderVisit, recordRecentFolder } from '../utils/recentFolders'
@@ -754,6 +755,19 @@ export function LibraryView({ path, onNavigate, activeSearch, onSearch, onClearS
         setOverflowOpen((open) => !open)
       } else if (matchesHotkey(event, 'close') && activeSearch) {
         onClearSearch()
+      } else if (
+        matchesHotkey(event, 'close') &&
+        segments.length > 0 &&
+        !hasSelection &&
+        !overflowOpen &&
+        !historyOpen &&
+        !hasEscapeHandlers()
+      ) {
+        // Esc closes an open menu or clears a selection first (those handle it
+        // themselves); with nothing of that open it goes up a level, like
+        // Backspace.
+        event.preventDefault()
+        onNavigate(segments.slice(0, -1).join('/'))
       }
     }
     document.addEventListener('keydown', handleKeyDown)

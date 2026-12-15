@@ -2,6 +2,7 @@ import { Settings } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { TopBar } from './TopBar'
+import { NavTools } from './NavTools'
 import { SettingsModal, type TabId } from './SettingsModal'
 import { JobsModal } from './JobsModal'
 import { DuplicatesView } from './DuplicatesView'
@@ -78,6 +79,12 @@ export function AppLayout() {
           className={`app-nav${navOpen ? ' app-nav--open' : ''}`}
           aria-label={t('sidebar.title')}
         >
+          <NavTools
+            onOpenDuplicates={() => {
+              setNavOpen(false)
+              setDuplicatesOpen(true)
+            }}
+          />
           <h2 className="app-nav__title">{t('sidebar.title')}</h2>
           {source ? (
             <DirectoryTree selectedPath={selectedPath} onSelect={handleSelectPath} />

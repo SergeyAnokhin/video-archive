@@ -1,7 +1,6 @@
-import { Copy, Eraser, Eye, EyeOff, ListChecks, Maximize2, Menu, Minimize2, Settings } from 'lucide-react'
+import { Eraser, ListChecks, Menu, Settings } from 'lucide-react'
 import { useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
-import { useMediaFit } from '../context/MediaFitContext'
 import { usePreviewVisibility } from '../context/PreviewVisibilityContext'
 import { useInterfaceSettings } from '../context/InterfaceSettingsContext'
 import { useJobs } from '../context/JobsContext'
@@ -39,8 +38,7 @@ export function TopBar({
   onOpenDirectory,
 }: TopBarProps) {
   const { t } = useTranslation()
-  const { previewsVisible, toggle } = usePreviewVisibility()
-  const { swapped: mediaFitSwapped, toggle: toggleMediaFit } = useMediaFit()
+  const { toggle } = usePreviewVisibility()
   const { theme, setTheme } = useInterfaceSettings()
   const { jobs, activeJob, activeJobItems } = useJobs()
   const nextTheme = THEME_PRESETS[(THEME_PRESETS.indexOf(theme) + 1) % THEME_PRESETS.length]
@@ -52,12 +50,9 @@ export function TopBar({
     ? t('tunePreview.leftoversTooltip', { count: leftovers.count, size: formatSize(leftovers.total_bytes) })
     : ''
 
-  const previewToggleLabel = t(
-    previewsVisible ? 'topBar.hidePreviews' : 'topBar.showPreviews',
-  )
-
-  // Preview eye (H), theme cycle (L) and the leftovers eraser (Shift+E) have
-  // keys too. Re-registered each render so the handlers are never stale.
+  // Keys of the buttons that live in the nav drawer (NavTools.tsx) -- preview
+  // eye (H), duplicates -- plus theme cycle (L) and the leftovers eraser
+  // (Shift+E). Re-registered each render so the handlers are never stale.
   useEffect(() => {
     function handleKeyDown(event: KeyboardEvent) {
       if (event.defaultPrevented || isTypingTarget(event.target) || modalCount() > 0) {
@@ -176,16 +171,6 @@ export function TopBar({
 
         <button
           type="button"
-          className="top-bar__icon-btn"
-          aria-label={t('topBar.duplicates')}
-          title={withHotkey(t('hint.duplicates'), 'duplicates')}
-          onClick={onDuplicatesToggle}
-        >
-          <Copy size={20} />
-        </button>
-
-        <button
-          type="button"
           className={jobsToggleClassName}
           aria-label={jobsToggleLabel}
           title={jobsTitle}
@@ -205,28 +190,6 @@ export function TopBar({
               {queuedCount > 9 ? '9+' : queuedCount}
             </span>
           )}
-        </button>
-
-        <button
-          type="button"
-          className="top-bar__icon-btn"
-          aria-pressed={mediaFitSwapped}
-          aria-label={t('hint.mediaFitLabel')}
-          title={withHotkey(t('hint.mediaFit'), 'mediaFit')}
-          onClick={toggleMediaFit}
-        >
-          {mediaFitSwapped ? <Minimize2 size={20} /> : <Maximize2 size={20} />}
-        </button>
-
-        <button
-          type="button"
-          className="top-bar__icon-btn"
-          aria-pressed={previewsVisible}
-          aria-label={previewToggleLabel}
-          title={withHotkey(previewsVisible ? t('hint.hidePreviews') : t('hint.showPreviews'), 'togglePreviews')}
-          onClick={toggle}
-        >
-          {previewsVisible ? <Eye size={20} /> : <EyeOff size={20} />}
         </button>
 
         <button

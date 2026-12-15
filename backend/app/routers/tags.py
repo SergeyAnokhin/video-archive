@@ -4,6 +4,8 @@ prefix-filtered listing used for search autocomplete (Specification §11.8).
 
 from __future__ import annotations
 
+from typing import Literal
+
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel
 
@@ -72,6 +74,18 @@ def update_tag(tag_id: str, body: TagRequest):
         tag = service.update_tag(get_engine(), tag_id, body.model_dump())
     except service.DuplicateTagError as exc:
         raise _duplicate_error(exc)
+    if tag is None:
+        raise _not_found_error(tag_id)
+    return tag
+
+
+class TagMoveRequest(BaseModel):
+    category: Literal["ai", "user"]
+
+
+@router.post("/tags/{tag_id}/move")
+def move_tag(tag_id: str, body: TagMoveRequest):
+    tag = service.move_tag(get_engine(), tag_id, body.category)
     if tag is None:
         raise _not_found_error(tag_id)
     return tag

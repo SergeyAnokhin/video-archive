@@ -18,6 +18,7 @@ interface TaggingPreviewImage {
 export function TaggingSettingsSection() {
   const { t } = useTranslation()
   const { tags, refresh: refreshTags } = useTags()
+  const [userTagsRefreshKey, setUserTagsRefreshKey] = useState(0)
   const [settings, setSettings] = useState<TaggingSettings | null>(null)
   const [entries, setEntries] = useState<ProviderEntry[]>([])
   const [previewImages, setPreviewImages] = useState<TaggingPreviewImage[] | null>(null)
@@ -109,7 +110,11 @@ export function TaggingSettingsSection() {
 
       <TagChipEditor
         tags={tags}
-        onChanged={refreshTags}
+        onChanged={async () => {
+          await refreshTags()
+          setUserTagsRefreshKey((key) => key + 1)
+        }}
+        moveTo="user"
         hintText={t('tagging.vocabularyHint')}
         emptyText={t('tagging.vocabularyEmpty')}
         placeholderText={t('tagging.newTagPlaceholder')}
@@ -303,7 +308,7 @@ export function TaggingSettingsSection() {
         </>
       )}
     </section>
-    <UserDefinedTagsSection />
+    <UserDefinedTagsSection refreshKey={userTagsRefreshKey} onChanged={refreshTags} />
     </>
   )
 }

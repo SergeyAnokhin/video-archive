@@ -1,6 +1,5 @@
 """`POST /api/files/bulk-tags`: add to / replace the tags of many files at once
-(library multi-select). Replace is split by origin -- AI-scored vs manual --
-and never touches a variant's `tuning` parameter tags."""
+(library multi-select). Replace is split by origin -- AI-scored vs manual."""
 
 from __future__ import annotations
 
@@ -12,7 +11,7 @@ from sqlalchemy import text
 
 import app.db as db_module
 from app.main import app
-from app.tags import assign_file_tag, assign_tuning_parameter_tags, get_or_create_tag
+from app.tags import assign_file_tag, get_or_create_tag
 
 
 def _setup(engine, root, count=2):
@@ -100,7 +99,7 @@ def test_add_keeps_existing_tags_and_accepts_ids_and_typed_names(tmp_path, monke
         assert _tags_by_provider(engine, f2) == [("Fresh Tag", "manual"), ("beach", "manual")]
 
 
-def test_replace_ai_leaves_manual_and_tuning_tags(tmp_path, monkeypatch):
+def test_replace_ai_leaves_manual_tags(tmp_path, monkeypatch):
     with _client(tmp_path, monkeypatch) as client:
         engine = db_module.get_engine()
         (f1,) = _setup(engine, tmp_path / "src", count=1)
@@ -108,14 +107,13 @@ def test_replace_ai_leaves_manual_and_tuning_tags(tmp_path, monkeypatch):
         ai = get_or_create_tag(engine, "robot", is_ai_vocabulary=True)["id"]
         assign_file_tag(engine, f1, manual)
         _add_ai_tag(engine, f1, ai)
-        assign_tuning_parameter_tags(engine, f1, ["640px"])
 
         r = client.post("/api/files/bulk-tags", json={"file_ids": [f1], "add_names": ["new"], "remove": "ai"})
         assert r.status_code == 200
-        assert _tags_by_provider(engine, f1) == [("640px", "tuning"), ("mine", "manual"), ("new", "manual")]
+        assert _tags_by_provider(engine, f1) == [("mine", "manual"), ("new", "manual")]
 
 
-def test_replace_manual_leaves_ai_and_both_clears_everything_but_tuning(tmp_path, monkeypatch):
+def test_replace_manual_leaves_ai_and_both_clears_everything(tmp_path, monkeypatch):
     with _client(tmp_path, monkeypatch) as client:
         engine = db_module.get_engine()
         (f1,) = _setup(engine, tmp_path / "src", count=1)
@@ -123,13 +121,12 @@ def test_replace_manual_leaves_ai_and_both_clears_everything_but_tuning(tmp_path
         ai = get_or_create_tag(engine, "robot", is_ai_vocabulary=True)["id"]
         assign_file_tag(engine, f1, manual)
         _add_ai_tag(engine, f1, ai)
-        assign_tuning_parameter_tags(engine, f1, ["640px"])
 
         client.post("/api/files/bulk-tags", json={"file_ids": [f1], "remove": "manual"})
-        assert _tags_by_provider(engine, f1) == [("640px", "tuning"), ("robot", "openrouter")]
+        assert _tags_by_provider(engine, f1) == [("robot", "openrouter")]
 
         client.post("/api/files/bulk-tags", json={"file_ids": [f1], "remove": "both"})
-        assert _tags_by_provider(engine, f1) == [("640px", "tuning")]
+        assert _tags_by_provider(engine, f1) == []
 
 
 def test_rejects_empty_operation_and_unknown_tag(tmp_path, monkeypatch):
@@ -142,3 +139,42 @@ def test_rejects_empty_operation_and_unknown_tag(tmp_path, monkeypatch):
         assert r.status_code == 404
         r = client.post("/api/files/bulk-tags", json={"file_ids": []})
         assert r.status_code == 422
+
+
+def test_user_defined_tags_have_their_own_add_and_replace(tmp_path, monkeypatch):
+    with _client(tmp_path, monkeypatch) as client:
+        engine = db_module.get_engine()
+        (f1,) = _setup(engine, tmp_path / "src", count=1)
+        typed = get_or_create_tag(engine, "typed")["id"]
+        old_mine = get_or_create_tag(engine, "old mine", is_user_defined=True)["id"]
+        assign_file_tag(engine, f1, typed)
+        assign_file_tag(engine, f1, old_mine)
+
+        # Add: an existing user-defined tag by id plus a new name created in
+        # that pool; nothing already there is touched.
+        r = client.post(
+            "/api/files/bulk-tags",
+            json={"file_ids": [f1], "add_user_tag_ids": [old_mine], "add_user_names": ["Rewatch"]},
+        )
+        assert r.status_code == 200
+        assert _tags_by_provider(engine, f1) == [("Rewatch", "manual"), ("old mine", "manual"), ("typed", "manual")]
+        with engine.connect() as conn:
+            assert conn.execute(text("SELECT is_user_defined FROM tag_catalog WHERE display_name = 'Rewatch'")).scalar() == 1
+
+        # Replace the user-defined ones only: typed tags survive, even though
+        # the replace-"manual" switch (`remove`) is off.
+        r = client.post(
+            "/api/files/bulk-tags",
+            json={"file_ids": [f1], "remove_user_defined": True, "add_user_names": ["Fresh"]},
+        )
+        assert r.status_code == 200
+        assert _tags_by_provider(engine, f1) == [("Fresh", "manual"), ("typed", "manual")]
+
+        # Replacing typed ("manual") tags leaves the user-defined pool alone.
+        client.post("/api/files/bulk-tags", json={"file_ids": [f1], "remove": "manual"})
+        assert _tags_by_provider(engine, f1) == [("Fresh", "manual")]
+
+        # Removing only the user-defined pool is a valid operation by itself.
+        r = client.post("/api/files/bulk-tags", json={"file_ids": [f1], "remove_user_defined": True})
+        assert r.status_code == 200
+        assert _tags_by_provider(engine, f1) == []

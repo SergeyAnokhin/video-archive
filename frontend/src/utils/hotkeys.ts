@@ -23,6 +23,7 @@ export type HotkeyId =
   | 'open'
   | 'tags'
   | 'aiTags'
+  | 'quickAiTag'
   | 'userTags'
   | 'toggleMode'
   | 'seek10'
@@ -79,6 +80,9 @@ export const HOTKEYS: Record<HotkeyId, HotkeyDef> = {
   open: { code: 'Enter', label: 'Enter' },
   tags: { code: 'KeyT', char: 't', label: 'T' },
   aiTags: { code: 'KeyA', char: 'a', label: 'A' },
+  // Same action as `aiTags` inside the player/viewer, but also fires while the
+  // tag popover's text field has focus (plain A would type a letter there).
+  quickAiTag: { code: 'KeyA', char: 'a', alt: true, label: 'Alt+A' },
   userTags: { code: 'KeyU', char: 'u', label: 'U' },
   toggleMode: { code: 'KeyM', char: 'm', label: 'M' },
   seek10: { code: 'ArrowRight', shift: true, label: 'Shift+→' },

@@ -641,15 +641,21 @@ class BulkTagsRequest(BaseModel):
     # Which existing assignments to drop first: "none" = add to what is
     # there; "ai" / "manual" / "both" = replace that kind.
     remove: Literal["none", "ai", "manual", "both"] = "none"
+    # The user-defined pool has its own add/replace controls: existing
+    # user-defined tags by id, typed names (created/promoted into that pool),
+    # and `remove_user_defined` to drop the file's user-defined tags first.
+    add_user_tag_ids: list[str] = []
+    add_user_names: list[str] = []
+    remove_user_defined: bool = False
 
 
 @router.post("/files/bulk-tags")
 def bulk_tags(body: BulkTagsRequest):
     """Add and/or replace tags on many files in one transaction (library
-    multi-select). Variant-parameter tags are never removed."""
+    multi-select)."""
     engine = get_engine()
     tag_ids: list[str] = []
-    for tag_id in body.add_tag_ids:
+    for tag_id in [*body.add_tag_ids, *body.add_user_tag_ids]:
         if get_tag(engine, tag_id) is None:
             raise HTTPException(
                 status_code=404,
@@ -659,14 +665,17 @@ def bulk_tags(body: BulkTagsRequest):
     for name in body.add_names:
         if name.strip():
             tag_ids.append(get_or_create_tag(engine, name)["id"])
+    for name in body.add_user_names:
+        if name.strip():
+            tag_ids.append(get_or_create_tag(engine, name, is_user_defined=True)["id"])
     tag_ids = list(dict.fromkeys(tag_ids))
-    if not tag_ids and body.remove == "none":
+    if not tag_ids and body.remove == "none" and not body.remove_user_defined:
         raise HTTPException(
             status_code=422,
             detail={"error": {"code": "nothing_to_do", "message": "Pick a tag to add or a kind of tags to remove."}},
         )
 
-    updated = bulk_update_file_tags(engine, body.file_ids, tag_ids, body.remove)
+    updated = bulk_update_file_tags(engine, body.file_ids, tag_ids, body.remove, body.remove_user_defined)
     for file_id in updated:
         quick_tag.note_tags_changed(engine, file_id)
     return {"updated": len(updated), "skipped": len(body.file_ids) - len(updated)}

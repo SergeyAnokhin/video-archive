@@ -1030,4 +1030,17 @@ MIGRATIONS: dict[int, list[str]] = {
         )
         """,
     ],
+    # Tuning-sweep variants no longer get their encode parameters ("640px",
+    # "H265", "CRF 23") as tags (user request) -- `files.converted_at`, not
+    # tags, is what marks a converted file. Drops the `provider_name =
+    # 'tuning'` assignments already written, then the now-unreferenced ad-hoc
+    # catalog rows (neither pool) they leave behind.
+    57: [
+        "DELETE FROM file_tags WHERE provider_name = 'tuning'",
+        """
+        DELETE FROM tag_catalog
+        WHERE is_ai_vocabulary = 0 AND is_user_defined = 0
+          AND id NOT IN (SELECT DISTINCT tag_id FROM file_tags)
+        """,
+    ],
 }

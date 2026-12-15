@@ -1,4 +1,4 @@
-import { Check, X } from 'lucide-react'
+import { ArrowLeftRight, Check, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { getContrastTextColor, hashTagColor } from '../utils/tagColor'
 import './TagBadge.css'
@@ -17,6 +17,9 @@ interface TagBadgeProps {
   onColorChange?: (color: string) => void
   onRemove?: () => void
   removeLabel?: string
+  // "Move to the other tag group" action (Settings' tag lists only).
+  onMove?: () => void
+  moveLabel?: string
   // Brief "just picked this" pulse + checkmark (user report -- clicking a
   // suggestion in QuickTagAdd/UserDefinedTagButton gave no sign the click
   // had registered before the popover closed). Caller clears it a few
@@ -35,6 +38,8 @@ export function TagBadge({
   onColorChange,
   onRemove,
   removeLabel,
+  onMove,
+  moveLabel,
   confirmed,
 }: TagBadgeProps) {
   const { t } = useTranslation()
@@ -70,6 +75,17 @@ export function TagBadge({
       )}
       {confirmed && <Check size={12} className="tag-badge__confirm-icon" />}
       {scoreLabel && <span className="tag-badge__score">{scoreLabel}</span>}
+      {onMove && (
+        <button
+          type="button"
+          className="tag-badge__remove"
+          onClick={onMove}
+          aria-label={moveLabel}
+          title={moveLabel}
+        >
+          <ArrowLeftRight size={12} />
+        </button>
+      )}
       {onRemove && (
         <button
           type="button"

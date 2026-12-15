@@ -27,12 +27,17 @@
     "moveSkipped": "Left in place because a file with the same name already exists in the destination: {{count}}. Move those one by one to choose what to keep.",
     "moveFailed": "Could not move: {{count}}",
     "tagsTitle": "Tags for {{count}} files",
-    "tagsMode": "What to do",
+    "tagsMode": "AI tags and typed tags: what to do",
     "tagsModeAdd": "Add to the existing tags",
     "tagsModeReplace": "Replace the existing tags",
     "tagsRemoveAi": "Remove AI tags",
-    "tagsRemoveManual": "Remove manual tags (typed or picked by you, including your own tags)",
+    "tagsRemoveManual": "Remove tags typed by hand (not your user-defined ones)",
     "tagsToAdd": "Tags to add",
+    "userTagsMode": "My (user-defined) tags: what to do",
+    "userTagsModeAdd": "Add to the existing user-defined tags",
+    "userTagsModeReplace": "Replace my tags (the existing ones are removed)",
+    "userTagsToAdd": "My tags to add",
+    "userTagsPlaceholder": "Pick below or type a new user-defined tag and press Enter…",
     "tagsPlaceholder": "Pick below or type a tag and press Enter…",
     "tagsApply": "Apply",
     "tagsReplaceWarning": "The ticked kinds of tags will be removed from all {{count}} files before the new ones are added."
@@ -68,6 +73,7 @@
     "nextItem": "Next file in the current list",
     "deleteFile": "Move this file to the trash (no confirmation; restore from Settings → Backup & Maintenance)",
     "fileInfo": "Open the file card: tags, technical info and all actions",
+    "quickAiTag": "Tag with AI in the background — works with the tag menu closed too; a dot on the tag button shows the result",
     "tags": "Tags on this file: remove, add or tag with AI",
     "userTag": "Attach one of your own tags to this file",
     "seek10": "Jump 10 seconds ahead",
@@ -352,6 +358,8 @@
     "directWriteHint": "Only applies to an SMB source that also has direct access enabled in its own settings: writes the converted file straight to the network share and commits it with a raw rename instead of downloading and re-uploading. Falls back automatically when a direct connection isn't available (e.g. off Windows)."
   },
   "sidebar": {
+    "mediaFitFit": "Pictures: whole frame",
+    "mediaFitFill": "Pictures: fill the frame",
     "title": "Library",
     "noSource": "Configure a source in Settings to browse folders.",
     "loading": "Loading…",
@@ -799,7 +807,9 @@
     "userDefinedTitle": "User-defined tags",
     "userDefinedHint": "A short, purely subjective list a vision model could never determine on its own — attached to a file through its own picker button, never sent to any AI provider.",
     "userDefinedEmpty": "No user-defined tags yet. Add one below, or create one on the fly from a video's picker button.",
-    "userDefinedNewTagPlaceholder": "New user-defined tag name"
+    "userDefinedNewTagPlaceholder": "New user-defined tag name",
+    "moveToUser": "Move to user-defined tags (keeps its files)",
+    "moveToAi": "Move to AI vocabulary (keeps its files)"
   },
   "backupMaintenance": {
     "title": "Backup & Maintenance",

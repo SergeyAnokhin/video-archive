@@ -78,7 +78,7 @@ def list_tags(
     user-defined-tag picker); anything else (the default) returns the AI
     vocabulary (`is_ai_vocabulary = 1`) -- Settings' vocabulary editor and
     every AI-tagging prompt builder. A tag auto-created purely as a side
-    effect of `assign_tuning_parameter_tags()`, or typed ad-hoc directly onto
+    effect of typing it ad-hoc directly onto
     a file (`get_or_create_tag()`'s default), belongs to neither pool and
     never appears from this function -- see `list_used_tags()` for a listing
     that covers every pool."""
@@ -284,6 +284,29 @@ def update_tag(engine, tag_id: str, data: dict) -> dict | None:
     return get_tag(engine, tag_id)
 
 
+def move_tag(engine, tag_id: str, category: str) -> dict | None:
+    """Move a tag into exactly one managed pool (`"ai"` vocabulary or
+    `"user"`-defined) without touching its file assignments (user request:
+    moving a tag between the groups used to mean deleting it, which wiped
+    its `file_tags` rows). Returns the updated tag, or None if it is unknown."""
+    if category not in ("ai", "user"):
+        raise ValueError(f"Unknown tag category: {category}")
+    if get_tag(engine, tag_id) is None:
+        return None
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                """
+                UPDATE tag_catalog
+                SET is_ai_vocabulary = :is_ai, is_user_defined = :is_user, updated_at = :now
+                WHERE id = :id
+                """
+            ),
+            {"is_ai": category == "ai", "is_user": category == "user", "now": _now(), "id": tag_id},
+        )
+    return get_tag(engine, tag_id)
+
+
 def get_or_create_tag(
     engine, display_name: str, *, is_ai_vocabulary: bool = False, is_user_defined: bool = False
 ) -> dict:
@@ -388,34 +411,6 @@ def assign_user_defined_tag(
         tag = get_or_create_tag(engine, display_name, is_user_defined=True)
     assign_file_tag(engine, file_id, tag["id"])
     return tag
-
-
-def assign_tuning_parameter_tags(engine, file_id: str, display_names: list[str]) -> None:
-    """Tag a tuning-sweep variant file with its encode parameters (user
-    request) -- one tag per parameter (codec, dimension cap, CRF), so a
-    variant's settings are visible and removable like any other tag. Unlike
-    `assign_file_tag` this does not touch `files.tagged_at`: parameter tags
-    record how the file was produced, not an AI-tagging result. These land
-    in neither managed pool (`get_or_create_tag()`'s own default, user
-    request): a swept parameter like "640px" is not something Settings
-    should list or a vision provider should ever be asked to score."""
-    now = _now()
-    tag_ids = [get_or_create_tag(engine, name)["id"] for name in display_names]
-    with engine.begin() as conn:
-        for tag_id in tag_ids:
-            conn.execute(
-                text("DELETE FROM file_tags WHERE file_id = :file_id AND tag_id = :tag_id"),
-                {"file_id": file_id, "tag_id": tag_id},
-            )
-            conn.execute(
-                text(
-                    """
-                    INSERT INTO file_tags (id, file_id, tag_id, score, provider_name, model_name, assigned_at)
-                    VALUES (:id, :file_id, :tag_id, 100, 'tuning', NULL, :now)
-                    """
-                ),
-                {"id": str(uuid.uuid4()), "file_id": file_id, "tag_id": tag_id, "now": now},
-            )
 
 
 def replace_scored_tags(engine, file_id: str, scored_tags: list[dict]) -> None:
@@ -544,17 +539,21 @@ def remove_file_tag(engine, file_id: str, tag_id: str) -> bool:
 
 # Which assignments `bulk_update_file_tags()` may strip. `provider_name` tells
 # the origins apart: "manual" = typed/picked by a person (user-defined tags
-# included), "tuning" = a variant's encode parameters (never touched here),
-# anything else = a provider's AI-scored tag.
+# included), anything else = a provider's AI-scored tag.
 REMOVE_KINDS = ("none", "ai", "manual", "both")
 
 
-def bulk_update_file_tags(engine, file_ids: list[str], add_tag_ids: list[str], remove: str) -> list[str]:
+def bulk_update_file_tags(
+    engine, file_ids: list[str], add_tag_ids: list[str], remove: str, remove_user_defined: bool = False
+) -> list[str]:
     """Edit the tags of many files at once: first strip the `remove` kind of
-    assignments (`ai`, `manual`, `both` = those two, or `none`), then assign
-    every tag in `add_tag_ids` as a manual, full-confidence assignment --
-    "add to existing" is `remove="none"`, "replace" removes first. Returns
-    the ids of the files that exist (unknown ids are skipped silently)."""
+    assignments (`ai`, `manual` = typed/picked ones outside the user-defined
+    pool, `both` = those two, or `none`) and, with `remove_user_defined`,
+    the user-defined pool's tags (an independent switch, user request), then
+    assign every tag in `add_tag_ids` as a manual, full-confidence
+    assignment -- "add to existing" removes nothing, "replace" removes
+    first. Returns the ids of the files that exist (unknown ids are skipped
+    silently)."""
     if remove not in REMOVE_KINDS:
         raise ValueError(f"remove must be one of {REMOVE_KINDS}")
     if not file_ids:
@@ -573,13 +572,24 @@ def bulk_update_file_tags(engine, file_ids: list[str], add_tag_ids: list[str], r
                 conn.execute(
                     text(
                         "DELETE FROM file_tags WHERE file_id = :file_id "
-                        "AND provider_name NOT IN ('manual', 'tuning')"
+                        "AND provider_name NOT IN ('manual')"
                     ),
                     {"file_id": file_id},
                 )
             if remove in ("manual", "both"):
                 conn.execute(
-                    text("DELETE FROM file_tags WHERE file_id = :file_id AND provider_name = 'manual'"),
+                    text(
+                        "DELETE FROM file_tags WHERE file_id = :file_id AND provider_name = 'manual' "
+                        "AND tag_id NOT IN (SELECT id FROM tag_catalog WHERE is_user_defined = 1)"
+                    ),
+                    {"file_id": file_id},
+                )
+            if remove_user_defined:
+                conn.execute(
+                    text(
+                        "DELETE FROM file_tags WHERE file_id = :file_id "
+                        "AND tag_id IN (SELECT id FROM tag_catalog WHERE is_user_defined = 1)"
+                    ),
                     {"file_id": file_id},
                 )
             for tag_id in add_tag_ids:

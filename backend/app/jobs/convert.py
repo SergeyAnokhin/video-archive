@@ -56,7 +56,6 @@ from app import (
     hardware_accel,
     hardware_decode,
     performance_settings,
-    tags,
 )
 from app.jobs import service
 from app.media import is_test_artifact, sibling_relative_path
@@ -718,24 +717,6 @@ def _create_variant(
         engine, file_row, variant_rel, variant_name, params["container"], stat, has_preview,
         duration_seconds, encode_result["output_probe"],
     )
-
-    # Every tuning-produced file carries its effective encode parameters as
-    # ordinary removable tags (user request): codec and CRF always, the
-    # dimension cap when the encode had one -- so the settings behind a
-    # variant are visible at a glance in the library/info panel.
-    tag_names = [params["video_codec"].upper()]
-    if params["max_dimension"]:
-        tag_names.append(f"{params['max_dimension']}px")
-    tag_names.append(f"CRF {params['crf']}")
-    if params["preset"] != profile.get("preset"):
-        tag_names.append(f"preset {params['preset']}")
-    try:
-        tags.assign_tuning_parameter_tags(engine, variant_id, tag_names)
-    except Exception as exc:  # noqa: BLE001 - parameter tags are best-effort metadata; the encode itself succeeded
-        service.log_event(
-            engine, job_id, file_row.id, "warning", "job_item_progress",
-            f"Variant {variant_name} produced, but tagging its parameters failed: {exc}",
-        )
 
     return {"output_ref": variant_rel, "suffix": suffix}
 

@@ -462,16 +462,15 @@
 .library-card__thumb-img {
   width: 100%;
   height: 100%;
-  object-fit: var(--fit-grid, cover);
+  object-fit: var(--media-fit, contain);
   background: #000;
   filter: var(--preview-filter-a, none);
 }
 
-/* "Fit / fill" switch (MediaFitContext.tsx, key F): grid thumbnails and
-   viewers each have their own default and the switch inverts both. */
-[data-media-fit='swapped'] {
-  --fit-grid: contain;
-  --fit-view: cover;
+/* "Fit / fill" switch (MediaFitContext.tsx, key F): one mode for grid
+   thumbnails, viewers, the player and the info card. */
+[data-media-fit='fill'] {
+  --media-fit: cover;
 }
 
 /* Set by PreviewVisibilityContext.tsx's toggle (the top-bar "hide previews"

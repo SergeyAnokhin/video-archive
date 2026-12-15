@@ -4,7 +4,7 @@ import { Bot, Loader2, Tag as TagIcon, X } from 'lucide-react'
 import { getRecentTags, recordRecentTag } from '../utils/recentTags'
 import { buildTagSuggestions } from '../utils/tagSuggestions'
 import { useExclusiveMenu } from '../hooks/useExclusiveMenu'
-import { hasPrimaryKeyboard, withHotkey } from '../utils/hotkeys'
+import { HOTKEYS, hasPrimaryKeyboard, isTypingTarget, matchesHotkey, withHotkey } from '../utils/hotkeys'
 import { api } from '../api/client'
 import { useFileTags } from '../hooks/useFileTags'
 import { useQuickTag } from '../hooks/useQuickTag'
@@ -84,6 +84,29 @@ export function QuickTagAdd({ fileId, onTagAdded, open: controlledOpen, onOpenCh
       markSeen()
     }
   }, [open, unseen, aiStatus, markSeen])
+
+  // Key for "tag with AI" that works with the popover open or closed (user
+  // request): A from anywhere in the player/viewer, Alt+A also from inside the
+  // popover's text field. Starts the background run and does nothing else --
+  // the dot on the tag button shows it working and, later, ready.
+  // Re-registered each render so it always targets the file on screen.
+  useEffect(() => {
+    function handleKeyDown(event: globalThis.KeyboardEvent) {
+      if (event.defaultPrevented || event.repeat) {
+        return
+      }
+      const plain = matchesHotkey(event, 'aiTags') && !isTypingTarget(event.target)
+      if (!plain && !matchesHotkey(event, 'quickAiTag')) {
+        return
+      }
+      event.preventDefault()
+      if (aiStatus !== 'running') {
+        void quickTag.start()
+      }
+    }
+    document.addEventListener('keydown', handleKeyDown)
+    return () => document.removeEventListener('keydown', handleKeyDown)
+  })
 
   useEffect(() => {
     if (!open) {
@@ -187,12 +210,21 @@ export function QuickTagAdd({ fileId, onTagAdded, open: controlledOpen, onOpenCh
   const dot =
     aiStatus === 'running'
       ? 'running'
-      : quickTag.state?.unseen && (aiStatus === 'done' || aiStatus === 'error')
+      : quickTag.startError
+        ? 'error'
+        : quickTag.state?.unseen && (aiStatus === 'done' || aiStatus === 'error')
         ? aiStatus === 'done'
           ? 'ready'
           : 'error'
         : null
-  const dotTitle = dot === 'running' ? t('library.quickAiTagRunningDot') : dot === 'ready' ? t('library.quickAiTagReadyDot') : undefined
+  const dotTitle =
+    dot === 'running'
+      ? t('library.quickAiTagRunningDot')
+      : dot === 'ready'
+        ? t('library.quickAiTagReadyDot')
+        : dot === 'error'
+          ? (quickTag.startError ?? t('library.quickAiTagError', { message: quickTag.state?.error ?? '' }))
+          : undefined
 
   const visibleSuggestions = suggestions.filter((tag) => !ownTagIds.has(tag.id))
 
@@ -215,6 +247,7 @@ export function QuickTagAdd({ fileId, onTagAdded, open: controlledOpen, onOpenCh
               type="button"
               className="quick-tag-add__ai-button"
               disabled={aiStatus === 'running'}
+              title={`${t('hint.quickAiTag')} (${HOTKEYS.aiTags.label} / ${HOTKEYS.quickAiTag.label})`}
               onClick={() => void quickTag.start()}
             >
               {aiStatus === 'running' ? <Loader2 size={14} className="quick-tag-add__spin" /> : <Bot size={14} />}

@@ -160,6 +160,29 @@ def test_get_file_tags_and_tag_filtered_listing_over_http(tmp_path, monkeypatch)
         assert r.status_code == 404
 
 
+def test_move_tag_between_pools_keeps_file_assignments_over_http(tmp_path, monkeypatch):
+    with _fresh_client(tmp_path, monkeypatch) as client:
+        engine = db_module.get_engine()
+        _source_id, file_id = _insert_source_and_folder(engine, tmp_path / "source")
+
+        tag_id = client.post("/api/tags", json={"display_name": "Cozy"}).json()["id"]
+        client.post(f"/api/files/{file_id}/tags", json={"tag_id": tag_id})
+
+        r = client.post(f"/api/tags/{tag_id}/move", json={"category": "user"})
+        assert r.status_code == 200
+        assert (r.json()["is_user_defined"], r.json()["is_ai_vocabulary"]) == (True, False)
+        assert client.get("/api/tags", params={"category": "ai"}).json()["tags"] == []
+        assert [t["display_name"] for t in client.get("/api/tags", params={"category": "user"}).json()["tags"]] == ["Cozy"]
+        # The file keeps the tag (a delete + re-create would have wiped it).
+        assert [t["tag_id"] for t in client.get(f"/api/files/{file_id}/tags").json()["tags"]] == [tag_id]
+
+        r = client.post(f"/api/tags/{tag_id}/move", json={"category": "ai"})
+        assert (r.json()["is_user_defined"], r.json()["is_ai_vocabulary"]) == (False, True)
+
+        assert client.post(f"/api/tags/{tag_id}/move", json={"category": "nope"}).status_code == 422
+        assert client.post(f"/api/tags/{uuid.uuid4()}/move", json={"category": "ai"}).status_code == 404
+
+
 def test_manual_tag_assign_and_remove_over_http(tmp_path, monkeypatch):
     with _fresh_client(tmp_path, monkeypatch) as client:
         engine = db_module.get_engine()

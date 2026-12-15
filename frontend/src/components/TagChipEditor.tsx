@@ -17,6 +17,9 @@ interface TagChipEditorProps {
   hintText: string
   emptyText: string
   placeholderText: string
+  // Pool the "move" button on each chip sends the tag to (the other list);
+  // the caller's `onChanged` must refresh both lists.
+  moveTo: 'ai' | 'user'
 }
 
 export function TagChipEditor({
@@ -26,6 +29,7 @@ export function TagChipEditor({
   hintText,
   emptyText,
   placeholderText,
+  moveTo,
 }: TagChipEditorProps) {
   const { t } = useTranslation()
   const [newTagName, setNewTagName] = useState('')
@@ -80,6 +84,11 @@ export function TagChipEditor({
 
   async function handleDeleteTag(tag: Tag) {
     await tryApi(`/api/tags/${tag.id}`, { method: 'DELETE' })
+    await onChanged()
+  }
+
+  async function handleMoveTag(tag: Tag) {
+    await tryApi(`/api/tags/${tag.id}/move`, { method: 'POST', body: { category: moveTo } })
     await onChanged()
   }
 
@@ -146,6 +155,8 @@ export function TagChipEditor({
               onClick={() => void handleToggleActive(tag)}
               onDoubleClick={() => startEditing(tag)}
               onColorChange={(color) => void handleSetColor(tag, color)}
+              onMove={() => void handleMoveTag(tag)}
+              moveLabel={t(moveTo === 'user' ? 'tagging.moveToUser' : 'tagging.moveToAi')}
               onRemove={() => void handleDeleteTag(tag)}
             />
           ),

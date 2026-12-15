@@ -16,18 +16,18 @@ describe('MediaFitProvider', () => {
         <input />
       </MediaFitProvider>,
     )
-    expect(document.documentElement.dataset.mediaFit).toBe('default')
+    expect(document.documentElement.dataset.mediaFit).toBe('fit')
     fireEvent.keyDown(document, { code: 'KeyF', key: 'f' })
-    expect(document.documentElement.dataset.mediaFit).toBe('swapped')
-    expect(window.localStorage.getItem('video-archive:media-fit-swapped')).toBe('true')
+    expect(document.documentElement.dataset.mediaFit).toBe('fill')
+    expect(window.localStorage.getItem('video-archive:media-fit-fill')).toBe('true')
 
     fireEvent.keyDown(container.querySelector('input')!, { code: 'KeyF', key: 'f' })
-    expect(document.documentElement.dataset.mediaFit).toBe('swapped')
+    expect(document.documentElement.dataset.mediaFit).toBe('fill')
 
     fireEvent.keyDown(document, { code: 'KeyF', key: 'f', ctrlKey: true }) // Ctrl+F is search
-    expect(document.documentElement.dataset.mediaFit).toBe('swapped')
+    expect(document.documentElement.dataset.mediaFit).toBe('fill')
 
     fireEvent.keyDown(document, { code: 'KeyF', key: 'f' })
-    expect(document.documentElement.dataset.mediaFit).toBe('default')
+    expect(document.documentElement.dataset.mediaFit).toBe('fit')
   })
 })

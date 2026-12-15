@@ -9,7 +9,15 @@ import { TagChipEditor } from './TagChipEditor'
 // attached to a file through their own dedicated picker (`FileInfoPanel`,
 // the playback screen) rather than the free-text add field, which creates
 // ad-hoc tags in neither pool.
-export function UserDefinedTagsSection() {
+export function UserDefinedTagsSection({
+  refreshKey = 0,
+  onChanged,
+}: {
+  // Bumped by the AI vocabulary editor above when a tag is moved over, so
+  // this list reloads; `onChanged` lets the other list reload in turn.
+  refreshKey?: number
+  onChanged?: () => Promise<void>
+}) {
   const { t } = useTranslation()
   const [tags, setTags] = useState<Tag[]>([])
 
@@ -22,7 +30,12 @@ export function UserDefinedTagsSection() {
 
   useEffect(() => {
     void refresh()
-  }, [refresh])
+  }, [refresh, refreshKey])
+
+  const handleChanged = useCallback(async () => {
+    await refresh()
+    await onChanged?.()
+  }, [refresh, onChanged])
 
   return (
     <section className="settings-modal__section">
@@ -30,7 +43,8 @@ export function UserDefinedTagsSection() {
 
       <TagChipEditor
         tags={tags}
-        onChanged={refresh}
+        onChanged={handleChanged}
+        moveTo="ai"
         createDefaults={{ is_ai_vocabulary: false, is_user_defined: true }}
         hintText={t('tagging.userDefinedHint')}
         emptyText={t('tagging.userDefinedEmpty')}

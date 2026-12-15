@@ -114,6 +114,34 @@ describe('QuickTagAdd', () => {
     expect(screen.getByRole('button', { name: /analysing|анализирует/i })).toHaveProperty('disabled', true)
   })
 
+  it('A starts the AI run with the popover closed; the dot turns amber', async () => {
+    const calls = mockBackend({ tags: [], quick: IDLE })
+    const { container } = render(<QuickTagAdd fileId="f1" />)
+    await waitFor(() => expect(calls).toContain('GET /api/files/f1/quick-tag'))
+
+    fireEvent.keyDown(document.body, { code: 'KeyA', key: 'a' })
+
+    await waitFor(() => expect(calls).toContain('POST /api/files/f1/quick-tag'))
+    await waitFor(() => expect(container.querySelector('.quick-tag-add__dot--running')).not.toBeNull())
+
+    // A second press while the run is going does not start another one.
+    fireEvent.keyDown(document.body, { code: 'KeyA', key: 'a' })
+    expect(calls.filter((call) => call === 'POST /api/files/f1/quick-tag')).toHaveLength(1)
+  })
+
+  it('in the popover text field plain A types, Alt+A starts the run', async () => {
+    const calls = mockBackend({ tags: [], quick: IDLE })
+    render(<QuickTagAdd fileId="f1" />)
+    fireEvent.click(screen.getByRole('button', { name: /add tag|добавить тег/i }))
+    const input = await screen.findByRole('textbox')
+
+    fireEvent.keyDown(input, { code: 'KeyA', key: 'a' })
+    expect(calls).not.toContain('POST /api/files/f1/quick-tag')
+
+    fireEvent.keyDown(input, { code: 'KeyA', key: 'a', altKey: true })
+    await waitFor(() => expect(calls).toContain('POST /api/files/f1/quick-tag'))
+  })
+
   it('shows a green dot for an unseen finished run and clears it once the popover opens', async () => {
     const calls = mockBackend({
       tags: [],
