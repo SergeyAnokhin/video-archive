@@ -7,8 +7,10 @@ import time
 from math import gcd
 from pathlib import PurePosixPath
 
+from typing import Literal
+
 from fastapi import APIRouter, HTTPException, Query
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import text
 
 from app import file_ops, media_probe, preview_cache, quick_tag, similarity
@@ -28,6 +30,8 @@ from app.sources import get_source_access
 from app.tags import (
     assign_file_tag,
     assign_user_defined_tag,
+    bulk_update_file_tags,
+    get_tag,
     get_or_create_tag,
     list_top_tags_for_files,
     remove_file_tag,
@@ -625,6 +629,47 @@ def add_user_defined_file_tag(file_id: str, body: AssignTagRequest):
         )
     quick_tag.note_tags_changed(engine, file_id)
     return {"assigned": True}
+
+
+class BulkTagsRequest(BaseModel):
+    file_ids: list[str] = Field(min_length=1, max_length=5000)
+    # Existing tags to attach, plus typed names (matched to the vocabulary or
+    # created as ad-hoc tags -- like `POST /files/{id}/tags`, never joining
+    # the AI vocabulary).
+    add_tag_ids: list[str] = []
+    add_names: list[str] = []
+    # Which existing assignments to drop first: "none" = add to what is
+    # there; "ai" / "manual" / "both" = replace that kind.
+    remove: Literal["none", "ai", "manual", "both"] = "none"
+
+
+@router.post("/files/bulk-tags")
+def bulk_tags(body: BulkTagsRequest):
+    """Add and/or replace tags on many files in one transaction (library
+    multi-select). Variant-parameter tags are never removed."""
+    engine = get_engine()
+    tag_ids: list[str] = []
+    for tag_id in body.add_tag_ids:
+        if get_tag(engine, tag_id) is None:
+            raise HTTPException(
+                status_code=404,
+                detail={"error": {"code": "tag_not_found", "message": f"Tag not found: {tag_id}"}},
+            )
+        tag_ids.append(tag_id)
+    for name in body.add_names:
+        if name.strip():
+            tag_ids.append(get_or_create_tag(engine, name)["id"])
+    tag_ids = list(dict.fromkeys(tag_ids))
+    if not tag_ids and body.remove == "none":
+        raise HTTPException(
+            status_code=422,
+            detail={"error": {"code": "nothing_to_do", "message": "Pick a tag to add or a kind of tags to remove."}},
+        )
+
+    updated = bulk_update_file_tags(engine, body.file_ids, tag_ids, body.remove)
+    for file_id in updated:
+        quick_tag.note_tags_changed(engine, file_id)
+    return {"updated": len(updated), "skipped": len(body.file_ids) - len(updated)}
 
 
 @router.delete("/files/{file_id}/tags/{tag_id}")

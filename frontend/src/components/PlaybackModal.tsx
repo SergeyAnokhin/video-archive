@@ -136,6 +136,8 @@ export function PlaybackModal({
       } else if (matchesHotkey(event, 'info') && onOpenInfo) {
         event.preventDefault()
         onOpenInfo()
+      } else if (matchesHotkey(event, 'toggleMode') && info) {
+        setMode((current) => (current === 'stream' ? 'direct_link' : 'stream'))
       } else if (matchesHotkey(event, 'tags')) {
         setOpenTagPicker((current) => (current === 'quick' ? null : 'quick'))
       } else if (matchesHotkey(event, 'userTags')) {
@@ -270,7 +272,10 @@ export function PlaybackModal({
             type="button"
             className="playback-overlay__mode-toggle"
             aria-label={mode === 'stream' ? t('playbackModal.switchToDirectLink') : t('playbackModal.switchToStream')}
-            title={mode === 'stream' ? t('playbackModal.switchToDirectLink') : t('playbackModal.switchToStream')}
+            title={withHotkey(
+              mode === 'stream' ? t('playbackModal.switchToDirectLink') : t('playbackModal.switchToStream'),
+              'toggleMode',
+            )}
             onClick={() => setMode(mode === 'stream' ? 'direct_link' : 'stream')}
           >
             {mode === 'stream' ? <Link size={14} /> : <PlayCircle size={14} />}

@@ -2,10 +2,14 @@
 // / Double Commander / Windows Explorer (Esc closes, Del deletes, F5 refreshes,
 // F7 makes a folder, Backspace goes up, Alt+Down opens folder history, ...).
 //
-// Matching uses `event.code` (the physical key), not `event.key`, so letter
-// shortcuts keep working on a Russian keyboard layout (the "T" key types "е").
-// The `label` is what tooltips show; it is deliberately the same in every UI
-// language, like the keycaps themselves.
+// Layout independence: a shortcut with a `char` (a letter or punctuation) is
+// matched by the character the key types when that is a plain ASCII one --
+// so on a French AZERTY keyboard "Ctrl+A" is the key labelled A (physical Q)
+// and "Ctrl+," the key labelled "," (physical M) -- and by the physical key
+// (`event.code`) when the active layout types something else, e.g. Cyrillic.
+// Keys without a `char` (Esc, F-keys, arrows, Del, Enter...) match by code.
+// The `label` is what tooltips show; it is the same in every UI language,
+// like the keycaps themselves.
 
 export type HotkeyId =
   | 'close'
@@ -13,24 +17,43 @@ export type HotkeyId =
   | 'next'
   | 'delete'
   | 'move'
+  | 'selectToggle'
+  | 'selectAll'
   | 'info'
+  | 'open'
   | 'tags'
   | 'userTags'
+  | 'toggleMode'
   | 'seek10'
   | 'seek60'
   | 'search'
   | 'refresh'
   | 'createFolder'
   | 'parentFolder'
+  | 'rootFolder'
   | 'folderHistory'
   | 'quickFilter'
+  | 'sort'
+  | 'convertFolder'
+  | 'previewFolder'
+  | 'tagFolder'
+  | 'moreActions'
   | 'toggleTree'
+  | 'togglePreviews'
+  | 'cycleTheme'
+  | 'leftovers'
   | 'jobs'
   | 'settings'
+  | 'previewFile'
+  | 'convertFile'
+  | 'tuneFile'
+  | 'similar'
 
 interface HotkeyDef {
-  /** `KeyboardEvent.code` of the physical key. */
+  /** `KeyboardEvent.code` of the physical key (used for non-character keys and non-Latin layouts). */
   code: string
+  /** Lower-case character the key types on a Latin layout, for letter/punctuation shortcuts. */
+  char?: string
   ctrl?: boolean
   alt?: boolean
   shift?: boolean
@@ -44,27 +67,53 @@ export const HOTKEYS: Record<HotkeyId, HotkeyDef> = {
   next: { code: 'ArrowRight', label: '→' },
   delete: { code: 'Delete', label: 'Del' },
   move: { code: 'F6', label: 'F6' },
+  selectToggle: { code: 'Space', label: 'Space' },
+  selectAll: { code: 'KeyA', char: 'a', ctrl: true, label: 'Ctrl+A' },
   info: { code: 'Enter', alt: true, label: 'Alt+Enter' },
-  tags: { code: 'KeyT', label: 'T' },
-  userTags: { code: 'KeyU', label: 'U' },
+  open: { code: 'Enter', label: 'Enter' },
+  tags: { code: 'KeyT', char: 't', label: 'T' },
+  userTags: { code: 'KeyU', char: 'u', label: 'U' },
+  toggleMode: { code: 'KeyM', char: 'm', label: 'M' },
   seek10: { code: 'ArrowRight', shift: true, label: 'Shift+→' },
   seek60: { code: 'ArrowRight', ctrl: true, label: 'Ctrl+→' },
-  search: { code: 'KeyF', ctrl: true, label: 'Ctrl+F' },
+  search: { code: 'KeyF', char: 'f', ctrl: true, label: 'Ctrl+F' },
   refresh: { code: 'F5', label: 'F5' },
   createFolder: { code: 'F7', label: 'F7' },
   parentFolder: { code: 'Backspace', label: 'Backspace' },
+  rootFolder: { code: 'Home', ctrl: true, label: 'Ctrl+Home' },
   folderHistory: { code: 'ArrowDown', alt: true, label: 'Alt+↓' },
-  quickFilter: { code: 'KeyF', ctrl: true, shift: true, label: 'Ctrl+Shift+F' },
-  toggleTree: { code: 'KeyB', ctrl: true, label: 'Ctrl+B' },
-  jobs: { code: 'KeyJ', ctrl: true, label: 'Ctrl+J' },
-  settings: { code: 'Comma', ctrl: true, label: 'Ctrl+,' },
+  quickFilter: { code: 'KeyF', char: 'f', ctrl: true, shift: true, label: 'Ctrl+Shift+F' },
+  sort: { code: 'KeyS', char: 's', label: 'S' },
+  convertFolder: { code: 'KeyC', char: 'c', shift: true, label: 'Shift+C' },
+  previewFolder: { code: 'KeyP', char: 'p', shift: true, label: 'Shift+P' },
+  tagFolder: { code: 'KeyT', char: 't', shift: true, label: 'Shift+T' },
+  moreActions: { code: 'F10', label: 'F10' },
+  toggleTree: { code: 'KeyB', char: 'b', ctrl: true, label: 'Ctrl+B' },
+  togglePreviews: { code: 'KeyH', char: 'h', label: 'H' },
+  cycleTheme: { code: 'KeyL', char: 'l', label: 'L' },
+  leftovers: { code: 'KeyE', char: 'e', shift: true, label: 'Shift+E' },
+  jobs: { code: 'KeyJ', char: 'j', ctrl: true, label: 'Ctrl+J' },
+  settings: { code: 'Comma', char: ',', ctrl: true, label: 'Ctrl+,' },
+  previewFile: { code: 'KeyP', char: 'p', label: 'P' },
+  convertFile: { code: 'KeyC', char: 'c', label: 'C' },
+  tuneFile: { code: 'KeyE', char: 'e', label: 'E' },
+  similar: { code: 'KeyD', char: 'd', label: 'D' },
+}
+
+const PLAIN_ASCII = /^[\x20-\x7e]$/
+
+function keyMatches(event: KeyboardEvent, def: HotkeyDef): boolean {
+  if (def.char !== undefined && PLAIN_ASCII.test(event.key)) {
+    return event.key.toLowerCase() === def.char
+  }
+  return event.code === def.code
 }
 
 /** True when the keydown is exactly this shortcut (modifiers must match exactly). */
 export function matchesHotkey(event: KeyboardEvent, id: HotkeyId): boolean {
   const def = HOTKEYS[id]
   return (
-    event.code === def.code &&
+    keyMatches(event, def) &&
     event.ctrlKey === !!def.ctrl &&
     event.altKey === !!def.alt &&
     event.shiftKey === !!def.shift &&

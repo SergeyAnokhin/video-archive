@@ -542,6 +542,66 @@ def remove_file_tag(engine, file_id: str, tag_id: str) -> bool:
     return result.rowcount > 0
 
 
+# Which assignments `bulk_update_file_tags()` may strip. `provider_name` tells
+# the origins apart: "manual" = typed/picked by a person (user-defined tags
+# included), "tuning" = a variant's encode parameters (never touched here),
+# anything else = a provider's AI-scored tag.
+REMOVE_KINDS = ("none", "ai", "manual", "both")
+
+
+def bulk_update_file_tags(engine, file_ids: list[str], add_tag_ids: list[str], remove: str) -> list[str]:
+    """Edit the tags of many files at once: first strip the `remove` kind of
+    assignments (`ai`, `manual`, `both` = those two, or `none`), then assign
+    every tag in `add_tag_ids` as a manual, full-confidence assignment --
+    "add to existing" is `remove="none"`, "replace" removes first. Returns
+    the ids of the files that exist (unknown ids are skipped silently)."""
+    if remove not in REMOVE_KINDS:
+        raise ValueError(f"remove must be one of {REMOVE_KINDS}")
+    if not file_ids:
+        return []
+    now = _now()
+    with engine.begin() as conn:
+        existing = [
+            row.id
+            for row in conn.execute(
+                text("SELECT id FROM files WHERE id IN (" + ", ".join(f":f{i}" for i in range(len(file_ids))) + ")"),
+                {f"f{i}": file_id for i, file_id in enumerate(file_ids)},
+            )
+        ]
+        for file_id in existing:
+            if remove in ("ai", "both"):
+                conn.execute(
+                    text(
+                        "DELETE FROM file_tags WHERE file_id = :file_id "
+                        "AND provider_name NOT IN ('manual', 'tuning')"
+                    ),
+                    {"file_id": file_id},
+                )
+            if remove in ("manual", "both"):
+                conn.execute(
+                    text("DELETE FROM file_tags WHERE file_id = :file_id AND provider_name = 'manual'"),
+                    {"file_id": file_id},
+                )
+            for tag_id in add_tag_ids:
+                conn.execute(
+                    text("DELETE FROM file_tags WHERE file_id = :file_id AND tag_id = :tag_id"),
+                    {"file_id": file_id, "tag_id": tag_id},
+                )
+                conn.execute(
+                    text(
+                        "INSERT INTO file_tags (id, file_id, tag_id, score, provider_name, model_name, assigned_at) "
+                        "VALUES (:id, :file_id, :tag_id, 100, 'manual', NULL, :now)"
+                    ),
+                    {"id": str(uuid.uuid4()), "file_id": file_id, "tag_id": tag_id, "now": now},
+                )
+            if add_tag_ids:
+                conn.execute(
+                    text("UPDATE files SET tagged_at = :now, updated_at = :now WHERE id = :id"),
+                    {"now": now, "id": file_id},
+                )
+    return existing
+
+
 def delete_tag(engine, tag_id: str) -> bool:
     with engine.begin() as conn:
         conn.execute(text("DELETE FROM file_tags WHERE tag_id = :id"), {"id": tag_id})

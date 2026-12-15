@@ -21,6 +21,7 @@ import {
   X,
 } from 'lucide-react'
 import { useJobs } from '../context/JobsContext'
+import { useLibrarySelection } from '../hooks/useLibrarySelection'
 import { BreadcrumbSwitcher } from './BreadcrumbSwitcher'
 import { ConvertDirectoryDialog } from './ConvertDirectoryDialog'
 import { CreateFolderDialog } from './CreateFolderDialog'
@@ -32,6 +33,9 @@ import { GenerateScriptDialog } from './GenerateScriptDialog'
 import { HistoryFolderMenu } from './HistoryFolderMenu'
 import { ImageViewerModal } from './ImageViewerModal'
 import { FileCard, FolderCard } from './LibraryCards'
+import { BulkTagDialog } from './BulkTagDialog'
+import { MoveFilesDialog } from './MoveFilesDialog'
+import { SelectionBar } from './SelectionBar'
 import { MoveFileDialog } from './MoveFileDialog'
 import { OrphanedPreviewsDialog } from './OrphanedPreviewsDialog'
 import { SplitByDateDialog } from './SplitByDateDialog'
@@ -48,6 +52,7 @@ import { isTypingTarget, matchesHotkey, modalCount, withHotkey } from '../utils/
 import { refreshPreviewCache } from '../utils/previewUrl'
 import { getRecentFolderVisits, recordFolderVisit, recordRecentFolder } from '../utils/recentFolders'
 import { recordRecentlyViewed } from '../utils/recentlyViewed'
+import { cursorMoveForCode, type NavItem } from '../utils/selection'
 import type { ActiveSearch } from '../utils/searchQuery'
 import { SORT_OPTIONS, sortDirectories, sortFiles, type SortBy } from '../utils/sortFiles'
 import './LibraryView.css'
@@ -109,6 +114,11 @@ export function LibraryView({ path, onNavigate, activeSearch, onSearch, onClearS
   const [quickFilterOpen, setQuickFilterOpen] = useState(false)
   const [quickFilterText, setQuickFilterText] = useState('')
   const [refreshing, setRefreshing] = useState(false)
+  const [bulkTagsOpen, setBulkTagsOpen] = useState(false)
+  const [bulkMoveOpen, setBulkMoveOpen] = useState(false)
+  const [bulkBusy, setBulkBusy] = useState(false)
+  const [bulkStatus, setBulkStatus] = useState<{ text: string; error?: boolean } | null>(null)
+  const gridRef = useRef<HTMLDivElement | null>(null)
   // Background check of the opened folder against the source (see the effect below).
   const [checking, setChecking] = useState(false)
   const [folderCheck, setFolderCheck] = useState<DirectoryRefreshResponse | null>(null)
@@ -390,9 +400,33 @@ export function LibraryView({ path, onNavigate, activeSearch, onSearch, onClearS
       ? sortedFiles.filter((file) => file.file_name.toLowerCase().includes(quickFilterQuery))
       : sortedFiles
 
+  // Keyboard cursor + multi-select over the browsing grid (folders first,
+  // then files, the order they are drawn in). Not offered inside a search.
+  const navItems: NavItem[] = activeSearch
+    ? []
+    : [
+        ...visibleDirectories.map((dir) => ({ key: `dir:${dir.path}`, kind: 'dir' as const, id: dir.path })),
+        ...visibleFiles.map((file) => ({ key: `file:${file.id}`, kind: 'file' as const, id: file.id })),
+      ]
+  const selection = useLibrarySelection(navItems)
+  const selectedFiles = visibleFiles.filter((file) => selection.selected.has(file.id))
+
   const playingIndex = playingFile ? visibleFiles.findIndex((f) => f.id === playingFile.id) : -1
   const infoIndex = infoFile ? visibleFiles.findIndex((f) => f.id === infoFile.id) : -1
   const tagLabIndex = tagLabFile ? visibleFiles.findIndex((f) => f.id === tagLabFile.id) : -1
+
+  // Moving a file from the full-screen player/viewer keeps the viewer open on
+  // the next file (the previous one when it was the last), so a folder can be
+  // sorted through one file after another; it closes only when none is left.
+  function handleMovedFromViewer() {
+    const target =
+      playingIndex >= 0 ? (visibleFiles[playingIndex + 1] ?? visibleFiles[playingIndex - 1] ?? null) : null
+    if (target?.is_video_supported) {
+      recordRecentlyViewed(target.id)
+    }
+    setPlayingFile(target)
+    setReloadTick((tick) => tick + 1)
+  }
 
   function handleMoved() {
     setPlayingFile(null)
@@ -494,6 +528,7 @@ export function LibraryView({ path, onNavigate, activeSearch, onSearch, onClearS
       key: 'convert',
       label: t('library.convert'),
       hint: t('hint.convertFolder'),
+      hotkey: 'convertFolder' as const,
       icon: <Wand2 size={16} />,
       onClick: () => setConvertDirOpen(true),
     },
@@ -501,6 +536,7 @@ export function LibraryView({ path, onNavigate, activeSearch, onSearch, onClearS
       key: 'preview',
       label: t('library.preview'),
       hint: t('hint.previewFolder'),
+      hotkey: 'previewFolder' as const,
       icon: <Images size={16} />,
       onClick: () => setPreviewDirOpen(true),
     },
@@ -508,6 +544,7 @@ export function LibraryView({ path, onNavigate, activeSearch, onSearch, onClearS
       key: 'tag',
       label: t('library.tag'),
       hint: t('hint.tagFolder'),
+      hotkey: 'tagFolder' as const,
       icon: <Tags size={16} />,
       onClick: () => setTagDirOpen(true),
     },
@@ -597,6 +634,37 @@ export function LibraryView({ path, onNavigate, activeSearch, onSearch, onClearS
     }
   }
 
+  async function handleDeleteSelected() {
+    const ids = selection.selectedFileIds
+    if (ids.length === 0 || bulkBusy || !window.confirm(t('selection.confirmDelete', { count: ids.length }))) {
+      return
+    }
+    setBulkBusy(true)
+    let deleted = 0
+    let failed = 0
+    for (const [index, id] of ids.entries()) {
+      setBulkStatus({ text: t('selection.deleting', { done: index, total: ids.length }) })
+      if ((await tryApi(`/api/files/${id}`, { method: 'DELETE' })) !== null) {
+        deleted += 1
+      } else {
+        failed += 1
+      }
+    }
+    setBulkStatus(failed > 0 ? { text: t('selection.deletedPartly', { deleted, failed }), error: true } : null)
+    setBulkBusy(false)
+    setReloadTick((tick) => tick + 1)
+  }
+
+  function openPlay(file: FileEntry) {
+    if (file.is_video_supported) {
+      recordRecentlyViewed(file.id)
+    }
+    recordRecentFolder(path)
+    recordFolderVisit(path)
+    selection.setCursor(`file:${file.id}`)
+    setPlayingFile(file)
+  }
+
   async function handleToggleFavoriteFolder(dirPath: string, favorite: boolean) {
     const saved = await tryApi('/api/directories/favorite', {
       method: 'PUT',
@@ -643,17 +711,130 @@ export function LibraryView({ path, onNavigate, activeSearch, onSearch, onClearS
       } else if (matchesHotkey(event, 'folderHistory') && recentVisits.length > 0) {
         event.preventDefault()
         setHistoryOpen(true)
+      } else if (matchesHotkey(event, 'rootFolder') && path) {
+        event.preventDefault()
+        onNavigate('')
+      } else if (matchesHotkey(event, 'sort')) {
+        event.preventDefault()
+        setSortBy(nextSortBy)
+      } else if (matchesHotkey(event, 'convertFolder')) {
+        event.preventDefault()
+        setConvertDirOpen(true)
+      } else if (matchesHotkey(event, 'previewFolder')) {
+        event.preventDefault()
+        setPreviewDirOpen(true)
+      } else if (matchesHotkey(event, 'tagFolder')) {
+        event.preventDefault()
+        setTagDirOpen(true)
+      } else if (matchesHotkey(event, 'moreActions')) {
+        event.preventDefault()
+        setOverflowOpen((open) => !open)
+      } else if (matchesHotkey(event, 'close') && activeSearch) {
+        onClearSearch()
       }
     }
     document.addEventListener('keydown', handleKeyDown)
     return () => document.removeEventListener('keydown', handleKeyDown)
   })
 
+  // Move the real focus with the cursor, so Enter opens the card under it
+  // natively and the card scrolls into view.
+  useEffect(() => {
+    if (!selection.cursorKey || !gridRef.current) {
+      return
+    }
+    const card = [...gridRef.current.querySelectorAll<HTMLElement>('[data-nav-key]')].find(
+      (element) => element.dataset.navKey === selection.cursorKey,
+    )
+    const focusable = card?.classList.contains('library-card--folder')
+      ? card
+      : card?.querySelector<HTMLElement>('.library-card__thumb')
+    focusable?.focus({ preventScroll: true })
+    card?.scrollIntoView({ block: 'nearest' })
+  }, [selection.cursorKey])
+
+  // Total Commander-style grid keys: arrows/Home/End move the cursor
+  // (Shift extends the selection), Space toggles the file under it, Ctrl+A
+  // selects every file, Del deletes the selection (or the file under the
+  // cursor), F6 moves, T tags, Esc clears. Capture phase so Space and the
+  // arrows win over a focused card's own key handling.
+  useEffect(() => {
+    function inGrid(target: EventTarget | null) {
+      return target === document.body || (target instanceof Node && !!gridRef.current?.contains(target))
+    }
+    function handleKeyDown(event: KeyboardEvent) {
+      if (
+        activeSearch ||
+        bulkBusy ||
+        event.defaultPrevented ||
+        isTypingTarget(event.target) ||
+        modalCount() > 0 ||
+        overflowOpen ||
+        historyOpen
+      ) {
+        return
+      }
+      const move = cursorMoveForCode(event.code)
+      if (move && !event.ctrlKey && !event.altKey && !event.metaKey) {
+        if (navItems.length > 0) {
+          event.preventDefault()
+          const columns = gridRef.current
+            ? getComputedStyle(gridRef.current).gridTemplateColumns.split(' ').filter(Boolean).length
+            : 1
+          selection.moveCursor(move, columns, event.shiftKey)
+        }
+      } else if (matchesHotkey(event, 'selectToggle') && inGrid(event.target) && selection.cursorKey) {
+        event.preventDefault()
+        event.stopPropagation()
+        selection.toggleCursor()
+      } else if (matchesHotkey(event, 'selectAll') && navItems.length > 0) {
+        event.preventDefault()
+        selection.selectAll()
+      } else if (matchesHotkey(event, 'close') && selection.selectedFileIds.length > 0) {
+        selection.clear()
+      } else if (matchesHotkey(event, 'delete')) {
+        if (selection.selectedFileIds.length > 0) {
+          event.preventDefault()
+          void handleDeleteSelected()
+        } else if (selection.cursorKey?.startsWith('file:')) {
+          const file = visibleFiles.find((candidate) => `file:${candidate.id}` === selection.cursorKey)
+          if (file && window.confirm(t('library.confirmDeleteFile', { name: file.file_name }))) {
+            event.preventDefault()
+            void handleDeleteFile(file.id)
+          }
+        }
+      } else if (selection.selectedFileIds.length > 0 && matchesHotkey(event, 'move')) {
+        event.preventDefault()
+        setBulkMoveOpen(true)
+      } else if (selection.selectedFileIds.length > 0 && matchesHotkey(event, 'tags')) {
+        event.preventDefault()
+        setBulkTagsOpen(true)
+      }
+    }
+    // A button reacts to Space on key *release*; swallow it too, or toggling
+    // selection on a focused card would also play it.
+    function handleKeyUp(event: KeyboardEvent) {
+      if (matchesHotkey(event, 'selectToggle') && inGrid(event.target) && selection.cursorKey && modalCount() === 0) {
+        event.preventDefault()
+      }
+    }
+    document.addEventListener('keydown', handleKeyDown, true)
+    document.addEventListener('keyup', handleKeyUp, true)
+    return () => {
+      document.removeEventListener('keydown', handleKeyDown, true)
+      document.removeEventListener('keyup', handleKeyUp, true)
+    }
+  })
+
   return (
     <div className="library-view">
       <div className="library-view__toolbar" ref={toolbarRef}>
         <nav className="library-view__breadcrumb" aria-label={t('library.breadcrumb')} ref={breadcrumbNavRef}>
-          <button type="button" onClick={() => onNavigate('')}>
+          <button
+            type="button"
+            title={withHotkey(t('library.root'), 'rootFolder')}
+            onClick={() => onNavigate('')}
+          >
             <Home size={14} /> {t('library.root')}
           </button>
           {segments.map((segment, index) => {
@@ -773,7 +954,7 @@ export function LibraryView({ path, onNavigate, activeSearch, onSearch, onClearS
             type="button"
             className="library-view__icon-btn library-view__actions-inline--secondary"
             aria-label={sortToggleLabel}
-            title={sortToggleLabel}
+            title={withHotkey(sortToggleLabel, 'sort')}
             onClick={() => setSortBy(nextSortBy)}
           >
             <SortIcon size={16} />
@@ -790,7 +971,7 @@ export function LibraryView({ path, onNavigate, activeSearch, onSearch, onClearS
               type="button"
               className="library-view__icon-btn library-view__actions-inline"
               aria-label={action.label}
-              title={action.hint}
+              title={withHotkey(action.hint, action.hotkey)}
               onClick={action.onClick}
             >
               {action.icon}
@@ -809,7 +990,7 @@ export function LibraryView({ path, onNavigate, activeSearch, onSearch, onClearS
               type="button"
               className="library-view__icon-btn library-view__overflow-trigger"
               aria-label={t('library.moreActions')}
-              title={t('hint.moreActions')}
+              title={withHotkey(t('hint.moreActions'), 'moreActions')}
               aria-haspopup="menu"
               aria-expanded={overflowOpen}
               onClick={() => setOverflowOpen((open) => !open)}
@@ -884,7 +1065,7 @@ export function LibraryView({ path, onNavigate, activeSearch, onSearch, onClearS
             type="button"
             className="library-view__icon-btn"
             aria-label={t('hint.clearSearch')}
-            title={t('hint.clearSearch')}
+            title={withHotkey(t('hint.clearSearch'), 'close')}
             onClick={onClearSearch}
           >
             <X size={14} />
@@ -938,11 +1119,24 @@ export function LibraryView({ path, onNavigate, activeSearch, onSearch, onClearS
               <p className="library-view__message">{t('library.quickFilterNoMatches')}</p>
             )}
 
+          {selection.selectedFileIds.length > 0 && (
+            <SelectionBar
+              count={selection.selectedFileIds.length}
+              busy={bulkBusy}
+              status={bulkStatus}
+              onTags={() => setBulkTagsOpen(true)}
+              onMove={() => setBulkMoveOpen(true)}
+              onDelete={() => void handleDeleteSelected()}
+              onClear={selection.clear}
+            />
+          )}
+
           {data && (visibleDirectories.length > 0 || visibleFiles.length > 0) && (
-            <div className="library-view__grid">
+            <div className="library-view__grid" ref={gridRef}>
               {visibleDirectories.map((dir) => (
                 <FolderCard
                   key={dir.path}
+                  cursor={selection.cursorKey === `dir:${dir.path}`}
                   dir={dir}
                   onOpen={() => onNavigate(dir.path)}
                   onToggleFavorite={() => void handleToggleFavoriteFolder(dir.path, !dir.is_favorite)}
@@ -953,14 +1147,12 @@ export function LibraryView({ path, onNavigate, activeSearch, onSearch, onClearS
                 <FileCard
                   key={file.id}
                   file={file}
-                  onPlay={() => {
-                    if (file.is_video_supported) {
-                      recordRecentlyViewed(file.id)
-                    }
-                    recordRecentFolder(path)
-                    recordFolderVisit(path)
-                    setPlayingFile(file)
-                  }}
+                  selected={selection.selected.has(file.id)}
+                  selectionActive={selection.selectedFileIds.length > 0}
+                  cursor={selection.cursorKey === `file:${file.id}`}
+                  onToggleSelect={() => selection.toggleFile(file.id)}
+                  onSelectRange={() => selection.selectRangeTo(`file:${file.id}`)}
+                  onPlay={() => openPlay(file)}
                   onInfo={() => {
                     recordRecentFolder(path)
                     setInfoFile(file)
@@ -971,6 +1163,23 @@ export function LibraryView({ path, onNavigate, activeSearch, onSearch, onClearS
             </div>
           )}
         </>
+      )}
+
+      {bulkTagsOpen && (
+        <BulkTagDialog
+          fileIds={selection.selectedFileIds}
+          onClose={() => setBulkTagsOpen(false)}
+          onDone={() => setReloadTick((tick) => tick + 1)}
+        />
+      )}
+
+      {bulkMoveOpen && (
+        <MoveFilesDialog
+          files={selectedFiles}
+          currentPath={path}
+          onClose={() => setBulkMoveOpen(false)}
+          onMoved={() => setReloadTick((tick) => tick + 1)}
+        />
       )}
 
       {convertDirOpen && (
@@ -1045,7 +1254,7 @@ export function LibraryView({ path, onNavigate, activeSearch, onSearch, onClearS
         <PlaybackModal
           file={playingFile}
           onClose={closePlayback}
-          onMoved={handleMoved}
+          onMoved={handleMovedFromViewer}
           onOpenInfo={openInfoFromPlayback}
           onDelete={() => void handleDeleteFile(playingFile.id)}
           onTagAdded={() => {
@@ -1061,7 +1270,7 @@ export function LibraryView({ path, onNavigate, activeSearch, onSearch, onClearS
         <ImageViewerModal
           file={playingFile}
           onClose={closePlayback}
-          onMoved={handleMoved}
+          onMoved={handleMovedFromViewer}
           onOpenInfo={openInfoFromPlayback}
           onDelete={() => void handleDeleteFile(playingFile.id)}
           onTagAdded={() => {

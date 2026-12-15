@@ -1,8 +1,9 @@
 import { useTranslation } from 'react-i18next'
-import { Archive, File as FileIcon, Film, Folder, Image as ImageIcon, Info, SlidersHorizontal, Star, Trash2 } from 'lucide-react'
+import { Archive, Check, File as FileIcon, Film, Folder, Image as ImageIcon, Info, SlidersHorizontal, Star, Trash2 } from 'lucide-react'
 import type { DirectoryEntry, FileEntry, VariantTag } from '../types/api'
 import { formatDuration, formatSize } from '../utils/format'
 import { useRetryingImage } from '../hooks/useRetryingImage'
+import { withHotkey } from '../utils/hotkeys'
 import { fileCollageUrl, fileGifUrl, folderGifUrl } from '../utils/previewUrl'
 import { TagBadge } from './TagBadge'
 import './LibraryView.css'
@@ -30,11 +31,14 @@ export function FolderCard({
   onOpen,
   onToggleFavorite,
   onDelete,
+  cursor = false,
 }: {
   dir: DirectoryEntry
   onOpen: () => void
   onToggleFavorite: () => void
   onDelete: () => void
+  /** The keyboard cursor sits on this card. */
+  cursor?: boolean
 }) {
   const { t } = useTranslation()
   const status = dir.status
@@ -46,7 +50,8 @@ export function FolderCard({
 
   return (
     <div
-      className="library-card library-card--folder"
+      className={`library-card library-card--folder${cursor ? ' library-card--cursor' : ''}`}
+      data-nav-key={`dir:${dir.path}`}
       role="button"
       tabIndex={0}
       onClick={onOpen}
@@ -160,9 +165,27 @@ interface FileCardProps {
   onPlay: () => void
   onInfo: () => void
   onDelete: () => void
+  /** Multi-select (library grid only): omitted where selection is not offered. */
+  selected?: boolean
+  /** Something is selected, so the checkbox stays visible on every card. */
+  selectionActive?: boolean
+  /** The keyboard cursor sits on this card. */
+  cursor?: boolean
+  onToggleSelect?: () => void
+  onSelectRange?: () => void
 }
 
-export function FileCard({ file, onPlay, onInfo, onDelete }: FileCardProps) {
+export function FileCard({
+  file,
+  onPlay,
+  onInfo,
+  onDelete,
+  selected = false,
+  selectionActive = false,
+  cursor = false,
+  onToggleSelect,
+  onSelectRange,
+}: FileCardProps) {
   const { t } = useTranslation()
   // Each thumbnail source retries on its own before the card falls back to the
   // next one (GIF -> static collage -> icon); see `useRetryingImage`.
@@ -175,9 +198,28 @@ export function FileCard({ file, onPlay, onInfo, onDelete }: FileCardProps) {
   const showThumbnail = file.is_video_supported && file.has_preview_asset
 
   return (
-    <div className="library-card">
+    <div
+      className={`library-card${selected ? ' library-card--selected' : ''}${cursor ? ' library-card--cursor' : ''}`}
+      data-nav-key={`file:${file.id}`}
+    >
       <div className="library-card__thumb-frame">
-        <button type="button" className="library-card__thumb" aria-label={t('library.play')} title={t('library.play')} onClick={onPlay}>
+        <button
+          type="button"
+          className="library-card__thumb"
+          aria-label={t('library.play')}
+          title={t('library.play')}
+          onClick={(event) => {
+            // Ctrl+click toggles, Shift+click selects a range (as in Explorer
+            // and Total Commander); a plain click still plays.
+            if (onToggleSelect && (event.ctrlKey || event.metaKey)) {
+              onToggleSelect()
+            } else if (onSelectRange && event.shiftKey) {
+              onSelectRange()
+            } else {
+              onPlay()
+            }
+          }}
+        >
           {file.is_image_supported && !image.failed ? (
             <img
               src={image.src}
@@ -207,6 +249,19 @@ export function FileCard({ file, onPlay, onInfo, onDelete }: FileCardProps) {
             </span>
           )}
         </button>
+        {onToggleSelect && (
+          <button
+            type="button"
+            className={`library-card__select-btn${selected ? ' library-card__select-btn--on' : ''}${selectionActive ? ' library-card__select-btn--visible' : ''}`}
+            role="checkbox"
+            aria-checked={selected}
+            aria-label={t('selection.select')}
+            title={withHotkey(t('hint.selectFile'), 'selectToggle')}
+            onClick={onToggleSelect}
+          >
+            {selected && <Check size={14} />}
+          </button>
+        )}
         <button
           type="button"
           className="library-card__info-btn"

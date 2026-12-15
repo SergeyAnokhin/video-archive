@@ -1,4 +1,5 @@
 import { Eraser, Eye, EyeOff, ListChecks, Menu, Settings } from 'lucide-react'
+import { useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
 import { usePreviewVisibility } from '../context/PreviewVisibilityContext'
 import { useInterfaceSettings } from '../context/InterfaceSettingsContext'
@@ -10,7 +11,7 @@ import { THEME_ICON } from '../themeIcons'
 import { BackendHealthWidget } from './BackendHealthWidget'
 import { useTuneLeftovers } from '../hooks/useTuneLeftovers'
 import { formatSize } from '../utils/format'
-import { withHotkey } from '../utils/hotkeys'
+import { isTypingTarget, matchesHotkey, modalCount, withHotkey } from '../utils/hotkeys'
 import './TopBar.css'
 
 interface TopBarProps {
@@ -50,6 +51,28 @@ export function TopBar({
   const previewToggleLabel = t(
     previewsVisible ? 'topBar.hidePreviews' : 'topBar.showPreviews',
   )
+
+  // Preview eye (H), theme cycle (L) and the leftovers eraser (Shift+E) have
+  // keys too. Re-registered each render so the handlers are never stale.
+  useEffect(() => {
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.defaultPrevented || isTypingTarget(event.target) || modalCount() > 0) {
+        return
+      }
+      if (matchesHotkey(event, 'togglePreviews')) {
+        event.preventDefault()
+        toggle()
+      } else if (matchesHotkey(event, 'cycleTheme')) {
+        event.preventDefault()
+        setTheme(nextTheme)
+      } else if (matchesHotkey(event, 'leftovers') && leftovers && leftovers.count > 0) {
+        event.preventDefault()
+        onLeftoversClick()
+      }
+    }
+    document.addEventListener('keydown', handleKeyDown)
+    return () => document.removeEventListener('keydown', handleKeyDown)
+  })
 
   const currentItem =
     [...activeJobItems].reverse().find((item) => item.status === 'running') ??
@@ -125,7 +148,7 @@ export function TopBar({
             type="button"
             className="top-bar__icon-btn top-bar__leftovers"
             aria-label={leftoversLabel}
-            title={leftoversLabel}
+            title={withHotkey(leftoversLabel, 'leftovers')}
             onClick={onLeftoversClick}
           >
             <Eraser size={20} />
@@ -163,7 +186,7 @@ export function TopBar({
           className="top-bar__icon-btn"
           aria-pressed={previewsVisible}
           aria-label={previewToggleLabel}
-          title={previewsVisible ? t('hint.hidePreviews') : t('hint.showPreviews')}
+          title={withHotkey(previewsVisible ? t('hint.hidePreviews') : t('hint.showPreviews'), 'togglePreviews')}
           onClick={toggle}
         >
           {previewsVisible ? <Eye size={20} /> : <EyeOff size={20} />}
@@ -173,7 +196,7 @@ export function TopBar({
           type="button"
           className="top-bar__icon-btn"
           aria-label={themeToggleLabel}
-          title={themeToggleLabel}
+          title={withHotkey(themeToggleLabel, 'cycleTheme')}
           onClick={() => setTheme(nextTheme)}
         >
           <ThemeIcon size={20} />

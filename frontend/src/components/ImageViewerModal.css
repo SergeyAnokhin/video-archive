@@ -12,8 +12,9 @@
 }
 
 .image-viewer-overlay__image {
-  max-width: 100%;
-  max-height: 100%;
+  /* Fill the whole screen, upscaling small pictures (aspect ratio kept). */
+  width: 100%;
+  height: 100%;
   object-fit: contain;
   background: #000;
 }

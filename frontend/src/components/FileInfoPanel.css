@@ -420,8 +420,9 @@
 }
 
 .file-info-panel__lightbox-img {
-  max-width: 92vw;
-  max-height: 92vh;
+  /* Fill the whole screen, upscaling small pictures (aspect ratio kept). */
+  width: 100vw;
+  height: 100vh;
   object-fit: contain;
   cursor: default;
 }

@@ -146,6 +146,22 @@ export function FileInfoPanel({
       } else if (matchesHotkey(event, 'move')) {
         event.preventDefault()
         onMove()
+      } else if (matchesHotkey(event, 'open') && file.is_video_supported && onOpenPlayback) {
+        // A focused button already reacts to Enter by itself.
+        if (!target?.closest('button, a, [role="button"], summary')) {
+          event.preventDefault()
+          onOpenPlayback()
+        }
+      } else if (matchesHotkey(event, 'previewFile') && file.is_video_supported && !previewing) {
+        onPreview()
+      } else if (matchesHotkey(event, 'tags')) {
+        onTag()
+      } else if (matchesHotkey(event, 'convertFile') && file.is_video_supported) {
+        onConvert()
+      } else if (matchesHotkey(event, 'tuneFile') && (file.is_video_supported || file.is_image_supported)) {
+        onTune()
+      } else if (matchesHotkey(event, 'similar')) {
+        onSimilar()
       }
     }
     // Capture phase for consistency with PlaybackModal/ImageViewerModal
@@ -624,29 +640,29 @@ export function FileInfoPanel({
 
         <div className="convert-dialog__actions">
           {file.is_video_supported && onOpenPlayback && (
-            <button type="button" className="convert-dialog__button" title={t('hint.playFile')} onClick={onOpenPlayback}>
+            <button type="button" className="convert-dialog__button" title={withHotkey(t('hint.playFile'), 'open')} onClick={onOpenPlayback}>
               <PlayCircle size={14} /> {t('library.playFile')}
             </button>
           )}
           {file.is_video_supported && (
-            <button type="button" className="convert-dialog__button" title={t('hint.previewFile')} onClick={onPreview} disabled={previewing}>
+            <button type="button" className="convert-dialog__button" title={withHotkey(t('hint.previewFile'), 'previewFile')} onClick={onPreview} disabled={previewing}>
               <Images size={14} /> {t('library.previewFile')}
             </button>
           )}
-          <button type="button" className="convert-dialog__button" title={t('hint.tagFile')} onClick={onTag}>
+          <button type="button" className="convert-dialog__button" title={withHotkey(t('hint.tagFile'), 'tags')} onClick={onTag}>
             <Tags size={14} /> {t('library.tagFile')}
           </button>
           {file.is_video_supported && (
-            <button type="button" className="convert-dialog__button" title={t('hint.convertFile')} onClick={onConvert}>
+            <button type="button" className="convert-dialog__button" title={withHotkey(t('hint.convertFile'), 'convertFile')} onClick={onConvert}>
               <Wand2 size={14} /> {t('library.convertFile')}
             </button>
           )}
           {(file.is_video_supported || file.is_image_supported) && (
-            <button type="button" className="convert-dialog__button" title={t('hint.tuneFile')} onClick={onTune}>
+            <button type="button" className="convert-dialog__button" title={withHotkey(t('hint.tuneFile'), 'tuneFile')} onClick={onTune}>
               <SlidersHorizontal size={14} /> {t('library.tuneFile')}
             </button>
           )}
-          <button type="button" className="convert-dialog__button" title={t('hint.similar')} onClick={onSimilar}>
+          <button type="button" className="convert-dialog__button" title={withHotkey(t('hint.similar'), 'similar')} onClick={onSimilar}>
             <Copy size={14} /> {t('library.similar')}
           </button>
           <button type="button" className="convert-dialog__button" title={withHotkey(t('hint.moveFile'), 'move')} onClick={onMove}>

@@ -110,7 +110,7 @@ interface DirectoryTreeNodeProps {
   onSelect: (path: string) => void
 }
 
-function DirectoryTreeNode({ path, name, depth, selected, onSelect }: DirectoryTreeNodeProps) {
+export function DirectoryTreeNode({ path, name, depth, selected, onSelect }: DirectoryTreeNodeProps) {
   const { t } = useTranslation()
   const [expanded, setExpanded] = useState(depth === 0)
   const [children, setChildren] = useState<DirectoryEntry[] | null>(null)

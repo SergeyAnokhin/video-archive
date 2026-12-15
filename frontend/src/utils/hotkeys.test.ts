@@ -12,6 +12,18 @@ describe('matchesHotkey', () => {
     expect(matchesHotkey(new KeyboardEvent('keydown', { code: 'KeyT', key: 'е' }), 'tags')).toBe(true)
   })
 
+  it('follows the typed character on a French AZERTY keyboard', () => {
+    // AZERTY: the key labelled A sits where QWERTY has Q; "," sits where M is.
+    const azertyA = new KeyboardEvent('keydown', { code: 'KeyQ', key: 'a', ctrlKey: true })
+    const azertyComma = new KeyboardEvent('keydown', { code: 'KeyM', key: ',', ctrlKey: true })
+    const azertyQ = new KeyboardEvent('keydown', { code: 'KeyA', key: 'q', ctrlKey: true })
+    expect(matchesHotkey(azertyA, 'selectAll')).toBe(true)
+    expect(matchesHotkey(azertyComma, 'settings')).toBe(true)
+    expect(matchesHotkey(azertyQ, 'selectAll')).toBe(false)
+    // the key labelled M on AZERTY (physical ";") is the player's mode toggle
+    expect(matchesHotkey(new KeyboardEvent('keydown', { code: 'Semicolon', key: 'm' }), 'toggleMode')).toBe(true)
+  })
+
   it('requires the exact modifier set', () => {
     expect(matchesHotkey(key('ArrowRight'), 'next')).toBe(true)
     expect(matchesHotkey(key('ArrowRight', { shiftKey: true }), 'next')).toBe(false)
@@ -31,7 +43,7 @@ describe('matchesHotkey', () => {
   it('gives every shortcut a distinct key combination', () => {
     const seen = new Map<string, HotkeyId>()
     for (const [id, def] of Object.entries(HOTKEYS) as [HotkeyId, (typeof HOTKEYS)[HotkeyId]][]) {
-      const combo = `${def.code}|${!!def.ctrl}|${!!def.alt}|${!!def.shift}`
+      const combo = `${def.char ?? def.code}|${!!def.ctrl}|${!!def.alt}|${!!def.shift}`
       expect(seen.get(combo), `${id} clashes with ${seen.get(combo)}`).toBeUndefined()
       seen.set(combo, id)
     }
