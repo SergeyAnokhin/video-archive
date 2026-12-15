@@ -1,4 +1,4 @@
-import { Eraser, ListChecks, Menu, Settings } from 'lucide-react'
+import { Eraser, Eye, EyeOff, ListChecks, Menu, Settings } from 'lucide-react'
 import { useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
 import { usePreviewVisibility } from '../context/PreviewVisibilityContext'
@@ -38,7 +38,7 @@ export function TopBar({
   onOpenDirectory,
 }: TopBarProps) {
   const { t } = useTranslation()
-  const { toggle } = usePreviewVisibility()
+  const { previewsVisible, toggle } = usePreviewVisibility()
   const { theme, setTheme } = useInterfaceSettings()
   const { jobs, activeJob, activeJobItems } = useJobs()
   const nextTheme = THEME_PRESETS[(THEME_PRESETS.indexOf(theme) + 1) % THEME_PRESETS.length]
@@ -50,9 +50,13 @@ export function TopBar({
     ? t('tunePreview.leftoversTooltip', { count: leftovers.count, size: formatSize(leftovers.total_bytes) })
     : ''
 
-  // Keys of the buttons that live in the nav drawer (NavTools.tsx) -- preview
-  // eye (H), duplicates -- plus theme cycle (L) and the leftovers eraser
-  // (Shift+E). Re-registered each render so the handlers are never stale.
+  const previewToggleLabel = t(
+    previewsVisible ? 'topBar.hidePreviews' : 'topBar.showPreviews',
+  )
+
+  // Preview eye (H), theme cycle (L), the leftovers eraser (Shift+E) and the
+  // duplicates screen (Shift+D, button in NavTools.tsx) have keys too.
+  // Re-registered each render so the handlers are never stale.
   useEffect(() => {
     function handleKeyDown(event: KeyboardEvent) {
       if (event.defaultPrevented || isTypingTarget(event.target) || modalCount() > 0) {
@@ -190,6 +194,17 @@ export function TopBar({
               {queuedCount > 9 ? '9+' : queuedCount}
             </span>
           )}
+        </button>
+
+        <button
+          type="button"
+          className="top-bar__icon-btn"
+          aria-pressed={previewsVisible}
+          aria-label={previewToggleLabel}
+          title={withHotkey(previewsVisible ? t('hint.hidePreviews') : t('hint.showPreviews'), 'togglePreviews')}
+          onClick={toggle}
+        >
+          {previewsVisible ? <Eye size={20} /> : <EyeOff size={20} />}
         </button>
 
         <button
