@@ -51,6 +51,49 @@
   min-height: 0;
 }
 
+/* Maximized: focus on the clips — one toolbar row on top, nothing underneath. */
+.tune-compare--maximized .tune-compare__toolbar {
+  flex-wrap: nowrap;
+}
+
+.tune-compare--maximized .tune-compare__seek {
+  flex-basis: 80px;
+  min-width: 80px;
+}
+
+.tune-compare--maximized .tune-compare__hint,
+.tune-compare--maximized .tune-tile__caption {
+  display: none;
+}
+
+.tune-tile__label {
+  display: none;
+}
+
+.tune-compare--maximized .tune-tile__label {
+  position: absolute;
+  top: var(--space-1);
+  left: var(--space-1);
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  max-width: calc(100% - var(--space-2));
+  padding: 2px var(--space-2);
+  background: rgba(0, 0, 0, 0.55);
+  border-radius: var(--radius-sm);
+  color: #fff;
+  font-size: 12px;
+  line-height: 1.3;
+  pointer-events: none;
+}
+
+.tune-compare--maximized .tune-tile__label strong,
+.tune-compare--maximized .tune-tile__label span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .tune-compare__hint {
   margin: 0;
 }

@@ -533,12 +533,16 @@ export function FileTuneModal({ file, onClose, onStarted }: FileTuneModalProps) 
   const baseProfile = profiles.find((p) => p.id === profileId)
   const previewing = mode === 'preview' && previewJobId !== null
   // Esc follows the backdrop rule below: with encoded clips on screen only the buttons close.
+  // In the focused full-screen comparison it just goes back to the normal window.
   useEscapeClose(() => {
-    if (!previewing) {
+    if (maximized) {
+      toggleMaximized()
+    } else if (!previewing) {
       onClose()
     }
   })
-  const showSettings = !sweepJobId && (mode === 'full' || settingsOpen)
+  // The maximized comparison shows nothing but the player toolbar and the clips.
+  const showSettings = !sweepJobId && !maximized && (mode === 'full' || settingsOpen)
 
   return (
     // A stray drag that ends on the backdrop must not close a window with
@@ -555,10 +559,14 @@ export function FileTuneModal({ file, onClose, onStarted }: FileTuneModalProps) 
         aria-label={t('convertDialog.tuneFileTitle')}
         onClick={(event) => event.stopPropagation()}
       >
-        <h2 className="convert-dialog__title">
-          <SlidersHorizontal size={18} /> {t('convertDialog.tuneFileTitle')}
-        </h2>
-        <p className="convert-dialog__hint">{file.file_name}</p>
+        {!maximized && (
+          <>
+            <h2 className="convert-dialog__title">
+              <SlidersHorizontal size={18} /> {t('convertDialog.tuneFileTitle')}
+            </h2>
+            <p className="convert-dialog__hint">{file.file_name}</p>
+          </>
+        )}
 
         <div className="convert-dialog__panel">
           {!sweepJobId && !previewJobId && (
@@ -577,7 +585,7 @@ export function FileTuneModal({ file, onClose, onStarted }: FileTuneModalProps) 
             </div>
           )}
 
-          {mode === 'preview' && previewJobId && (
+          {mode === 'preview' && previewJobId && !maximized && (
             <div className="convert-dialog__actions tune-compare__settings-toggle">
               <button
                 type="button"
@@ -590,7 +598,7 @@ export function FileTuneModal({ file, onClose, onStarted }: FileTuneModalProps) 
             </div>
           )}
 
-          {(mode === 'full' || settingsOpen) && (
+          {!maximized && (mode === 'full' || settingsOpen) && (
           <label className="convert-dialog__label">
             {t('convertDialog.profile')}
             <select
@@ -850,12 +858,14 @@ export function FileTuneModal({ file, onClose, onStarted }: FileTuneModalProps) 
                 maximized={maximized}
                 onToggleMaximize={toggleMaximized}
               />
-              {previewActive && <p className="convert-dialog__hint">{t('tunePreview.encodingHint')}</p>}
-              <div className="convert-dialog__actions">
-                <button type="button" className="convert-dialog__button" onClick={onClose}>
-                  <X size={14} /> {t('tunePreview.closeAndDelete')}
-                </button>
-              </div>
+              {!maximized && previewActive && <p className="convert-dialog__hint">{t('tunePreview.encodingHint')}</p>}
+              {!maximized && (
+                <div className="convert-dialog__actions">
+                  <button type="button" className="convert-dialog__button" onClick={onClose}>
+                    <X size={14} /> {t('tunePreview.closeAndDelete')}
+                  </button>
+                </div>
+              )}
             </>
           )}
 

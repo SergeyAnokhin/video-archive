@@ -305,6 +305,11 @@
   max-width: none;
   max-height: none;
   border-radius: 0;
+  padding: var(--space-2);
+}
+
+.convert-dialog--maximized .convert-dialog__panel {
+  padding-top: 0;
 }
 
 .tune-compare__settings-toggle {

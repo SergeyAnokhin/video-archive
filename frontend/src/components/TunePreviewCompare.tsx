@@ -431,6 +431,11 @@ function TuneTile({
             onError={() => setPlaybackError(true)}
           />
         )}
+        {/* Replaces the caption under the clip while the comparison is maximized (CSS toggles which one shows). */}
+        <div className="tune-tile__label">
+          <strong>{tile.title}</strong>
+          {details.length > 0 && <span>{details.join(' · ')}</span>}
+        </div>
         {status && (
           <div className={`tune-tile__status${tile.state === 'failed' || playbackError ? ' tune-tile__status--error' : ''}`}>
             {status}
