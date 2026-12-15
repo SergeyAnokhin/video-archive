@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { cursorMoveForCode, fileIdsBetween, moveCursorIndex, type NavItem } from './selection'
+import { cursorMoveForCode, itemsBetween, moveCursorIndex, type NavItem } from './selection'
 
 const items: NavItem[] = [
   { key: 'dir:a', kind: 'dir', id: 'a' },
@@ -37,15 +37,15 @@ describe('moveCursorIndex', () => {
   })
 })
 
-describe('fileIdsBetween', () => {
-  it('returns the files in the range in either direction and skips folders', () => {
-    expect(fileIdsBetween(items, 'file:1', 'file:3')).toEqual(['1', '2', '3'])
-    expect(fileIdsBetween(items, 'file:3', 'file:1')).toEqual(['1', '2', '3'])
-    expect(fileIdsBetween(items, 'dir:a', 'file:2')).toEqual(['1', '2'])
+describe('itemsBetween', () => {
+  it('returns folders and files in the range, in either direction', () => {
+    expect(itemsBetween(items, 'file:1', 'file:3').map((item) => item.key)).toEqual(['file:1', 'file:2', 'file:3'])
+    expect(itemsBetween(items, 'file:3', 'file:1').map((item) => item.key)).toEqual(['file:1', 'file:2', 'file:3'])
+    expect(itemsBetween(items, 'dir:a', 'file:2').map((item) => item.key)).toEqual(['dir:a', 'file:1', 'file:2'])
   })
 
   it('is empty when an end is not in the grid', () => {
-    expect(fileIdsBetween(items, 'file:1', 'file:9')).toEqual([])
+    expect(itemsBetween(items, 'file:1', 'file:9')).toEqual([])
   })
 })
 

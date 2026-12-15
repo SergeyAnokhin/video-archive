@@ -11,11 +11,13 @@ interface ConvertDirectoryDialogProps {
   path: string
   /** Convert exactly these files (library multi-select) instead of the folder. */
   fileIds?: string[]
+  /** ...together with every video under these folders. */
+  directoryPaths?: string[]
   onClose: () => void
   onStarted: () => void
 }
 
-export function ConvertDirectoryDialog({ path, fileIds, onClose, onStarted }: ConvertDirectoryDialogProps) {
+export function ConvertDirectoryDialog({ path, fileIds, directoryPaths, onClose, onStarted }: ConvertDirectoryDialogProps) {
   const { t } = useTranslation()
   useEscapeClose(onClose)
   const { profiles } = useConversionProfiles()
@@ -25,18 +27,27 @@ export function ConvertDirectoryDialog({ path, fileIds, onClose, onStarted }: Co
   const [starting, setStarting] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
-  const title = fileIds
-    ? t('selection.convertTitle', { count: fileIds.length })
+  const picked = fileIds !== undefined || directoryPaths !== undefined
+  const fileCount = fileIds?.length ?? 0
+  const folderCount = directoryPaths?.length ?? 0
+  const title = picked
+    ? t('selection.convertTitle', { count: fileCount + folderCount })
     : t('convertDialog.directoryTitle')
 
   async function handleStart() {
     setStarting(true)
     setError(null)
     try {
-      await api(fileIds ? '/api/jobs/convert-files' : '/api/jobs/convert-directory', {
+      await api(picked ? '/api/jobs/convert-files' : '/api/jobs/convert-directory', {
         method: 'POST',
-        body: fileIds
-          ? { file_ids: fileIds, profile_id: profileId, mode, skip_processed: skipProcessed }
+        body: picked
+          ? {
+              file_ids: fileIds ?? [],
+              directory_paths: directoryPaths ?? [],
+              profile_id: profileId,
+              mode,
+              skip_processed: skipProcessed,
+            }
           : { path, profile_id: profileId, mode, skip_processed: skipProcessed },
       })
       onStarted()
@@ -59,8 +70,8 @@ export function ConvertDirectoryDialog({ path, fileIds, onClose, onStarted }: Co
       >
         <h2 className="convert-dialog__title">{title}</h2>
         <p className="convert-dialog__hint">
-          {fileIds
-            ? t('selection.convertScope', { count: fileIds.length })
+          {picked
+            ? t('selection.convertScope', { files: fileCount, folders: folderCount })
             : t('convertDialog.scopePath', { path: path || t('library.root') })}
         </p>
 

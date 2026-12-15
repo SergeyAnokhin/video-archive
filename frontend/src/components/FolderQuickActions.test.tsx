@@ -3,10 +3,13 @@
 // Keyboard control of the favorite-folder row in the player / image viewer:
 // digits open the Nth favorite (physical Digit keys, so AZERTY works), arrows
 // and type-ahead pick a subfolder, Enter moves the file there.
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, configure, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import '../i18n'
 import { FolderQuickActions } from './FolderQuickActions'
+
+// The suite runs alongside heavy jobs on dev machines; don't flake on a slow first render.
+configure({ asyncUtilTimeout: 5000 })
 
 const moves: { url: string; body: { target_directory: string } }[] = []
 

@@ -9,26 +9,35 @@ interface TagDirectoryDialogProps {
   path: string
   /** Tag exactly these files (library multi-select) instead of the folder. */
   fileIds?: string[]
+  /** ...together with every file under these folders. */
+  directoryPaths?: string[]
   onClose: () => void
   onStarted: () => void
 }
 
-export function TagDirectoryDialog({ path, fileIds, onClose, onStarted }: TagDirectoryDialogProps) {
+export function TagDirectoryDialog({ path, fileIds, directoryPaths, onClose, onStarted }: TagDirectoryDialogProps) {
   const { t } = useTranslation()
   useEscapeClose(onClose)
   const [skipProcessed, setSkipProcessed] = useState(true)
   const [starting, setStarting] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
-  const title = fileIds ? t('selection.aiTagTitle', { count: fileIds.length }) : t('tagDialog.directoryTitle')
+  const picked = fileIds !== undefined || directoryPaths !== undefined
+  const fileCount = fileIds?.length ?? 0
+  const folderCount = directoryPaths?.length ?? 0
+  const title = picked
+    ? t('selection.aiTagTitle', { count: fileCount + folderCount })
+    : t('tagDialog.directoryTitle')
 
   async function handleStart() {
     setStarting(true)
     setError(null)
     try {
-      await api(fileIds ? '/api/jobs/tag-files' : '/api/jobs/tag-directory', {
+      await api(picked ? '/api/jobs/tag-files' : '/api/jobs/tag-directory', {
         method: 'POST',
-        body: fileIds ? { file_ids: fileIds, skip_processed: skipProcessed } : { path, skip_processed: skipProcessed },
+        body: picked
+          ? { file_ids: fileIds ?? [], directory_paths: directoryPaths ?? [], skip_processed: skipProcessed }
+          : { path, skip_processed: skipProcessed },
       })
       onStarted()
       onClose()
@@ -50,8 +59,8 @@ export function TagDirectoryDialog({ path, fileIds, onClose, onStarted }: TagDir
       >
         <h2 className="convert-dialog__title">{title}</h2>
         <p className="convert-dialog__hint">
-          {fileIds
-            ? t('selection.aiTagScope', { count: fileIds.length })
+          {picked
+            ? t('selection.aiTagScope', { files: fileCount, folders: folderCount })
             : t('convertDialog.scopePath', { path: path || t('library.root') })}
         </p>
 

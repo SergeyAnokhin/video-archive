@@ -399,7 +399,9 @@ def list_results(engine) -> dict:
         },
         "pairs": [
             {
-                "similarity": 100 if row.exact else similarity_percent(row.distance),
+                # 100% is reserved for byte-level copies; a near-identical
+                # re-encode must not read as "exact".
+                "similarity": 100 if row.exact else min(99, similarity_percent(row.distance)),
                 "exact": bool(row.exact),
                 "a": _side(row, "a", favorites),
                 "b": _side(row, "b", favorites),

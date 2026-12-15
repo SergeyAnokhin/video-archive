@@ -13,7 +13,7 @@ import json
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Query
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import text
 
 from app import (
@@ -381,8 +381,20 @@ class ConvertFileRequest(BaseModel):
     variants: list[VariantOverride] | None = None
 
 
-class ConvertFilesRequest(BaseModel):
-    file_ids: list[str] = Field(min_length=1, max_length=5000)
+class _SelectionScope(BaseModel):
+    """The library selection a group job runs over: files and/or whole folders."""
+
+    file_ids: list[str] = Field(default_factory=list, max_length=5000)
+    directory_paths: list[str] = Field(default_factory=list, max_length=500)
+
+    @model_validator(mode="after")
+    def _not_empty(self):
+        if not self.file_ids and not self.directory_paths:
+            raise ValueError("Select at least one file or folder.")
+        return self
+
+
+class ConvertFilesRequest(_SelectionScope):
     profile_id: str
     mode: Literal["production", "test"] = "production"
     skip_processed: bool = True
@@ -391,6 +403,8 @@ class ConvertFilesRequest(BaseModel):
 def _existing_file_ids(engine, file_ids: list[str]) -> list[str]:
     """The ids that exist in the library, in the order given, without repeats."""
     unique = list(dict.fromkeys(file_ids))
+    if not unique:
+        return []
     with engine.connect() as conn:
         found = {
             row.id
@@ -402,21 +416,33 @@ def _existing_file_ids(engine, file_ids: list[str]) -> list[str]:
     return [file_id for file_id in unique if file_id in found]
 
 
+def _resolve_selection(engine, body: _SelectionScope) -> tuple[list[str], list[str]]:
+    """The selection's existing file ids and its cleaned folder paths (no
+    leading/trailing slash, no `..`, no root); 404 when nothing usable is left."""
+    file_ids = _existing_file_ids(engine, body.file_ids)
+    directory_paths = []
+    for raw in body.directory_paths:
+        path = raw.strip().strip("/")
+        if path and ".." not in path.split("/") and path not in directory_paths:
+            directory_paths.append(path)
+    if not file_ids and not directory_paths:
+        raise HTTPException(
+            status_code=404,
+            detail={"error": {"code": "file_not_found", "message": "None of the selected files or folders exist."}},
+        )
+    return file_ids, directory_paths
+
+
 @router.post("/jobs/convert-files")
 def convert_files(body: ConvertFilesRequest):
-    """One convert job over the files picked in the library (video files
-    only are processed -- images in the selection are ignored by the job)."""
+    """One convert job over the files and folders picked in the library (video
+    files only are processed -- images in the selection are ignored)."""
     engine = get_engine()
     if conversion_profiles.get_profile(engine, body.profile_id) is None:
         raise _profile_not_found_error(body.profile_id)
     with engine.connect() as conn:
         get_active_source_or_404(conn)
-    file_ids = _existing_file_ids(engine, body.file_ids)
-    if not file_ids:
-        raise HTTPException(
-            status_code=404,
-            detail={"error": {"code": "file_not_found", "message": "None of the selected files exist."}},
-        )
+    file_ids, directory_paths = _resolve_selection(engine, body)
 
     return service.create_job(
         engine,
@@ -425,6 +451,7 @@ def convert_files(body: ConvertFilesRequest):
         scope_ref=None,
         parameters={
             "file_ids": file_ids,
+            "directory_paths": directory_paths,
             "profile_id": body.profile_id,
             "mode": body.mode,
             "skip_processed": body.skip_processed,
@@ -692,32 +719,26 @@ def tag_directory(body: TagDirectoryRequest):
     )
 
 
-class TagFilesRequest(BaseModel):
-    file_ids: list[str] = Field(min_length=1, max_length=5000)
+class TagFilesRequest(_SelectionScope):
     skip_processed: bool = True
 
 
 @router.post("/jobs/tag-files")
 def tag_files(body: TagFilesRequest):
-    """One AI-tagging job over the files picked in the library."""
+    """One AI-tagging job over the files and folders picked in the library."""
     engine = get_engine()
     _require_enabled_provider(engine)
     _require_tag_vocabulary(engine)
     with engine.connect() as conn:
         get_active_source_or_404(conn)
-    file_ids = _existing_file_ids(engine, body.file_ids)
-    if not file_ids:
-        raise HTTPException(
-            status_code=404,
-            detail={"error": {"code": "file_not_found", "message": "None of the selected files exist."}},
-        )
+    file_ids, directory_paths = _resolve_selection(engine, body)
 
     return service.create_job(
         engine,
         job_type="tag",
         scope_type="files",
         scope_ref=None,
-        parameters={"file_ids": file_ids, "skip_processed": body.skip_processed},
+        parameters={"file_ids": file_ids, "directory_paths": directory_paths, "skip_processed": body.skip_processed},
     )
 
 

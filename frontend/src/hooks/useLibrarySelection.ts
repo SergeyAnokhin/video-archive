@@ -1,24 +1,28 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { fileIdsBetween, moveCursorIndex, type CursorMove, type NavItem } from '../utils/selection'
+import { itemsBetween, moveCursorIndex, type CursorMove, type NavItem } from '../utils/selection'
 
 /**
  * Cursor + multi-select state of the library grid (Total Commander style):
- * the cursor walks every card, selection holds file ids only. Plain cursor
- * moves keep the selection; Shift+move or Shift+click selects the range from
- * the anchor; Space / Ctrl+click toggle one file.
+ * the cursor walks every card; the selection holds file ids and folder paths.
+ * Plain cursor moves keep the selection; Shift+move or Shift+click selects the
+ * range from the anchor; Space / Ctrl+click toggle one card.
  */
 export function useLibrarySelection(items: NavItem[]) {
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set())
+  const [selectedDirs, setSelectedDirs] = useState<ReadonlySet<string>>(new Set())
   const [cursorKey, setCursorKey] = useState<string | null>(null)
   const anchorKeyRef = useRef<string | null>(null)
 
-  // The listing reloads (move, delete, refresh): forget what is gone.
+  // The listing reloads (move, delete, refresh, another folder): forget what is gone.
   useEffect(() => {
-    const present = new Set(items.filter((item) => item.kind === 'file').map((item) => item.id))
-    setSelected((current) => {
+    const files = new Set(items.filter((item) => item.kind === 'file').map((item) => item.id))
+    const dirs = new Set(items.filter((item) => item.kind === 'dir').map((item) => item.id))
+    const prune = (current: ReadonlySet<string>, present: Set<string>) => {
       const kept = [...current].filter((id) => present.has(id))
       return kept.length === current.size ? current : new Set(kept)
-    })
+    }
+    setSelected((current) => prune(current, files))
+    setSelectedDirs((current) => prune(current, dirs))
     setCursorKey((current) => (current && items.some((item) => item.key === current) ? current : null))
   }, [items])
 
@@ -26,28 +30,58 @@ export function useLibrarySelection(items: NavItem[]) {
     () => items.filter((item) => item.kind === 'file' && selected.has(item.id)).map((item) => item.id),
     [items, selected],
   )
+  const selectedDirPaths = useMemo(
+    () => items.filter((item) => item.kind === 'dir' && selectedDirs.has(item.id)).map((item) => item.id),
+    [items, selectedDirs],
+  )
 
-  const toggleFile = useCallback((fileId: string) => {
-    const key = `file:${fileId}`
-    anchorKeyRef.current = key
-    setCursorKey(key)
-    setSelected((current) => {
+  const applyRange = useCallback(
+    (from: string, to: string) => {
+      const range = itemsBetween(items, from, to)
+      setSelected(new Set(range.filter((item) => item.kind === 'file').map((item) => item.id)))
+      setSelectedDirs(new Set(range.filter((item) => item.kind === 'dir').map((item) => item.id)))
+    },
+    [items],
+  )
+
+  const toggleIn = useCallback((setter: typeof setSelected, id: string) => {
+    setter((current) => {
       const next = new Set(current)
-      if (!next.delete(fileId)) {
-        next.add(fileId)
+      if (!next.delete(id)) {
+        next.add(id)
       }
       return next
     })
   }, [])
+
+  const toggleFile = useCallback(
+    (fileId: string) => {
+      const key = `file:${fileId}`
+      anchorKeyRef.current = key
+      setCursorKey(key)
+      toggleIn(setSelected, fileId)
+    },
+    [toggleIn],
+  )
+
+  const toggleDir = useCallback(
+    (path: string) => {
+      const key = `dir:${path}`
+      anchorKeyRef.current = key
+      setCursorKey(key)
+      toggleIn(setSelectedDirs, path)
+    },
+    [toggleIn],
+  )
 
   const selectRangeTo = useCallback(
     (key: string) => {
       const anchor = anchorKeyRef.current ?? cursorKey ?? key
       anchorKeyRef.current = anchor
       setCursorKey(key)
-      setSelected(new Set(fileIdsBetween(items, anchor, key)))
+      applyRange(anchor, key)
     },
-    [items, cursorKey],
+    [applyRange, cursorKey],
   )
 
   const moveCursor = useCallback(
@@ -61,32 +95,52 @@ export function useLibrarySelection(items: NavItem[]) {
       if (extend) {
         const anchor = anchorKeyRef.current ?? cursorKey ?? key
         anchorKeyRef.current = anchor
-        setSelected(new Set(fileIdsBetween(items, anchor, key)))
+        applyRange(anchor, key)
       } else {
         anchorKeyRef.current = key
       }
       setCursorKey(key)
     },
-    [items, cursorKey],
+    [items, cursorKey, applyRange],
   )
 
   const toggleCursor = useCallback(() => {
     const item = items.find((candidate) => candidate.key === cursorKey)
     if (item?.kind === 'file') {
       toggleFile(item.id)
+    } else if (item?.kind === 'dir') {
+      toggleDir(item.id)
     }
-  }, [items, cursorKey, toggleFile])
+  }, [items, cursorKey, toggleFile, toggleDir])
 
   const selectAll = useCallback(() => {
     setSelected(new Set(items.filter((item) => item.kind === 'file').map((item) => item.id)))
+    setSelectedDirs(new Set(items.filter((item) => item.kind === 'dir').map((item) => item.id)))
   }, [items])
 
-  const clear = useCallback(() => setSelected(new Set()), [])
+  const clear = useCallback(() => {
+    setSelected(new Set())
+    setSelectedDirs(new Set())
+  }, [])
 
   const setCursor = useCallback((key: string) => {
     anchorKeyRef.current = key
     setCursorKey(key)
   }, [])
 
-  return { selected, selectedFileIds, cursorKey, toggleFile, selectRangeTo, moveCursor, toggleCursor, selectAll, clear, setCursor }
+  return {
+    selected,
+    selectedDirs,
+    selectedFileIds,
+    selectedDirPaths,
+    cursorKey,
+    toggleFile,
+    toggleDir,
+    selectRangeTo,
+    moveCursor,
+    toggleCursor,
+    selectAll,
+    clear,
+    setCursor,
+  }
 }

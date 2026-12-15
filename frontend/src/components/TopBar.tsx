@@ -94,7 +94,9 @@ export function TopBar({
           activeJob.scope_ref ??
           (activeJob.scope_type === 'files'
             ? t('jobs.scopeSelectedFiles', {
-                count: Array.isArray(activeJob.parameters.file_ids) ? activeJob.parameters.file_ids.length : 0,
+                count:
+                  (Array.isArray(activeJob.parameters.file_ids) ? activeJob.parameters.file_ids.length : 0) +
+                  (Array.isArray(activeJob.parameters.directory_paths) ? activeJob.parameters.directory_paths.length : 0),
               })
             : t('jobs.scopeWholeSource')),
       })

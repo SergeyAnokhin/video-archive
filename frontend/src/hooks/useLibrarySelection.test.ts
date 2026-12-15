@@ -47,23 +47,35 @@ describe('useLibrarySelection', () => {
     expect(result.current.selectedFileIds).toEqual(['2', '3', '4'])
   })
 
-  it('Space toggles only a file under the cursor, never a folder', () => {
+  it('Space toggles whatever card is under the cursor, folder or file', () => {
     const { result } = setup()
     act(() => result.current.moveCursor('home', 3, false))
     expect(result.current.cursorKey).toBe('dir:a')
     act(() => result.current.toggleCursor())
+    expect(result.current.selectedDirPaths).toEqual(['a'])
     expect(result.current.selectedFileIds).toEqual([])
     act(() => result.current.moveCursor('right', 3, false))
     act(() => result.current.toggleCursor())
     expect(result.current.selectedFileIds).toEqual(['1'])
+    expect(result.current.selectedDirPaths).toEqual(['a'])
   })
 
-  it('selectAll picks every file but no folder; clear empties it', () => {
+  it('a Shift range across the folder/file border selects both kinds', () => {
+    const { result } = setup()
+    act(() => result.current.toggleDir('a'))
+    act(() => result.current.selectRangeTo('file:2'))
+    expect(result.current.selectedDirPaths).toEqual(['a'])
+    expect(result.current.selectedFileIds).toEqual(['1', '2'])
+  })
+
+  it('selectAll picks every folder and file; clear empties both', () => {
     const { result } = setup()
     act(() => result.current.selectAll())
     expect(result.current.selectedFileIds).toEqual(['1', '2', '3', '4'])
+    expect(result.current.selectedDirPaths).toEqual(['a'])
     act(() => result.current.clear())
     expect(result.current.selectedFileIds).toEqual([])
+    expect(result.current.selectedDirPaths).toEqual([])
   })
 
   it('forgets files that disappeared after a reload', () => {

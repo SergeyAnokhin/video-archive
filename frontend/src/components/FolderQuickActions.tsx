@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { ChevronDown, ChevronUp, Folder, History } from 'lucide-react'
 import { api, tryApi } from '../api/client'
 import { useEscapeClose } from '../hooks/useEscapeClose'
+import { useExclusiveMenu } from '../hooks/useExclusiveMenu'
 import { useMenuKeys } from '../hooks/useMenuKeys'
 import type { DirectoryEntry, FavoriteDirectory } from '../types/api'
 import { isTypingTarget, modalCount } from '../utils/hotkeys'
@@ -46,6 +47,7 @@ export function FolderQuickActions({ fileId, onMoved, placement = 'down', keyboa
   const [conflict, setConflict] = useState<{ path: string; conflict: MoveConflict } | null>(null)
   const containerRef = useRef<HTMLDivElement | null>(null)
   const history = getRecentFolders()
+  useExclusiveMenu('folders', openMenu !== null, () => setOpenMenu(null), fileId)
 
   useEffect(() => {
     let cancelled = false

@@ -1121,3 +1121,28 @@ def test_files_scope_converts_only_the_listed_files(engine, source):
     items = service.get_job_items(engine, job["id"])
     assert sorted(item["item_key"] for item in items) == ["clips/a.mp4", "other/c.mp4"]
     assert _file_row(engine, "clips/b.mp4").converted_at is None
+
+
+def test_files_scope_with_a_folder_converts_everything_under_it(engine, source):
+    make_video(source["root"] / "a.mp4", size="480x360", duration=1.0)
+    make_video(source["root"] / "clips" / "b.mp4", size="480x360", duration=1.0)
+    make_video(source["root"] / "clips" / "deep" / "c.mp4", size="480x360", duration=1.0)
+    make_video(source["root"] / "clips_other" / "d.mp4", size="480x360", duration=1.0)
+    scan_source(engine, source["id"], source["root"])
+    profile = _make_profile(engine)
+
+    job = _run_job(
+        engine, "files", None,
+        {
+            "file_ids": [_file_row(engine, "a.mp4").id],
+            "directory_paths": ["clips"],
+            "profile_id": profile["id"],
+            "mode": "production",
+            "skip_processed": True,
+        },
+    )
+
+    assert job["status"] == "completed"
+    items = service.get_job_items(engine, job["id"])
+    # "clips_other" shares a name prefix with "clips" but is not under it.
+    assert sorted(item["item_key"] for item in items) == ["a.mp4", "clips/b.mp4", "clips/deep/c.mp4"]

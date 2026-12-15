@@ -5,11 +5,12 @@ import './LibraryView.css'
 import './ConvertDialog.css'
 
 interface SelectionBarProps {
-  count: number
+  fileCount: number
+  folderCount: number
   busy: boolean
   /** Progress or result of the last group action. */
   status: { text: string; error?: boolean } | null
-  /** Some selected file is a video, so converting makes sense. */
+  /** Some selected file is a video or a folder is selected, so converting makes sense. */
   canConvert: boolean
   onTags: () => void
   onAiTags: () => void
@@ -21,7 +22,8 @@ interface SelectionBarProps {
 
 /** Group actions for the files selected in the library grid. */
 export function SelectionBar({
-  count,
+  fileCount,
+  folderCount,
   busy,
   status,
   canConvert,
@@ -35,16 +37,22 @@ export function SelectionBar({
   const { t } = useTranslation()
   return (
     <div className="selection-bar" role="toolbar" aria-label={t('selection.toolbar')}>
-      <span className="selection-bar__count">{t('selection.count', { count })}</span>
-      <button
-        type="button"
-        className="convert-dialog__button"
-        title={withHotkey(t('hint.selectionTags'), 'tags')}
-        disabled={busy}
-        onClick={onTags}
-      >
-        <Tags size={14} /> {t('selection.tags')}
-      </button>
+      <span className="selection-bar__count">
+        {folderCount > 0
+          ? t('selection.countMixed', { files: fileCount, folders: folderCount })
+          : t('selection.count', { count: fileCount })}
+      </span>
+      {fileCount > 0 && (
+        <button
+          type="button"
+          className="convert-dialog__button"
+          title={withHotkey(t('hint.selectionTags'), 'tags')}
+          disabled={busy}
+          onClick={onTags}
+        >
+          <Tags size={14} /> {t('selection.tags')}
+        </button>
+      )}
       <button
         type="button"
         className="convert-dialog__button"
@@ -65,15 +73,17 @@ export function SelectionBar({
           <Wand2 size={14} /> {t('selection.convert')}
         </button>
       )}
-      <button
-        type="button"
-        className="convert-dialog__button"
-        title={withHotkey(t('hint.selectionMove'), 'move')}
-        disabled={busy}
-        onClick={onMove}
-      >
-        <FolderInput size={14} /> {t('selection.move')}
-      </button>
+      {fileCount > 0 && (
+        <button
+          type="button"
+          className="convert-dialog__button"
+          title={withHotkey(t('hint.selectionMove'), 'move')}
+          disabled={busy}
+          onClick={onMove}
+        >
+          <FolderInput size={14} /> {t('selection.move')}
+        </button>
+      )}
       <button
         type="button"
         className="convert-dialog__button"

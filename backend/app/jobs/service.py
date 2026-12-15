@@ -470,6 +470,26 @@ def log_event(
 # --- jobs -----------------------------------------------------------------
 
 
+def files_scope_clause(params: dict) -> tuple[str, dict]:
+    """SQL condition (and its bind values) selecting the files of a
+    `scope_type='files'` job: the listed `file_ids` plus everything under the
+    listed `directory_paths`. The prefix test uses `substr`, not LIKE, so a
+    folder name containing `%` or `_` cannot widen the match."""
+    parts: list[str] = []
+    binds: dict = {}
+    file_ids = params.get("file_ids") or []
+    if file_ids:
+        parts.append("id IN (" + ", ".join(f":f{i}" for i in range(len(file_ids))) + ")")
+        binds.update({f"f{i}": file_id for i, file_id in enumerate(file_ids)})
+    for i, path in enumerate(params.get("directory_paths") or []):
+        prefix = f"{path}/"
+        parts.append(f"substr(relative_path, 1, {len(prefix)}) = :d{i}")
+        binds[f"d{i}"] = prefix
+    if not parts:
+        return "0", {}
+    return "(" + " OR ".join(parts) + ")", binds
+
+
 def create_job(engine, job_type: str, scope_type: str, scope_ref: str | None, parameters: dict) -> dict:
     job_id = str(uuid.uuid4())
     now = _now()

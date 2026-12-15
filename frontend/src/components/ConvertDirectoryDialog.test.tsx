@@ -43,7 +43,13 @@ describe('group job dialogs', () => {
     await waitFor(() => expect(onStarted).toHaveBeenCalled())
     expect(calls).toHaveLength(1)
     expect(calls[0].url).toBe('/api/jobs/convert-files')
-    expect(calls[0].body).toEqual({ file_ids: ['a', 'b'], profile_id: 'p1', mode: 'production', skip_processed: true })
+    expect(calls[0].body).toEqual({
+      file_ids: ['a', 'b'],
+      directory_paths: [],
+      profile_id: 'p1',
+      mode: 'production',
+      skip_processed: true,
+    })
   })
 
   it('tag posts the picked file ids to tag-files', async () => {
@@ -52,7 +58,16 @@ describe('group job dialogs', () => {
     fireEvent.click(screen.getByRole('button', { name: /Start|Начать/ }))
     await waitFor(() => expect(onStarted).toHaveBeenCalled())
     expect(calls[0].url).toBe('/api/jobs/tag-files')
-    expect(calls[0].body).toEqual({ file_ids: ['a'], skip_processed: true })
+    expect(calls[0].body).toEqual({ file_ids: ['a'], directory_paths: [], skip_processed: true })
+  })
+
+  it('selected folders go along as directory_paths, even with no files picked', async () => {
+    const onStarted = vi.fn()
+    render(<TagDirectoryDialog path="" fileIds={[]} directoryPaths={['clips', 'old']} onClose={vi.fn()} onStarted={onStarted} />)
+    fireEvent.click(screen.getByRole('button', { name: /Start|Начать/ }))
+    await waitFor(() => expect(onStarted).toHaveBeenCalled())
+    expect(calls[0].url).toBe('/api/jobs/tag-files')
+    expect(calls[0].body).toEqual({ file_ids: [], directory_paths: ['clips', 'old'], skip_processed: true })
   })
 
   it('without fileIds a folder job is still started', async () => {

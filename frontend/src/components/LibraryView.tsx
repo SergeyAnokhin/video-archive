@@ -412,6 +412,8 @@ export function LibraryView({ path, onNavigate, activeSearch, onSearch, onClearS
       ]
   const selection = useLibrarySelection(navItems)
   const selectedFiles = visibleFiles.filter((file) => selection.selected.has(file.id))
+  const hasSelection = selection.selectedFileIds.length + selection.selectedDirPaths.length > 0
+  const canBulkConvert = selection.selectedDirPaths.length > 0 || selectedFiles.some((file) => file.is_video_supported)
 
   const playingIndex = playingFile ? visibleFiles.findIndex((f) => f.id === playingFile.id) : -1
   const infoIndex = infoFile ? visibleFiles.findIndex((f) => f.id === infoFile.id) : -1
@@ -651,15 +653,21 @@ export function LibraryView({ path, onNavigate, activeSearch, onSearch, onClearS
 
   async function handleDeleteSelected() {
     const ids = selection.selectedFileIds
-    if (ids.length === 0 || bulkBusy) {
+    const dirs = selection.selectedDirPaths
+    const total = ids.length + dirs.length
+    if (total === 0 || bulkBusy) {
       return
     }
     setBulkBusy(true)
     let deleted = 0
     let failed = 0
-    for (const [index, id] of ids.entries()) {
-      setBulkStatus({ text: t('selection.deleting', { done: index, total: ids.length }) })
-      if ((await tryApi(`/api/files/${id}`, { method: 'DELETE' })) !== null) {
+    const targets = [
+      ...ids.map((id) => `/api/files/${id}`),
+      ...dirs.map((dirPath) => `/api/directories?${new URLSearchParams({ path: dirPath }).toString()}`),
+    ]
+    for (const [index, url] of targets.entries()) {
+      setBulkStatus({ text: t('selection.deleting', { done: index, total }) })
+      if ((await tryApi(url, { method: 'DELETE' })) !== null) {
         deleted += 1
       } else {
         failed += 1
@@ -805,10 +813,10 @@ export function LibraryView({ path, onNavigate, activeSearch, onSearch, onClearS
       } else if (matchesHotkey(event, 'selectAll') && navItems.length > 0) {
         event.preventDefault()
         selection.selectAll()
-      } else if (matchesHotkey(event, 'close') && selection.selectedFileIds.length > 0) {
+      } else if (matchesHotkey(event, 'close') && hasSelection) {
         selection.clear()
       } else if (matchesHotkey(event, 'delete')) {
-        if (selection.selectedFileIds.length > 0) {
+        if (hasSelection) {
           event.preventDefault()
           void handleDeleteSelected()
         } else if (selection.cursorKey?.startsWith('file:')) {
@@ -824,14 +832,10 @@ export function LibraryView({ path, onNavigate, activeSearch, onSearch, onClearS
       } else if (selection.selectedFileIds.length > 0 && matchesHotkey(event, 'tags')) {
         event.preventDefault()
         setBulkTagsOpen(true)
-      } else if (selection.selectedFileIds.length > 0 && matchesHotkey(event, 'aiTags')) {
+      } else if (hasSelection && matchesHotkey(event, 'aiTags')) {
         event.preventDefault()
         setBulkAiTagOpen(true)
-      } else if (
-        selection.selectedFileIds.length > 0 &&
-        matchesHotkey(event, 'convertFile') &&
-        selectedFiles.some((file) => file.is_video_supported)
-      ) {
+      } else if (hasSelection && matchesHotkey(event, 'convertFile') && canBulkConvert) {
         event.preventDefault()
         setBulkConvertOpen(true)
       }
@@ -1144,12 +1148,13 @@ export function LibraryView({ path, onNavigate, activeSearch, onSearch, onClearS
               <p className="library-view__message">{t('library.quickFilterNoMatches')}</p>
             )}
 
-          {selection.selectedFileIds.length > 0 && (
+          {hasSelection && (
             <SelectionBar
-              count={selection.selectedFileIds.length}
+              fileCount={selection.selectedFileIds.length}
+              folderCount={selection.selectedDirPaths.length}
               busy={bulkBusy}
               status={bulkStatus}
-              canConvert={selectedFiles.some((file) => file.is_video_supported)}
+              canConvert={canBulkConvert}
               onTags={() => setBulkTagsOpen(true)}
               onAiTags={() => setBulkAiTagOpen(true)}
               onConvert={() => setBulkConvertOpen(true)}
@@ -1165,6 +1170,10 @@ export function LibraryView({ path, onNavigate, activeSearch, onSearch, onClearS
                 <FolderCard
                   key={dir.path}
                   cursor={selection.cursorKey === `dir:${dir.path}`}
+                  selected={selection.selectedDirs.has(dir.path)}
+                  selectionActive={hasSelection}
+                  onToggleSelect={() => selection.toggleDir(dir.path)}
+                  onSelectRange={() => selection.selectRangeTo(`dir:${dir.path}`)}
                   dir={dir}
                   onOpen={() => onNavigate(dir.path)}
                   onToggleFavorite={() => void handleToggleFavoriteFolder(dir.path, !dir.is_favorite)}
@@ -1176,7 +1185,7 @@ export function LibraryView({ path, onNavigate, activeSearch, onSearch, onClearS
                   key={file.id}
                   file={file}
                   selected={selection.selected.has(file.id)}
-                  selectionActive={selection.selectedFileIds.length > 0}
+                  selectionActive={hasSelection}
                   cursor={selection.cursorKey === `file:${file.id}`}
                   onToggleSelect={() => selection.toggleFile(file.id)}
                   onSelectRange={() => selection.selectRangeTo(`file:${file.id}`)}
@@ -1205,6 +1214,7 @@ export function LibraryView({ path, onNavigate, activeSearch, onSearch, onClearS
         <ConvertDirectoryDialog
           path={path}
           fileIds={selectedFiles.filter((file) => file.is_video_supported).map((file) => file.id)}
+          directoryPaths={selection.selectedDirPaths}
           onClose={() => setBulkConvertOpen(false)}
           onStarted={refreshJobs}
         />
@@ -1214,6 +1224,7 @@ export function LibraryView({ path, onNavigate, activeSearch, onSearch, onClearS
         <TagDirectoryDialog
           path={path}
           fileIds={selection.selectedFileIds}
+          directoryPaths={selection.selectedDirPaths}
           onClose={() => setBulkAiTagOpen(false)}
           onStarted={refreshJobs}
         />

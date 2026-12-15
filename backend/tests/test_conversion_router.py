@@ -194,3 +194,24 @@ def test_convert_files_creates_one_files_scope_job(tmp_path, monkeypatch):
         assert job["scope_ref"] is None
         assert job["parameters"]["file_ids"] == [file_id]  # de-duplicated, unknown dropped
         assert job["parameters"]["mode"] == "test"
+
+
+def test_convert_files_accepts_folders_alone_and_rejects_an_empty_selection(tmp_path, monkeypatch):
+    monkeypatch.setattr(db_module, "DATABASE_PATH", tmp_path / "test.db")
+    monkeypatch.setattr(db_module, "_engine", None)
+
+    with TestClient(app) as client:
+        engine = db_module.get_engine()
+        _insert_source_and_folder(engine, tmp_path / "source")
+        profile_id = client.post("/api/conversion-profiles", json={"name": "P"}).json()["id"]
+
+        r = client.post(
+            "/api/jobs/convert-files",
+            json={"directory_paths": ["/clips/", "../evil", "clips"], "profile_id": profile_id},
+        )
+        assert r.status_code == 200
+        assert r.json()["parameters"]["directory_paths"] == ["clips"]
+        assert r.json()["parameters"]["file_ids"] == []
+
+        r = client.post("/api/jobs/convert-files", json={"profile_id": profile_id})
+        assert r.status_code == 422

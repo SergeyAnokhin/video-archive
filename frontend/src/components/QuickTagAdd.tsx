@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { Bot, Loader2, Tag as TagIcon, X } from 'lucide-react'
 import { getRecentTags, recordRecentTag } from '../utils/recentTags'
 import { buildTagSuggestions } from '../utils/tagSuggestions'
+import { useExclusiveMenu } from '../hooks/useExclusiveMenu'
 import { hasPrimaryKeyboard, withHotkey } from '../utils/hotkeys'
 import { api } from '../api/client'
 import { useFileTags } from '../hooks/useFileTags'
@@ -48,6 +49,15 @@ export function QuickTagAdd({ fileId, onTagAdded, open: controlledOpen, onOpenCh
     onOpenChange?.(next)
   }
   const [value, setValue] = useState('')
+  useExclusiveMenu(
+    'quick-tag',
+    open,
+    () => {
+      setOpen(false)
+      setValue('')
+    },
+    fileId,
+  )
   const [suggestions, setSuggestions] = useState<Tag[]>([])
   const [adding, setAdding] = useState(false)
   const [error, setError] = useState<string | null>(null)

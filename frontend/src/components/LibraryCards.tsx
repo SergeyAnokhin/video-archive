@@ -32,6 +32,10 @@ export function FolderCard({
   onToggleFavorite,
   onDelete,
   cursor = false,
+  selected = false,
+  selectionActive = false,
+  onToggleSelect,
+  onSelectRange,
 }: {
   dir: DirectoryEntry
   onOpen: () => void
@@ -39,6 +43,11 @@ export function FolderCard({
   onDelete: () => void
   /** The keyboard cursor sits on this card. */
   cursor?: boolean
+  /** Multi-select (library grid only), same behaviour as on file cards. */
+  selected?: boolean
+  selectionActive?: boolean
+  onToggleSelect?: () => void
+  onSelectRange?: () => void
 }) {
   const { t } = useTranslation()
   const status = dir.status
@@ -50,11 +59,20 @@ export function FolderCard({
 
   return (
     <div
-      className={`library-card library-card--folder${cursor ? ' library-card--cursor' : ''}`}
+      className={`library-card library-card--folder${selected ? ' library-card--selected' : ''}${cursor ? ' library-card--cursor' : ''}`}
       data-nav-key={`dir:${dir.path}`}
       role="button"
       tabIndex={0}
-      onClick={onOpen}
+      onClick={(event) => {
+        // Ctrl+click toggles, Shift+click selects a range; a plain click opens.
+        if (onToggleSelect && (event.ctrlKey || event.metaKey)) {
+          onToggleSelect()
+        } else if (onSelectRange && event.shiftKey) {
+          onSelectRange()
+        } else {
+          onOpen()
+        }
+      }}
       onKeyDown={(event) => {
         if (event.key === 'Enter' || event.key === ' ') {
           event.preventDefault()
@@ -76,6 +94,22 @@ export function FolderCard({
             <Folder size={28} />
           )}
         </div>
+        {onToggleSelect && (
+          <button
+            type="button"
+            className={`library-card__select-btn library-card__select-btn--folder${selected ? ' library-card__select-btn--on' : ''}${selectionActive ? ' library-card__select-btn--visible' : ''}`}
+            role="checkbox"
+            aria-checked={selected}
+            aria-label={t('selection.selectFolder')}
+            title={withHotkey(t('hint.selectFolder'), 'selectToggle')}
+            onClick={(event) => {
+              event.stopPropagation()
+              onToggleSelect()
+            }}
+          >
+            {selected && <Check size={14} />}
+          </button>
+        )}
         <button
           type="button"
           className={`library-card__favorite-btn ${dir.is_favorite ? 'library-card__favorite-btn--active' : ''}`}

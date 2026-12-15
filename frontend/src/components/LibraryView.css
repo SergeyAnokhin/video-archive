@@ -678,6 +678,12 @@
   opacity: 1;
 }
 
+.library-card__select-btn--folder {
+  top: var(--space-1);
+  bottom: auto;
+  left: calc(var(--touch-target-min) + var(--space-2));
+}
+
 .library-card__select-btn--on {
   background: var(--color-accent);
   border-color: var(--color-accent);

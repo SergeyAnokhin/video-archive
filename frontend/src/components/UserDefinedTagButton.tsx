@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { Sparkles, X } from 'lucide-react'
 import { api, tryApi } from '../api/client'
 import { useFileTags } from '../hooks/useFileTags'
+import { useExclusiveMenu } from '../hooks/useExclusiveMenu'
 import { hasPrimaryKeyboard, withHotkey } from '../utils/hotkeys'
 import type { Tag } from '../types/api'
 import { FileTagChips } from './FileTagChips'
@@ -48,6 +49,15 @@ export function UserDefinedTagButton({
     onOpenChange?.(next)
   }
   const [value, setValue] = useState('')
+  useExclusiveMenu(
+    'user-tag',
+    open,
+    () => {
+      setOpen(false)
+      setValue('')
+    },
+    fileId,
+  )
   const [options, setOptions] = useState<Tag[]>([])
   const [adding, setAdding] = useState(false)
   const [error, setError] = useState<string | null>(null)

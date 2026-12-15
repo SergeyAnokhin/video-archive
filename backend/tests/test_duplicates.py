@@ -341,7 +341,8 @@ def test_endpoints(engine, source):
         assert body["run"]["scope_path"] == "d"
         assert len(body["pairs"]) == 1
         pair = body["pairs"][0]
-        assert pair["similarity"] >= 90 and pair["exact"] is False
+        # A near-identical resize may hash to distance 0, but 100% is reserved for exact copies.
+        assert 90 <= pair["similarity"] <= 99 and pair["exact"] is False
 
         dismissed = client.post(
             "/api/duplicates/dismiss", json={"file_a_id": pair["a"]["id"], "file_b_id": pair["b"]["id"]}

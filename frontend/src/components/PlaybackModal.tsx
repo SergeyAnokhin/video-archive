@@ -368,6 +368,10 @@ export function PlaybackModal({
           ref={videoRef}
           className="playback-overlay__video"
           controls
+          // No native fullscreen (user request): Chrome on Android otherwise
+          // auto-enters fullscreen when the phone is rotated, which hides the
+          // overlay buttons. This also removes the bar's fullscreen button.
+          controlsList="nofullscreen"
           autoPlay
           // Plays over and over (user request) instead of stopping at the end.
           loop

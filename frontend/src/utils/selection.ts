@@ -1,6 +1,6 @@
 // Pure logic behind the library's Total Commander-style keyboard navigation and
 // multi-select. The grid shows folders first, then files; the cursor can sit on
-// either, but only files are ever selected.
+// either, and both can be selected.
 
 export interface NavItem {
   /** Unique across the grid: `dir:<path>` or `file:<id>`. */
@@ -50,15 +50,15 @@ export function moveCursorIndex(count: number, current: number, move: CursorMove
   return Math.min(count - 1, Math.max(0, next))
 }
 
-/** Ids of the files between two grid positions (inclusive); folders are skipped. */
-export function fileIdsBetween(items: NavItem[], fromKey: string, toKey: string): string[] {
+/** The grid items (folders and files) between two positions, inclusive. */
+export function itemsBetween(items: NavItem[], fromKey: string, toKey: string): NavItem[] {
   const from = items.findIndex((item) => item.key === fromKey)
   const to = items.findIndex((item) => item.key === toKey)
   if (from < 0 || to < 0) {
     return []
   }
   const [start, end] = from <= to ? [from, to] : [to, from]
-  return items.slice(start, end + 1).filter((item) => item.kind === 'file').map((item) => item.id)
+  return items.slice(start, end + 1)
 }
 
 /** The arrow/Home/End key as a cursor move, or null for any other key. */
