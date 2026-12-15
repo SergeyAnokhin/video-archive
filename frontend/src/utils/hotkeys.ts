@@ -107,8 +107,8 @@ export const HOTKEYS: Record<HotkeyId, HotkeyDef> = {
   tuneFile: { code: 'KeyE', char: 'e', label: 'E' },
   similar: { code: 'KeyD', char: 'd', label: 'D' },
   duplicates: { code: 'KeyD', char: 'd', shift: true, label: 'Shift+D' },
-  trashLeft: { code: 'ArrowLeft', shift: true, label: 'Shift+←' },
-  trashRight: { code: 'ArrowRight', shift: true, label: 'Shift+→' },
+  trashLeft: { code: 'ArrowLeft', ctrl: true, shift: true, label: 'Ctrl+Shift+←' },
+  trashRight: { code: 'ArrowRight', ctrl: true, shift: true, label: 'Ctrl+Shift+→' },
   notDuplicate: { code: 'KeyN', char: 'n', label: 'N' },
 }
 

@@ -1119,7 +1119,7 @@
     "trashHint": "Move this file to the trash (restore it in Settings → Backup & Maintenance)",
     "trashFailed": "Could not move the file to the trash.",
     "showMore": "Show {{count}} more",
-    "keys": "↑/↓ choose a pair · Shift+← / Shift+→ trash the left / right file · Del trash the one not marked “Keep” · N not a duplicate · Enter compare · Esc close"
+    "keys": "↑/↓ choose a pair · Ctrl+Shift+← / Ctrl+Shift+→ trash the left / right file · Del trash the one not marked “Keep” · N not a duplicate · Enter compare · Esc close"
   },
   "trash": {
     "title": "Trash",
