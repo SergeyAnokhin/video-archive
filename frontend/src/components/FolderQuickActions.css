@@ -82,3 +82,15 @@
 .folder-quick-actions--up .folder-quick-actions__error {
   text-align: right;
 }
+
+.folder-quick-actions__key {
+  flex-shrink: 0;
+  min-width: 14px;
+  padding: 0 3px;
+  border: 1px solid currentColor;
+  border-radius: 3px;
+  font-size: 10px;
+  line-height: 14px;
+  text-align: center;
+  opacity: 0.8;
+}

@@ -46,7 +46,10 @@ export function ImageViewerModal({
   useEffect(() => {
     function handleKeyDown(event: KeyboardEvent) {
       if (matchesHotkey(event, 'close')) {
-        if (!hasEscapeHandlers()) {
+        // An open tag popover is a sub-menu: Esc closes just that first.
+        if (openTagPicker !== null) {
+          setOpenTagPicker(null)
+        } else if (!hasEscapeHandlers()) {
           onClose()
         }
         return
@@ -149,7 +152,7 @@ export function ImageViewerModal({
             onOpenChange={(open) => setOpenTagPicker(open ? 'user' : null)}
           />
         </div>
-        {onMoved && <FolderQuickActions fileId={file.id} onMoved={onMoved} placement="up" />}
+        {onMoved && <FolderQuickActions fileId={file.id} onMoved={onMoved} placement="up" keyboard />}
       </div>
 
       <div className="image-viewer-overlay__top-right" onClick={(event) => event.stopPropagation()}>

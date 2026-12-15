@@ -12,7 +12,7 @@
   justify-content: center;
   min-width: var(--touch-target-min);
   min-height: var(--touch-target-min);
-  background: rgba(0, 0, 0, 0.55);
+  background: rgba(0, 0, 0, var(--overlay-btn-alpha, 0.55));
   border: none;
   border-radius: var(--radius-sm);
   color: #fff;
@@ -20,7 +20,7 @@
 }
 
 .quick-tag-add__toggle:hover {
-  background: rgba(0, 0, 0, 0.8);
+  background: rgba(0, 0, 0, calc(var(--overlay-btn-alpha, 0.55) + 0.25));
 }
 
 .quick-tag-add__form {

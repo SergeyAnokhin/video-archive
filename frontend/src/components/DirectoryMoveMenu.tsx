@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ArrowLeft, Check, ChevronRight, Folder, FolderPlus } from 'lucide-react'
 import { tryApi } from '../api/client'
+import { useMenuKeys } from '../hooks/useMenuKeys'
 import type { DirectoryEntry } from '../types/api'
 import { getMoveMenuRecents, recordMoveMenuPick } from '../utils/recentFolders'
 import { CreateFolderDialog } from './CreateFolderDialog'
@@ -11,6 +12,8 @@ interface DirectoryMoveMenuProps {
   rootPath: string
   rootName: string
   onPick: (path: string) => void
+  /** Keyboard control (arrows, Enter, type-ahead) -- the player's folder row. */
+  keyboard?: boolean
 }
 
 // Compact anchored flyout for picking a move destination under a favorite
@@ -20,7 +23,7 @@ interface DirectoryMoveMenuProps {
 // separate from MoveFileDialog's always-expanded tree -- that dialog starts
 // browsing from the source root, this one starts (and stays) rooted at a
 // single folder and shows one level at a time in a small popover.
-export function DirectoryMoveMenu({ rootPath, rootName, onPick }: DirectoryMoveMenuProps) {
+export function DirectoryMoveMenu({ rootPath, rootName, onPick, keyboard = false }: DirectoryMoveMenuProps) {
   const { t } = useTranslation()
   const [stack, setStack] = useState<{ path: string; name: string }[]>([{ path: rootPath, name: rootName }])
   const [children, setChildren] = useState<DirectoryEntry[] | null>(null)
@@ -74,6 +77,26 @@ export function DirectoryMoveMenu({ rootPath, rootName, onPick }: DirectoryMoveM
     return { recent: recentDirs, rest: list.filter((dir) => !recentPaths.has(dir.path)) }
   }, [children, current.path])
 
+  // Row 0 is "move here", the rest are the subfolders in the order shown.
+  const ordered = useMemo(() => [...recent, ...rest], [recent, rest])
+  const activeIndex = useMenuKeys(keyboard && !creatingFolder, {
+    count: ordered.length + 1,
+    labelOf: (index) => (index === 0 ? null : ordered[index - 1].name),
+    onEnter: (index) => (index === 0 ? pickHere() : pickChild(ordered[index - 1])),
+    onRight: (index) => {
+      const dir = index === 0 ? undefined : ordered[index - 1]
+      if (dir?.has_subdirectories) {
+        setStack((s) => [...s, { path: dir.path, name: dir.name }])
+      }
+    },
+    onLeft: () => setStack((s) => (s.length > 1 ? s.slice(0, -1) : s)),
+    resetKey: current.path,
+  })
+  const activeRef = useRef<HTMLElement | null>(null)
+  useEffect(() => {
+    activeRef.current?.scrollIntoView?.({ block: 'nearest' })
+  }, [activeIndex, children])
+
   function pickChild(dir: DirectoryEntry) {
     recordMoveMenuPick(current.path, dir.path)
     onPick(dir.path)
@@ -87,9 +110,15 @@ export function DirectoryMoveMenu({ rootPath, rootName, onPick }: DirectoryMoveM
   }
 
   function renderRow(dir: DirectoryEntry) {
+    const isActive = keyboard && ordered[activeIndex - 1] === dir
     return (
       <div key={dir.path} className="directory-move-menu__child-row">
-        <button type="button" className="directory-move-menu__child" onClick={() => pickChild(dir)}>
+        <button
+          type="button"
+          ref={isActive ? (node) => void (activeRef.current = node) : undefined}
+          className={`directory-move-menu__child${isActive ? ' directory-move-menu__child--active' : ''}`}
+          onClick={() => pickChild(dir)}
+        >
           <Folder size={14} />
           <span>{dir.name}</span>
         </button>
@@ -135,7 +164,12 @@ export function DirectoryMoveMenu({ rootPath, rootName, onPick }: DirectoryMoveM
         </button>
       </div>
 
-      <button type="button" className="directory-move-menu__here" onClick={pickHere}>
+      <button
+        type="button"
+        ref={keyboard && activeIndex === 0 ? (node) => void (activeRef.current = node) : undefined}
+        className={`directory-move-menu__here${keyboard && activeIndex === 0 ? ' directory-move-menu__here--active' : ''}`}
+        onClick={pickHere}
+      >
         <Check size={14} /> {t('library.moveMenuHere')}
       </button>
 

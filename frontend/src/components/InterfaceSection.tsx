@@ -16,6 +16,13 @@ import {
   saveFolderLabelSize,
   saveFolderLabelWrap,
 } from '../utils/folderLabelSize'
+import {
+  loadOverlayTransparency,
+  OVERLAY_TRANSPARENCY_DEFAULT,
+  OVERLAY_TRANSPARENCY_MAX,
+  OVERLAY_TRANSPARENCY_MIN,
+  saveOverlayTransparency,
+} from '../utils/overlayButtonTransparency'
 import { DEFAULT_PREVIEW_PROFILE_A, previewFilterCss, type PreviewStyleProfile } from '../utils/previewStyle'
 
 const SLIDER_FIELDS: { key: keyof PreviewStyleProfile; labelKey: string; min: number; max: number; unit: string }[] = [
@@ -110,6 +117,7 @@ export function InterfaceSection() {
   const [sampleFileIds, setSampleFileIds] = useState<string[]>([])
   const [folderLabelSize, setFolderLabelSize] = useState(loadFolderLabelSize)
   const [folderLabelWrap, setFolderLabelWrap] = useState(loadFolderLabelWrap)
+  const [overlayTransparency, setOverlayTransparency] = useState(loadOverlayTransparency)
 
   useEffect(() => {
     let cancelled = false
@@ -198,6 +206,34 @@ export function InterfaceSection() {
             />
           </label>
         ))}
+      </div>
+
+      <h4 className="settings-modal__subheading">{t('settings.overlayButtonsTitle')}</h4>
+      <p className="settings-modal__hint">{t('settings.overlayButtonsHint')}</p>
+      <div className="settings-modal__field settings-modal__field--column">
+        <span className="settings-modal__field-label">{t('settings.overlayButtonsTransparency')}</span>
+        <div className="settings-modal__slider-row">
+          <input
+            type="range"
+            min={OVERLAY_TRANSPARENCY_MIN}
+            max={OVERLAY_TRANSPARENCY_MAX}
+            value={overlayTransparency}
+            className="settings-modal__slider"
+            aria-label={t('settings.overlayButtonsTransparency')}
+            onChange={(event) => setOverlayTransparency(saveOverlayTransparency(Number(event.target.value)))}
+          />
+          <span className="settings-modal__slider-value">{overlayTransparency}%</span>
+          <button
+            type="button"
+            className="settings-modal__option settings-modal__option--icon"
+            onClick={() => setOverlayTransparency(saveOverlayTransparency(OVERLAY_TRANSPARENCY_DEFAULT))}
+            disabled={overlayTransparency === OVERLAY_TRANSPARENCY_DEFAULT}
+            aria-label={t('settings.resetToDefault')}
+            title={t('settings.resetToDefault')}
+          >
+            <RotateCcw size={14} />
+          </button>
+        </div>
       </div>
 
       <h4 className="settings-modal__subheading">{t('settings.folderLabelSizeTitle')}</h4>

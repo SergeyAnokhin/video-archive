@@ -128,7 +128,7 @@ def test_delete_standalone_jpeg_does_not_touch_unrelated_jpg_sibling(engine, sou
     assert row is None
 
 
-def test_delete_file_removes_disk_file_and_db_row(engine, source):
+def test_delete_file_moves_it_to_the_trash_and_drops_the_db_row(engine, source):
     root_id = _insert_directory(engine, source["id"], "", None)
     video_path = source["root"] / "clip.mp4"
     video_path.write_bytes(b"data")
@@ -137,7 +137,9 @@ def test_delete_file_removes_disk_file_and_db_row(engine, source):
     with TestClient(app) as client:
         res = client.delete(f"/api/files/{file_id}")
         assert res.status_code == 200
-        assert res.json() == {"deleted": True}
+        assert res.json()["deleted"] is True
+        trashed = list((source["root"] / ".video-archive" / "trash" / res.json()["trash_id"]).iterdir())
+        assert [p.read_bytes() for p in trashed] == [b"data"]
 
         assert not video_path.exists()
         with engine.connect() as conn:

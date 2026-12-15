@@ -1,6 +1,7 @@
-import { Eraser, Eye, EyeOff, ListChecks, Menu, Settings } from 'lucide-react'
+import { Eraser, Eye, EyeOff, ListChecks, Maximize2, Menu, Minimize2, Settings } from 'lucide-react'
 import { useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
+import { useMediaFit } from '../context/MediaFitContext'
 import { usePreviewVisibility } from '../context/PreviewVisibilityContext'
 import { useInterfaceSettings } from '../context/InterfaceSettingsContext'
 import { useJobs } from '../context/JobsContext'
@@ -37,6 +38,7 @@ export function TopBar({
 }: TopBarProps) {
   const { t } = useTranslation()
   const { previewsVisible, toggle } = usePreviewVisibility()
+  const { swapped: mediaFitSwapped, toggle: toggleMediaFit } = useMediaFit()
   const { theme, setTheme } = useInterfaceSettings()
   const { jobs, activeJob, activeJobItems } = useJobs()
   const nextTheme = THEME_PRESETS[(THEME_PRESETS.indexOf(theme) + 1) % THEME_PRESETS.length]
@@ -82,7 +84,14 @@ export function TopBar({
   const activityLabel = activeJob
     ? t('jobs.indicatorTooltip', {
         jobType: t(`jobs.type.${activeJob.job_type}`, activeJob.job_type),
-        current: currentItem?.item_key ?? activeJob.scope_ref ?? t('jobs.scopeWholeSource'),
+        current:
+          currentItem?.item_key ??
+          activeJob.scope_ref ??
+          (activeJob.scope_type === 'files'
+            ? t('jobs.scopeSelectedFiles', {
+                count: Array.isArray(activeJob.parameters.file_ids) ? activeJob.parameters.file_ids.length : 0,
+              })
+            : t('jobs.scopeWholeSource')),
       })
     : ''
 
@@ -179,6 +188,17 @@ export function TopBar({
               {queuedCount > 9 ? '9+' : queuedCount}
             </span>
           )}
+        </button>
+
+        <button
+          type="button"
+          className="top-bar__icon-btn"
+          aria-pressed={mediaFitSwapped}
+          aria-label={t('hint.mediaFitLabel')}
+          title={withHotkey(t('hint.mediaFit'), 'mediaFit')}
+          onClick={toggleMediaFit}
+        >
+          {mediaFitSwapped ? <Minimize2 size={20} /> : <Maximize2 size={20} />}
         </button>
 
         <button

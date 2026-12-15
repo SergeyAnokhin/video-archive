@@ -1102,3 +1102,22 @@ def test_variant_sweep_produces_all_variants_across_multiple_batches(engine, sou
     items = service.get_job_items(engine, job["id"])
     assert len(items) == 5
     assert all(item["status"] == "completed" for item in items)
+
+
+def test_files_scope_converts_only_the_listed_files(engine, source):
+    make_video(source["root"] / "clips" / "a.mp4", size="480x360", duration=1.0)
+    make_video(source["root"] / "clips" / "b.mp4", size="480x360", duration=1.0)
+    make_video(source["root"] / "other" / "c.mp4", size="480x360", duration=1.0)
+    scan_source(engine, source["id"], source["root"])
+    profile = _make_profile(engine)
+
+    picked = [_file_row(engine, "clips/a.mp4").id, _file_row(engine, "other/c.mp4").id]
+    job = _run_job(
+        engine, "files", None,
+        {"file_ids": picked, "profile_id": profile["id"], "mode": "production", "skip_processed": True},
+    )
+
+    assert job["status"] == "completed"
+    items = service.get_job_items(engine, job["id"])
+    assert sorted(item["item_key"] for item in items) == ["clips/a.mp4", "other/c.mp4"]
+    assert _file_row(engine, "clips/b.mp4").converted_at is None

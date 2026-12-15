@@ -686,11 +686,13 @@ def delete_file_tag(file_id: str, tag_id: str):
 
 @router.delete("/files/{file_id}")
 def delete_file(file_id: str):
+    """Moves the file to the source's trash (`app/trash.py`) -- restorable
+    until the trash is emptied or the entry expires."""
     try:
-        file_ops.delete_file(get_engine(), file_id)
+        entry = file_ops.delete_file(get_engine(), file_id)
     except file_ops.FileOperationError as err:
         raise _file_op_http_error(err)
-    return {"deleted": True}
+    return {"deleted": True, "trash_id": entry["id"]}
 
 
 class MoveFileRequest(BaseModel):

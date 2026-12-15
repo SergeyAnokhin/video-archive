@@ -7,7 +7,7 @@ of job types, run it to completion, repeat) so at most one CPU-bound job, one
 network-bound job and one interactive tuning-preview job run at the same time:
 
 - the CPU lane: rescan/rescan_with_media_info/convert/preview/cleanup/
-  migrate_legacy_previews/optimize_db/backup/restore --
+  migrate_legacy_previews/optimize_db/backup/restore/duplicates --
   all local ffmpeg/PIL/disk work, so running two of these at once would just
   contend for the same CPU/disk instead of going faster.
 - the network lane: tag -- calls out to an external AI provider API, so it
@@ -42,14 +42,17 @@ process shutdown either.
 
 from __future__ import annotations
 
+import logging
 import threading
 import time
 
+from app import trash
 from app.db import get_engine
 from app.jobs import service
 from app.jobs.backup import run_backup_job
 from app.jobs.cleanup import run_cleanup_job
 from app.jobs.convert import run_convert_job
+from app.jobs.duplicates import run_duplicates_job
 from app.jobs.migrate_legacy_previews import run_migrate_legacy_previews_job
 from app.jobs.optimize_db import run_optimize_db_job
 from app.jobs.preview import run_preview_job
@@ -58,6 +61,8 @@ from app.jobs.restore import run_restore_job
 from app.jobs.split_by_date import run_split_by_date_job
 from app.jobs.tag import run_tag_job
 from app.jobs.tune_preview import run_tune_preview_job
+
+logger = logging.getLogger(__name__)
 
 _POLL_INTERVAL_SECONDS = 0.3
 _RETENTION_INTERVAL_SECONDS = 60.0
@@ -76,6 +81,7 @@ _HANDLERS = {
     "restore": run_restore_job,
     "split_by_date": run_split_by_date_job,
     "tune_preview": run_tune_preview_job,
+    "duplicates": run_duplicates_job,
 }
 
 _NETWORK_JOB_TYPES = frozenset({"tag"})
@@ -127,6 +133,10 @@ class _Lane:
                 now = time.monotonic()
                 if now - last_retention > _RETENTION_INTERVAL_SECONDS:
                     service.run_retention_sweep(engine)
+                    try:
+                        trash.purge_expired(engine)
+                    except Exception:  # noqa: BLE001 - an unreachable source must not stop the sweep
+                        logger.warning("Trash expiry sweep failed", exc_info=True)
                     last_retention = now
 
     def _execute(self, engine, job: dict) -> None:

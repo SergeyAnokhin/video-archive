@@ -18,7 +18,7 @@
 .playback-overlay__video {
   width: 100%;
   height: 100%;
-  object-fit: contain;
+  object-fit: var(--fit-view, contain);
   background: #000;
 }
 
@@ -101,13 +101,13 @@
 /* The folder row below: same translucent look as the buttons above it
    (user request); its menus stay opaque so the lists remain readable. */
 .playback-overlay__bottom-right .folder-quick-actions__button {
-  background: rgba(0, 0, 0, 0.55);
+  background: rgba(0, 0, 0, var(--overlay-btn-alpha, 0.55));
   border: none;
   color: #fff;
 }
 
 .playback-overlay__bottom-right .folder-quick-actions__button:hover:not(:disabled) {
-  background: rgba(0, 0, 0, 0.8);
+  background: rgba(0, 0, 0, calc(var(--overlay-btn-alpha, 0.55) + 0.25));
 }
 
 .playback-overlay__bottom-right .folder-quick-actions__chevron {
@@ -128,7 +128,7 @@
   justify-content: center;
   min-width: var(--touch-target-min);
   min-height: var(--touch-target-min);
-  background: rgba(0, 0, 0, 0.55);
+  background: rgba(0, 0, 0, var(--overlay-btn-alpha, 0.55));
   border: none;
   border-radius: var(--radius-sm);
   color: #fff;
@@ -139,7 +139,7 @@
 .playback-overlay__mode-toggle:hover,
 .playback-overlay__seek-btn:hover,
 .playback-overlay__info-toggle:hover {
-  background: rgba(0, 0, 0, 0.8);
+  background: rgba(0, 0, 0, calc(var(--overlay-btn-alpha, 0.55) + 0.25));
 }
 
 .playback-overlay__delete {
@@ -205,7 +205,7 @@
   justify-content: center;
   width: 48px;
   height: 48px;
-  background: rgba(0, 0, 0, 0.55);
+  background: rgba(0, 0, 0, var(--overlay-btn-alpha, 0.55));
   border-radius: 50%;
   color: #fff;
   opacity: 0;
@@ -215,7 +215,7 @@
 .playback-overlay__nav-zone:hover .playback-overlay__nav,
 .playback-overlay__nav-zone:focus-visible .playback-overlay__nav {
   opacity: 1;
-  background: rgba(0, 0, 0, 0.8);
+  background: rgba(0, 0, 0, calc(var(--overlay-btn-alpha, 0.55) + 0.25));
 }
 
 .playback-overlay__message {

@@ -116,6 +116,8 @@ export function LibraryView({ path, onNavigate, activeSearch, onSearch, onClearS
   const [refreshing, setRefreshing] = useState(false)
   const [bulkTagsOpen, setBulkTagsOpen] = useState(false)
   const [bulkMoveOpen, setBulkMoveOpen] = useState(false)
+  const [bulkConvertOpen, setBulkConvertOpen] = useState(false)
+  const [bulkAiTagOpen, setBulkAiTagOpen] = useState(false)
   const [bulkBusy, setBulkBusy] = useState(false)
   const [bulkStatus, setBulkStatus] = useState<{ text: string; error?: boolean } | null>(null)
   const gridRef = useRef<HTMLDivElement | null>(null)
@@ -809,6 +811,16 @@ export function LibraryView({ path, onNavigate, activeSearch, onSearch, onClearS
       } else if (selection.selectedFileIds.length > 0 && matchesHotkey(event, 'tags')) {
         event.preventDefault()
         setBulkTagsOpen(true)
+      } else if (selection.selectedFileIds.length > 0 && matchesHotkey(event, 'aiTags')) {
+        event.preventDefault()
+        setBulkAiTagOpen(true)
+      } else if (
+        selection.selectedFileIds.length > 0 &&
+        matchesHotkey(event, 'convertFile') &&
+        selectedFiles.some((file) => file.is_video_supported)
+      ) {
+        event.preventDefault()
+        setBulkConvertOpen(true)
       }
     }
     // A button reacts to Space on key *release*; swallow it too, or toggling
@@ -1124,7 +1136,10 @@ export function LibraryView({ path, onNavigate, activeSearch, onSearch, onClearS
               count={selection.selectedFileIds.length}
               busy={bulkBusy}
               status={bulkStatus}
+              canConvert={selectedFiles.some((file) => file.is_video_supported)}
               onTags={() => setBulkTagsOpen(true)}
+              onAiTags={() => setBulkAiTagOpen(true)}
+              onConvert={() => setBulkConvertOpen(true)}
               onMove={() => setBulkMoveOpen(true)}
               onDelete={() => void handleDeleteSelected()}
               onClear={selection.clear}
@@ -1170,6 +1185,24 @@ export function LibraryView({ path, onNavigate, activeSearch, onSearch, onClearS
           fileIds={selection.selectedFileIds}
           onClose={() => setBulkTagsOpen(false)}
           onDone={() => setReloadTick((tick) => tick + 1)}
+        />
+      )}
+
+      {bulkConvertOpen && (
+        <ConvertDirectoryDialog
+          path={path}
+          fileIds={selectedFiles.filter((file) => file.is_video_supported).map((file) => file.id)}
+          onClose={() => setBulkConvertOpen(false)}
+          onStarted={refreshJobs}
+        />
+      )}
+
+      {bulkAiTagOpen && (
+        <TagDirectoryDialog
+          path={path}
+          fileIds={selection.selectedFileIds}
+          onClose={() => setBulkAiTagOpen(false)}
+          onStarted={refreshJobs}
         />
       )}
 

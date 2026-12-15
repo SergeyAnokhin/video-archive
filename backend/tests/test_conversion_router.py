@@ -152,3 +152,45 @@ def test_convert_file_variants_require_test_mode(tmp_path, monkeypatch):
         )
         assert r.status_code == 404
         assert r.json()["detail"]["error"]["code"] == "file_not_found"
+
+
+def test_convert_files_validates_profile_and_files(tmp_path, monkeypatch):
+    monkeypatch.setattr(db_module, "DATABASE_PATH", tmp_path / "test.db")
+    monkeypatch.setattr(db_module, "_engine", None)
+
+    with TestClient(app) as client:
+        engine = db_module.get_engine()
+        _insert_source_and_folder(engine, tmp_path / "source")
+
+        r = client.post("/api/jobs/convert-files", json={"file_ids": ["x"], "profile_id": "missing"})
+        assert r.status_code == 404
+        assert r.json()["detail"]["error"]["code"] == "conversion_profile_not_found"
+
+        profile_id = client.post("/api/conversion-profiles", json={"name": "P"}).json()["id"]
+        r = client.post("/api/jobs/convert-files", json={"file_ids": ["nope"], "profile_id": profile_id})
+        assert r.status_code == 404
+        assert r.json()["detail"]["error"]["code"] == "file_not_found"
+
+        r = client.post("/api/jobs/convert-files", json={"file_ids": [], "profile_id": profile_id})
+        assert r.status_code == 422
+
+
+def test_convert_files_creates_one_files_scope_job(tmp_path, monkeypatch):
+    monkeypatch.setattr(db_module, "DATABASE_PATH", tmp_path / "test.db")
+    monkeypatch.setattr(db_module, "_engine", None)
+
+    with TestClient(app) as client:
+        engine = db_module.get_engine()
+        _, file_id = _insert_source_and_folder(engine, tmp_path / "source")
+        profile_id = client.post("/api/conversion-profiles", json={"name": "P"}).json()["id"]
+
+        r = client.post(
+            "/api/jobs/convert-files",
+            json={"file_ids": [file_id, file_id, "gone"], "profile_id": profile_id, "mode": "test"},
+        )
+        assert r.status_code == 200
+        job = r.json()
+        assert job["scope_type"] == "files"
+        assert job["scope_ref"] is None
+        assert job["parameters"]["file_ids"] == [file_id]  # de-duplicated, unknown dropped
+        assert job["parameters"]["mode"] == "test"

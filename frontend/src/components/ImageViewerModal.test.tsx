@@ -81,6 +81,17 @@ describe('ImageViewerModal keyboard', () => {
     expect(screen.queryAllByRole('textbox')).toHaveLength(0)
   })
 
+  it('Esc closes an open tag popover first and the viewer only on the next press', () => {
+    const p = setup()
+    press('KeyT')
+    expect(screen.getAllByRole('textbox')).toHaveLength(1)
+    press('Escape')
+    expect(screen.queryAllByRole('textbox')).toHaveLength(0)
+    expect(p.onClose).not.toHaveBeenCalled()
+    press('Escape')
+    expect(p.onClose).toHaveBeenCalledTimes(1)
+  })
+
   it('plain keys are typing while a text field has focus', () => {
     const p = setup()
     press('KeyT')

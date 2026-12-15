@@ -44,6 +44,15 @@ FOLDER_PREVIEW_FILENAME = "folder-preview.gif"
 # rather than archived library content.
 PREVIEW_GIF_DIR = f"{TECHNICAL_FOLDER_NAME}/previews"
 
+# Sub-folder of the technical folder holding files the user moved to the
+# source's own trash (`app/trash.py`): each trashed file sits in its own
+# `<trash id>/` folder so equal names never collide.
+TRASH_DIR = f"{TECHNICAL_FOLDER_NAME}/trash"
+# A trashed file's preview assets travel with it under these names, so a
+# restore brings the previews back instead of regenerating them.
+TRASH_COLLAGE_NAME = "__collage.jpg"
+TRASH_GIF_NAME = "__preview.gif"
+
 
 def preview_cache_headers(version: str | None) -> dict:
     """Cache policy for a served preview asset. The frontend versions preview

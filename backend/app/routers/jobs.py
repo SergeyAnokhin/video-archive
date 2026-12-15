@@ -381,6 +381,57 @@ class ConvertFileRequest(BaseModel):
     variants: list[VariantOverride] | None = None
 
 
+class ConvertFilesRequest(BaseModel):
+    file_ids: list[str] = Field(min_length=1, max_length=5000)
+    profile_id: str
+    mode: Literal["production", "test"] = "production"
+    skip_processed: bool = True
+
+
+def _existing_file_ids(engine, file_ids: list[str]) -> list[str]:
+    """The ids that exist in the library, in the order given, without repeats."""
+    unique = list(dict.fromkeys(file_ids))
+    with engine.connect() as conn:
+        found = {
+            row.id
+            for row in conn.execute(
+                text("SELECT id FROM files WHERE id IN (" + ", ".join(f":f{i}" for i in range(len(unique))) + ")"),
+                {f"f{i}": file_id for i, file_id in enumerate(unique)},
+            )
+        }
+    return [file_id for file_id in unique if file_id in found]
+
+
+@router.post("/jobs/convert-files")
+def convert_files(body: ConvertFilesRequest):
+    """One convert job over the files picked in the library (video files
+    only are processed -- images in the selection are ignored by the job)."""
+    engine = get_engine()
+    if conversion_profiles.get_profile(engine, body.profile_id) is None:
+        raise _profile_not_found_error(body.profile_id)
+    with engine.connect() as conn:
+        get_active_source_or_404(conn)
+    file_ids = _existing_file_ids(engine, body.file_ids)
+    if not file_ids:
+        raise HTTPException(
+            status_code=404,
+            detail={"error": {"code": "file_not_found", "message": "None of the selected files exist."}},
+        )
+
+    return service.create_job(
+        engine,
+        job_type="convert",
+        scope_type="files",
+        scope_ref=None,
+        parameters={
+            "file_ids": file_ids,
+            "profile_id": body.profile_id,
+            "mode": body.mode,
+            "skip_processed": body.skip_processed,
+        },
+    )
+
+
 @router.post("/jobs/convert-file")
 def convert_file(body: ConvertFileRequest):
     engine = get_engine()
@@ -638,6 +689,35 @@ def tag_directory(body: TagDirectoryRequest):
         scope_type="directory" if body.path else "source",
         scope_ref=body.path or None,
         parameters={"path": body.path, "skip_processed": body.skip_processed},
+    )
+
+
+class TagFilesRequest(BaseModel):
+    file_ids: list[str] = Field(min_length=1, max_length=5000)
+    skip_processed: bool = True
+
+
+@router.post("/jobs/tag-files")
+def tag_files(body: TagFilesRequest):
+    """One AI-tagging job over the files picked in the library."""
+    engine = get_engine()
+    _require_enabled_provider(engine)
+    _require_tag_vocabulary(engine)
+    with engine.connect() as conn:
+        get_active_source_or_404(conn)
+    file_ids = _existing_file_ids(engine, body.file_ids)
+    if not file_ids:
+        raise HTTPException(
+            status_code=404,
+            detail={"error": {"code": "file_not_found", "message": "None of the selected files exist."}},
+        )
+
+    return service.create_job(
+        engine,
+        job_type="tag",
+        scope_type="files",
+        scope_ref=None,
+        parameters={"file_ids": file_ids, "skip_processed": body.skip_processed},
     )
 
 

@@ -968,4 +968,66 @@ MIGRATIONS: dict[int, list[str]] = {
         )
         """,
     ],
+    # Duplicates screen (see app/duplicates.py, app/trash.py). `trashed_files`
+    # lists what sits in a source's `.video-archive/trash/` (scoped by
+    # `source_id`, deliberately NOT wiped on a source switch -- the files stay
+    # on that source's disk). `duplicate_run` is the singleton describing the
+    # latest duplicates job and `duplicate_pairs` its result (only the latest
+    # run is kept); `duplicate_dismissed` remembers "not a duplicate" answers
+    # (file_a_id < file_b_id); `duplicate_signatures` caches each file's
+    # 256-bit dHash frames (`basis` = what they were computed from, so a
+    # regenerated preview or replaced file is re-hashed). No foreign keys: a
+    # vanished file simply drops out of the joined queries.
+    56: [
+        """
+        CREATE TABLE trashed_files (
+            id TEXT PRIMARY KEY,
+            source_id TEXT NOT NULL,
+            original_relative_path TEXT NOT NULL,
+            trash_relative_path TEXT NOT NULL,
+            file_name TEXT NOT NULL,
+            size_bytes INTEGER,
+            is_video INTEGER NOT NULL DEFAULT 0,
+            trashed_at TEXT NOT NULL
+        )
+        """,
+        "CREATE INDEX idx_trashed_files_source ON trashed_files (source_id)",
+        """
+        CREATE TABLE duplicate_run (
+            id INTEGER PRIMARY KEY CHECK (id = 1),
+            job_id TEXT NOT NULL,
+            source_id TEXT NOT NULL,
+            scope_path TEXT NOT NULL DEFAULT '',
+            kinds TEXT NOT NULL,
+            compared_files INTEGER NOT NULL DEFAULT 0,
+            skipped_without_signature INTEGER NOT NULL DEFAULT 0,
+            finished_at TEXT NOT NULL
+        )
+        """,
+        """
+        CREATE TABLE duplicate_pairs (
+            file_a_id TEXT NOT NULL,
+            file_b_id TEXT NOT NULL,
+            distance REAL NOT NULL,
+            exact INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY (file_a_id, file_b_id)
+        )
+        """,
+        """
+        CREATE TABLE duplicate_signatures (
+            file_id TEXT PRIMARY KEY,
+            basis TEXT NOT NULL,
+            hashes TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )
+        """,
+        """
+        CREATE TABLE duplicate_dismissed (
+            file_a_id TEXT NOT NULL,
+            file_b_id TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            PRIMARY KEY (file_a_id, file_b_id)
+        )
+        """,
+    ],
 }

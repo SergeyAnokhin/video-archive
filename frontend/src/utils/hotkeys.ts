@@ -22,6 +22,7 @@ export type HotkeyId =
   | 'info'
   | 'open'
   | 'tags'
+  | 'aiTags'
   | 'userTags'
   | 'toggleMode'
   | 'seek10'
@@ -40,6 +41,7 @@ export type HotkeyId =
   | 'moreActions'
   | 'toggleTree'
   | 'togglePreviews'
+  | 'mediaFit'
   | 'cycleTheme'
   | 'leftovers'
   | 'jobs'
@@ -72,6 +74,7 @@ export const HOTKEYS: Record<HotkeyId, HotkeyDef> = {
   info: { code: 'Enter', alt: true, label: 'Alt+Enter' },
   open: { code: 'Enter', label: 'Enter' },
   tags: { code: 'KeyT', char: 't', label: 'T' },
+  aiTags: { code: 'KeyA', char: 'a', label: 'A' },
   userTags: { code: 'KeyU', char: 'u', label: 'U' },
   toggleMode: { code: 'KeyM', char: 'm', label: 'M' },
   seek10: { code: 'ArrowRight', shift: true, label: 'Shift+→' },
@@ -90,6 +93,7 @@ export const HOTKEYS: Record<HotkeyId, HotkeyDef> = {
   moreActions: { code: 'F10', label: 'F10' },
   toggleTree: { code: 'KeyB', char: 'b', ctrl: true, label: 'Ctrl+B' },
   togglePreviews: { code: 'KeyH', char: 'h', label: 'H' },
+  mediaFit: { code: 'KeyF', char: 'f', label: 'F' },
   cycleTheme: { code: 'KeyL', char: 'l', label: 'L' },
   leftovers: { code: 'KeyE', char: 'e', shift: true, label: 'Shift+E' },
   jobs: { code: 'KeyJ', char: 'j', ctrl: true, label: 'Ctrl+J' },

@@ -126,8 +126,10 @@ def _try_store_similarity_signature(engine, job_id: str, file_id: str, images: l
         signature = similarity.signature_from_images(images)
         if signature is not None:
             similarity.store_signature(engine, file_id, signature, job_id=job_id)
-    except Exception:  # noqa: BLE001 - best-effort only, see docstring
-        pass
+    except Exception as exc:  # noqa: BLE001 - best-effort only, see docstring
+        service.log_event(
+            engine, job_id, file_id, "warning", "job_item_warning", f"Similarity signature not stored: {exc}"
+        )
 
 
 def _generate_one_file(

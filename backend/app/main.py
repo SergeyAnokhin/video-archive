@@ -23,6 +23,7 @@ from app.routers import (
     conversion_profiles,
     conversion_settings,
     directories,
+    duplicates,
     files,
     health,
     image_profiles,
@@ -49,6 +50,7 @@ from app.routers import (
     tagging_settings,
     tags,
     tree,
+    trash,
     tune_previews,
 )
 
@@ -111,6 +113,8 @@ app.include_router(sources.router, prefix="/api")
 app.include_router(tree.router, prefix="/api")
 app.include_router(directories.router, prefix="/api")
 app.include_router(files.router, prefix="/api")
+app.include_router(trash.router, prefix="/api")
+app.include_router(duplicates.router, prefix="/api")
 app.include_router(interface_settings.router, prefix="/api")
 app.include_router(conversion_profiles.router, prefix="/api")
 app.include_router(image_profiles.router, prefix="/api")

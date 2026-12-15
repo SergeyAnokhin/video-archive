@@ -1,4 +1,4 @@
-import { FolderInput, Tags, Trash2, X } from 'lucide-react'
+import { Bot, FolderInput, Tags, Trash2, Wand2, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { withHotkey } from '../utils/hotkeys'
 import './LibraryView.css'
@@ -9,14 +9,29 @@ interface SelectionBarProps {
   busy: boolean
   /** Progress or result of the last group action. */
   status: { text: string; error?: boolean } | null
+  /** Some selected file is a video, so converting makes sense. */
+  canConvert: boolean
   onTags: () => void
+  onAiTags: () => void
+  onConvert: () => void
   onMove: () => void
   onDelete: () => void
   onClear: () => void
 }
 
 /** Group actions for the files selected in the library grid. */
-export function SelectionBar({ count, busy, status, onTags, onMove, onDelete, onClear }: SelectionBarProps) {
+export function SelectionBar({
+  count,
+  busy,
+  status,
+  canConvert,
+  onTags,
+  onAiTags,
+  onConvert,
+  onMove,
+  onDelete,
+  onClear,
+}: SelectionBarProps) {
   const { t } = useTranslation()
   return (
     <div className="selection-bar" role="toolbar" aria-label={t('selection.toolbar')}>
@@ -30,6 +45,26 @@ export function SelectionBar({ count, busy, status, onTags, onMove, onDelete, on
       >
         <Tags size={14} /> {t('selection.tags')}
       </button>
+      <button
+        type="button"
+        className="convert-dialog__button"
+        title={withHotkey(t('hint.selectionAiTags'), 'aiTags')}
+        disabled={busy}
+        onClick={onAiTags}
+      >
+        <Bot size={14} /> {t('selection.aiTags')}
+      </button>
+      {canConvert && (
+        <button
+          type="button"
+          className="convert-dialog__button"
+          title={withHotkey(t('hint.selectionConvert'), 'convertFile')}
+          disabled={busy}
+          onClick={onConvert}
+        >
+          <Wand2 size={14} /> {t('selection.convert')}
+        </button>
+      )}
       <button
         type="button"
         className="convert-dialog__button"

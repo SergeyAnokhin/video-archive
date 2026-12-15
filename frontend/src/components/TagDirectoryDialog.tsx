@@ -7,24 +7,28 @@ import './ConvertDialog.css'
 
 interface TagDirectoryDialogProps {
   path: string
+  /** Tag exactly these files (library multi-select) instead of the folder. */
+  fileIds?: string[]
   onClose: () => void
   onStarted: () => void
 }
 
-export function TagDirectoryDialog({ path, onClose, onStarted }: TagDirectoryDialogProps) {
+export function TagDirectoryDialog({ path, fileIds, onClose, onStarted }: TagDirectoryDialogProps) {
   const { t } = useTranslation()
   useEscapeClose(onClose)
   const [skipProcessed, setSkipProcessed] = useState(true)
   const [starting, setStarting] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
+  const title = fileIds ? t('selection.aiTagTitle', { count: fileIds.length }) : t('tagDialog.directoryTitle')
+
   async function handleStart() {
     setStarting(true)
     setError(null)
     try {
-      await api('/api/jobs/tag-directory', {
+      await api(fileIds ? '/api/jobs/tag-files' : '/api/jobs/tag-directory', {
         method: 'POST',
-        body: { path, skip_processed: skipProcessed },
+        body: fileIds ? { file_ids: fileIds, skip_processed: skipProcessed } : { path, skip_processed: skipProcessed },
       })
       onStarted()
       onClose()
@@ -41,12 +45,14 @@ export function TagDirectoryDialog({ path, onClose, onStarted }: TagDirectoryDia
         className="convert-dialog"
         role="dialog"
         aria-modal="true"
-        aria-label={t('tagDialog.directoryTitle')}
+        aria-label={title}
         onClick={(event) => event.stopPropagation()}
       >
-        <h2 className="convert-dialog__title">{t('tagDialog.directoryTitle')}</h2>
+        <h2 className="convert-dialog__title">{title}</h2>
         <p className="convert-dialog__hint">
-          {t('convertDialog.scopePath', { path: path || t('library.root') })}
+          {fileIds
+            ? t('selection.aiTagScope', { count: fileIds.length })
+            : t('convertDialog.scopePath', { path: path || t('library.root') })}
         </p>
 
         <label className="convert-dialog__checkbox">

@@ -151,7 +151,7 @@ def _remove_clip(engine, rel_path: str) -> bool:
         ).fetchone()
     try:
         if row is not None:
-            file_ops.delete_file(engine, row.id)
+            file_ops.erase_file(engine, row.id)
             return True
         # No row (the job was stopped between commit and upsert): remove the
         # bare file if it landed.

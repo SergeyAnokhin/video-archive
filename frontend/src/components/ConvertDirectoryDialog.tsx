@@ -9,11 +9,13 @@ import './ConvertDialog.css'
 
 interface ConvertDirectoryDialogProps {
   path: string
+  /** Convert exactly these files (library multi-select) instead of the folder. */
+  fileIds?: string[]
   onClose: () => void
   onStarted: () => void
 }
 
-export function ConvertDirectoryDialog({ path, onClose, onStarted }: ConvertDirectoryDialogProps) {
+export function ConvertDirectoryDialog({ path, fileIds, onClose, onStarted }: ConvertDirectoryDialogProps) {
   const { t } = useTranslation()
   useEscapeClose(onClose)
   const { profiles } = useConversionProfiles()
@@ -23,13 +25,19 @@ export function ConvertDirectoryDialog({ path, onClose, onStarted }: ConvertDire
   const [starting, setStarting] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
+  const title = fileIds
+    ? t('selection.convertTitle', { count: fileIds.length })
+    : t('convertDialog.directoryTitle')
+
   async function handleStart() {
     setStarting(true)
     setError(null)
     try {
-      await api('/api/jobs/convert-directory', {
+      await api(fileIds ? '/api/jobs/convert-files' : '/api/jobs/convert-directory', {
         method: 'POST',
-        body: { path, profile_id: profileId, mode, skip_processed: skipProcessed },
+        body: fileIds
+          ? { file_ids: fileIds, profile_id: profileId, mode, skip_processed: skipProcessed }
+          : { path, profile_id: profileId, mode, skip_processed: skipProcessed },
       })
       onStarted()
       onClose()
@@ -46,12 +54,14 @@ export function ConvertDirectoryDialog({ path, onClose, onStarted }: ConvertDire
         className="convert-dialog"
         role="dialog"
         aria-modal="true"
-        aria-label={t('convertDialog.directoryTitle')}
+        aria-label={title}
         onClick={(event) => event.stopPropagation()}
       >
-        <h2 className="convert-dialog__title">{t('convertDialog.directoryTitle')}</h2>
+        <h2 className="convert-dialog__title">{title}</h2>
         <p className="convert-dialog__hint">
-          {t('convertDialog.scopePath', { path: path || t('library.root') })}
+          {fileIds
+            ? t('selection.convertScope', { count: fileIds.length })
+            : t('convertDialog.scopePath', { path: path || t('library.root') })}
         </p>
 
         {profiles.length === 0 ? (

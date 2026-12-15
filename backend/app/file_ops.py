@@ -9,13 +9,20 @@ the `app/sources/` layer, so they work for `local` and `smb` sources alike.
 
 from __future__ import annotations
 
+import uuid
 from datetime import datetime, timezone
 from pathlib import PurePosixPath
 from typing import Literal, NamedTuple
 
 from sqlalchemy import text
 
-from app.media import preview_gif_relative_path
+from app.media import (
+    SUPPORTED_VIDEO_EXTENSIONS,
+    TRASH_COLLAGE_NAME,
+    TRASH_DIR,
+    TRASH_GIF_NAME,
+    preview_gif_relative_path,
+)
 from app.sources import get_source_access
 
 
@@ -36,7 +43,8 @@ class FileOperationError(Exception):
 # What `move_file()` does when the destination already holds a file of that
 # name: "ask" rejects with `destination_collision` (the caller shows both files
 # and asks), "replace" deletes the destination file and moves in, "keep_existing"
-# deletes the file being moved and leaves the destination untouched.
+# deletes the file being moved and leaves the destination untouched. The
+# "deleted" file goes to the source's trash, like any other delete.
 OnConflict = Literal["ask", "replace", "keep_existing"]
 
 
@@ -59,7 +67,8 @@ def _file_with_source_lookup(conn, file_id: str):
     return conn.execute(
         text(
             """
-            SELECT f.relative_path, f.file_name, f.extension, f.directory_id, f.source_id, s.*
+            SELECT f.relative_path, f.file_name, f.extension, f.directory_id, f.source_id,
+                   f.size_bytes, f.is_video_supported, s.*
             FROM files f
             JOIN sources s ON s.id = f.source_id
             WHERE f.id = :id AND s.is_active = 1
@@ -81,6 +90,7 @@ def _has_sibling_jpg_collage(extension: str) -> bool:
 
 def delete_file_rows(conn, file_id: str) -> None:
     """Deletes a file's `files`/`file_tags`/`file_similarity_signatures` rows
+    plus its `duplicate_pairs`/`duplicate_signatures`
     (job history rows referencing the file are left as-is, same as the
     cleanup job). Callers are responsible for removing the file itself (and
     any sibling preview assets) from the source beforehand -- this only
@@ -88,6 +98,10 @@ def delete_file_rows(conn, file_id: str) -> None:
     happened elsewhere (e.g. the orphaned-previews cleanup)."""
     conn.execute(text("DELETE FROM file_tags WHERE file_id = :id"), {"id": file_id})
     conn.execute(text("DELETE FROM file_similarity_signatures WHERE file_id = :id"), {"id": file_id})
+    conn.execute(
+        text("DELETE FROM duplicate_pairs WHERE file_a_id = :id OR file_b_id = :id"), {"id": file_id}
+    )
+    conn.execute(text("DELETE FROM duplicate_signatures WHERE file_id = :id"), {"id": file_id})
     conn.execute(text("DELETE FROM files WHERE id = :id"), {"id": file_id})
 
 
@@ -107,9 +121,76 @@ def _remove_from_source(access, row_rel_path: str, extension: str) -> None:
         access.remote_remove(gif_rel)
 
 
-def delete_file(engine, file_id: str) -> None:
-    """Removes the file plus its sibling preview assets from the source, then
-    its DB rows via `delete_file_rows()`."""
+def move_to_trash(conn, access, *, source_id: str, relative_path: str, size_bytes: int | None) -> dict:
+    """Moves a file -- and its sibling preview assets, so a restore brings the
+    previews back -- into the source's own trash (`app/trash.py`) and records
+    it in `trashed_files`. Only the source and `trashed_files` are touched; the
+    caller drops the library rows (`delete_file_rows()`). A file already gone
+    from the source is simply not moved. Returns the new `trashed_files` row."""
+    path = PurePosixPath(relative_path)
+    file_name = path.name
+    extension = path.suffix.lstrip(".").lower()
+    trash_id = str(uuid.uuid4())
+    trash_dir = f"{TRASH_DIR}/{trash_id}"
+    trash_rel = f"{trash_dir}/{file_name}"
+
+    access.ensure_dir(trash_dir)
+    if access.exists(relative_path):
+        access.remote_rename(relative_path, trash_rel)
+    if _has_sibling_jpg_collage(extension):
+        jpg_rel = str(path.with_suffix(".jpg"))
+        if access.exists(jpg_rel):
+            access.remote_rename(jpg_rel, f"{trash_dir}/{TRASH_COLLAGE_NAME}")
+    gif_rel = preview_gif_relative_path(relative_path)
+    if access.exists(gif_rel):
+        access.remote_rename(gif_rel, f"{trash_dir}/{TRASH_GIF_NAME}")
+
+    entry = {
+        "id": trash_id,
+        "source_id": source_id,
+        "original_relative_path": relative_path,
+        "trash_relative_path": trash_rel,
+        "file_name": file_name,
+        "size_bytes": size_bytes,
+        "is_video": 1 if extension in SUPPORTED_VIDEO_EXTENSIONS else 0,
+        "trashed_at": _now(),
+    }
+    conn.execute(
+        text(
+            """
+            INSERT INTO trashed_files
+                (id, source_id, original_relative_path, trash_relative_path, file_name,
+                 size_bytes, is_video, trashed_at)
+            VALUES (:id, :source_id, :original_relative_path, :trash_relative_path, :file_name,
+                    :size_bytes, :is_video, :trashed_at)
+            """
+        ),
+        entry,
+    )
+    return entry
+
+
+def delete_file(engine, file_id: str) -> dict:
+    """The user-facing delete: moves the file (with its preview assets) to the
+    source's trash instead of erasing it, then drops its DB rows via
+    `delete_file_rows()`. Returns the `trashed_files` row."""
+    with engine.begin() as conn:
+        row = _file_with_source_lookup(conn, file_id)
+        if row is None:
+            raise FileOperationError("file_not_found", f"File not found: {file_id}")
+
+        entry = move_to_trash(
+            conn, get_source_access(row), source_id=row.source_id,
+            relative_path=row.relative_path, size_bytes=row.size_bytes,
+        )
+        delete_file_rows(conn, file_id)
+    return entry
+
+
+def erase_file(engine, file_id: str) -> None:
+    """Permanently removes the file plus its sibling preview assets from the
+    source, then its DB rows. For app-made temporary files (tuning clips) that
+    have no business in the trash."""
     with engine.begin() as conn:
         row = _file_with_source_lookup(conn, file_id)
         if row is None:
@@ -177,12 +258,17 @@ def move_file(engine, file_id: str, target_directory: str, on_conflict: OnConfli
                     },
                 )
             if on_conflict == "keep_existing":
-                _remove_from_source(access, row.relative_path, row.extension)
+                move_to_trash(
+                    conn, access, source_id=row.source_id,
+                    relative_path=row.relative_path, size_bytes=row.size_bytes,
+                )
                 delete_file_rows(conn, file_id)
                 kept = _destination_row(conn, existing.id) if existing is not None else None
                 return MoveOutcome(kept, True)
             # "replace": drop the destination file (its assets and rows) first.
-            _remove_from_source(access, new_rel, row.extension)
+            move_to_trash(
+                conn, access, source_id=row.source_id, relative_path=new_rel, size_bytes=_size_or_none(access, new_rel)
+            )
             if existing is not None:
                 delete_file_rows(conn, existing.id)
 

@@ -31,6 +31,10 @@ from app.sources import get_source_access
 _SCOPED_DELETE_STATEMENTS = (
     "DELETE FROM file_tags",
     "DELETE FROM file_similarity_signatures",
+    "DELETE FROM duplicate_pairs",
+    "DELETE FROM duplicate_run",
+    "DELETE FROM duplicate_signatures",
+    "DELETE FROM duplicate_dismissed",
     "DELETE FROM app_events",
     "DELETE FROM job_items",
     "DELETE FROM rescan_checkpoint_dirs",

@@ -390,6 +390,7 @@ function JobRow({
   // is shown instead, with the full path in a tooltip and a click that jumps
   // to the containing directory.
   const scopePath = job.scope_label ?? job.scope_ref
+  const fileCount = Array.isArray(job.parameters.file_ids) ? job.parameters.file_ids.length : 0
   const scopeTargetDir = scopePath ? (job.scope_type === 'file' ? dirname(scopePath) : scopePath) : null
 
   return (
@@ -499,7 +500,11 @@ function JobRow({
         </button>
       ) : (
         <div className="jobs-modal__row-scope" title={scopePath ?? undefined}>
-          {scopePath ? basename(scopePath) : t('jobs.scopeWholeSource')}
+          {scopePath
+            ? basename(scopePath)
+            : job.scope_type === 'files'
+              ? t('jobs.scopeSelectedFiles', { count: fileCount })
+              : t('jobs.scopeWholeSource')}
         </div>
       )}
 

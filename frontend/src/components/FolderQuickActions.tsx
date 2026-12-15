@@ -2,7 +2,10 @@ import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ChevronDown, ChevronUp, Folder, History } from 'lucide-react'
 import { api, tryApi } from '../api/client'
+import { useEscapeClose } from '../hooks/useEscapeClose'
+import { useMenuKeys } from '../hooks/useMenuKeys'
 import type { DirectoryEntry, FavoriteDirectory } from '../types/api'
+import { isTypingTarget, modalCount } from '../utils/hotkeys'
 import { getRecentFolders, recordFolderVisit, recordRecentFolder } from '../utils/recentFolders'
 import { DirectoryMoveMenu } from './DirectoryMoveMenu'
 import { HistoryFolderMenu } from './HistoryFolderMenu'
@@ -15,6 +18,17 @@ interface FolderQuickActionsProps {
   // Which way the menus open: 'down' for a row at the top of the screen,
   // 'up' for one in the bottom corner (the video player).
   placement?: 'down' | 'up'
+  // Keyboard control (the player and image viewer): 1-9 open the Nth favorite
+  // (moving at once when it has no subfolders), 0 the recent-folders list;
+  // inside a menu arrows / type-ahead / Enter pick the destination.
+  keyboard?: boolean
+}
+
+// Mounted only while a menu is open so Esc closes the menu before it can close
+// the screen the row sits on.
+function MenuEscape({ onClose }: { onClose: () => void }) {
+  useEscapeClose(onClose)
+  return null
 }
 
 // Shared button row used by PlaybackModal, ImageViewerModal and
@@ -22,7 +36,7 @@ interface FolderQuickActionsProps {
 // favorite folder, all moving the current file there. A favorite that has
 // subfolders is marked with a chevron and opens a pick-a-subfolder menu
 // instead of moving at once.
-export function FolderQuickActions({ fileId, onMoved, placement = 'down' }: FolderQuickActionsProps) {
+export function FolderQuickActions({ fileId, onMoved, placement = 'down', keyboard = false }: FolderQuickActionsProps) {
   const { t } = useTranslation()
   const [favorites, setFavorites] = useState<FavoriteDirectory[]>([])
   const [openMenu, setOpenMenu] = useState<string | null>(null) // a favorite's path, 'history', or null
@@ -114,6 +128,53 @@ export function FolderQuickActions({ fileId, onMoved, placement = 'down' }: Fold
     }
   }
 
+  const historyIndex = useMenuKeys(keyboard && openMenu === 'history', {
+    count: history.length,
+    labelOf: (index) => history[index]?.split('/').pop() || null,
+    onEnter: (index) => void moveTo(history[index]),
+    resetKey: 'history',
+  })
+
+  // Digits are matched by physical key (Digit1..9 / Numpad), so French AZERTY
+  // works without Shift. Re-registered every render so `favorites` and the
+  // handlers are never stale; on `window` so it runs ahead of the player.
+  useEffect(() => {
+    if (!keyboard) {
+      return
+    }
+    function handleKeyDown(event: KeyboardEvent) {
+      if (
+        event.ctrlKey ||
+        event.altKey ||
+        event.metaKey ||
+        event.repeat ||
+        isTypingTarget(event.target) ||
+        modalCount() > 1
+      ) {
+        return
+      }
+      const match = /^(?:Digit|Numpad)(\d)$/.exec(event.code)
+      if (!match) {
+        return
+      }
+      const digit = Number(match[1])
+      if (digit === 0) {
+        if (history.length === 0) {
+          return
+        }
+        setOpenMenu(openMenu === 'history' ? null : 'history')
+      } else if (favorites[digit - 1]) {
+        void handleFavoriteClick(favorites[digit - 1])
+      } else {
+        return
+      }
+      event.preventDefault()
+      event.stopPropagation()
+    }
+    window.addEventListener('keydown', handleKeyDown, true)
+    return () => window.removeEventListener('keydown', handleKeyDown, true)
+  })
+
   if (favorites.length === 0 && history.length === 0) {
     return null
   }
@@ -128,33 +189,46 @@ export function FolderQuickActions({ fileId, onMoved, placement = 'down' }: Fold
             type="button"
             className="folder-quick-actions__button"
             aria-label={t('library.folderHistory')}
-            title={t('library.folderHistory')}
+            title={keyboard ? `${t('library.folderHistory')} (0)` : t('library.folderHistory')}
             onClick={() => setOpenMenu(openMenu === 'history' ? null : 'history')}
           >
             <History size={14} />
           </button>
           {openMenu === 'history' && (
             <div className="folder-quick-actions__history-menu" onClick={(event) => event.stopPropagation()}>
-              <HistoryFolderMenu paths={history} rootLabel={t('library.root')} onSelect={(path) => void moveTo(path)} />
+              <HistoryFolderMenu
+                paths={history}
+                rootLabel={t('library.root')}
+                onSelect={(path) => void moveTo(path)}
+                activeIndex={keyboard ? historyIndex : undefined}
+              />
             </div>
           )}
         </div>
       )}
 
-      {favorites.map((fav) => (
+      {openMenu && <MenuEscape onClose={() => setOpenMenu(null)} />}
+
+      {favorites.map((fav, favIndex) => (
         <div className="folder-quick-actions__item" key={fav.path}>
           <button
             type="button"
             className="folder-quick-actions__button"
-            title={fav.path || t('library.root')}
+            title={keyboard && favIndex < 9 ? `${fav.path || t('library.root')} (${favIndex + 1})` : fav.path || t('library.root')}
             onClick={() => void handleFavoriteClick(fav)}
             disabled={checkingPath === fav.path}
           >
+            {keyboard && favIndex < 9 && <span className="folder-quick-actions__key">{favIndex + 1}</span>}
             <Folder size={14} /> {fav.name}
             {parentPaths.has(fav.path) && <MenuChevron size={12} className="folder-quick-actions__chevron" />}
           </button>
           {openMenu === fav.path && (
-            <DirectoryMoveMenu rootPath={fav.path} rootName={fav.name} onPick={(path) => void moveTo(path)} />
+            <DirectoryMoveMenu
+              rootPath={fav.path}
+              rootName={fav.name}
+              onPick={(path) => void moveTo(path)}
+              keyboard={keyboard}
+            />
           )}
         </div>
       ))}

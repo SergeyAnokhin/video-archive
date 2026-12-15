@@ -111,7 +111,10 @@ export function PlaybackModal({
     function handleKeyDown(event: KeyboardEvent) {
       if (matchesHotkey(event, 'close')) {
         // A dialog opened on top of the player (move-conflict) owns Esc.
-        if (!hasEscapeHandlers()) {
+        // An open tag popover is a sub-menu: Esc closes just that first.
+        if (openTagPicker !== null) {
+          setOpenTagPicker(null)
+        } else if (!hasEscapeHandlers()) {
           onClose()
         }
         return
@@ -263,7 +266,7 @@ export function PlaybackModal({
             onOpenChange={(open) => setOpenTagPicker(open ? 'user' : null)}
           />
         </div>
-        {onMoved && <FolderQuickActions fileId={file.id} onMoved={onMoved} placement="up" />}
+        {onMoved && <FolderQuickActions fileId={file.id} onMoved={onMoved} placement="up" keyboard />}
       </div>
 
       <div className="playback-overlay__top-right" onClick={(event) => event.stopPropagation()}>
@@ -368,6 +371,8 @@ export function PlaybackModal({
           className="playback-overlay__video"
           controls
           autoPlay
+          // Plays over and over (user request) instead of stopping at the end.
+          loop
           // Always start silent (user request); `muted` also keeps autoplay
           // allowed by browser policy. The user can unmute per video.
           muted

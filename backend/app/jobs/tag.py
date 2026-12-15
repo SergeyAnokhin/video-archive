@@ -194,6 +194,8 @@ def _run_directory_scope(
     from app.jobs import tag_batch
 
     relative_path = params.get("path", "") or ""
+    # A "files" scope tags exactly the ids picked in the library.
+    file_ids = params.get("file_ids") if job["scope_type"] == "files" else None
     skip_processed = params.get("skip_processed", True)
 
     with engine.connect() as conn:
@@ -201,7 +203,10 @@ def _run_directory_scope(
 
         clauses = ["source_id = :sid", "(is_video_supported = 1 OR is_image_supported = 1)"]
         query_params: dict = {"sid": source_id}
-        if relative_path:
+        if file_ids is not None:
+            clauses.append("id IN (" + ", ".join(f":f{i}" for i in range(len(file_ids))) + ")")
+            query_params.update({f"f{i}": file_id for i, file_id in enumerate(file_ids)})
+        elif relative_path:
             clauses.append("(relative_path = :rel OR relative_path LIKE :prefix)")
             query_params["rel"] = relative_path
             query_params["prefix"] = f"{relative_path}/%"

@@ -800,9 +800,12 @@ def run_convert_job(engine, job: dict) -> tuple[str, str]:
     min_size_reduction_percent = conv_settings["min_size_reduction_percent"]
     direct_write_enabled = conv_settings["direct_write_enabled"]
 
-    scope_desc = (
-        "single file" if job["scope_type"] == "file" else f"directory '{params.get('path') or '(whole source)'}'"
-    )
+    if job["scope_type"] == "file":
+        scope_desc = "single file"
+    elif job["scope_type"] == "files":
+        scope_desc = f"{len(params.get('file_ids') or [])} selected file(s)"
+    else:
+        scope_desc = f"directory '{params.get('path') or '(whole source)'}'"
     service.log_event(
         engine, job["id"], None, "info", "job_parameters",
         f"Parameters: scope={scope_desc}, profile='{profile['name']}', mode={mode}, "
@@ -884,12 +887,16 @@ def _run_directory_scope(
     min_size_reduction_percent: float, direct_write_enabled: bool,
 ) -> tuple[str, str]:
     relative_path = params.get("path", "") or ""
+    # A "files" scope converts exactly the ids picked in the library instead
+    # of everything under a directory; each file then goes through the same
+    # per-file pipeline (and safe-replace rules) as a directory run.
+    file_ids = params.get("file_ids") if job["scope_type"] == "files" else None
     skip_processed = params.get("skip_processed", True)
     profile_id = profile["id"]
 
     service.log_event(
         engine, job["id"], None, "info", "job_item_progress",
-        f"Directory: {relative_path or '(whole source)'}",
+        f"{len(file_ids)} selected file(s)" if file_ids is not None else f"Directory: {relative_path or '(whole source)'}",
     )
 
     with engine.connect() as conn:
@@ -899,7 +906,10 @@ def _run_directory_scope(
 
         clauses = ["source_id = :sid", "is_video_supported = 1"]
         query_params: dict = {"sid": source_id}
-        if relative_path:
+        if file_ids is not None:
+            clauses.append("id IN (" + ", ".join(f":f{i}" for i in range(len(file_ids))) + ")")
+            query_params.update({f"f{i}": file_id for i, file_id in enumerate(file_ids)})
+        elif relative_path:
             clauses.append("(relative_path = :rel OR relative_path LIKE :prefix)")
             query_params["rel"] = relative_path
             query_params["prefix"] = f"{relative_path}/%"

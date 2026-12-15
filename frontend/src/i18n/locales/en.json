@@ -3,6 +3,12 @@
     "title": "Video Archive"
   },
   "selection": {
+    "aiTags": "AI tags…",
+    "convert": "Convert…",
+    "convertTitle": "Convert {{count}} selected files",
+    "convertScope": "Scope: the selected files — {{count}}. Only videos are converted; photos in the selection are left out.",
+    "aiTagTitle": "Tag {{count}} selected files with AI",
+    "aiTagScope": "Scope: the selected files — {{count}}. AI tags are added by a background job.",
     "toolbar": "Group actions",
     "select": "Select file",
     "count": "Selected: {{count}}",
@@ -31,6 +37,8 @@
     "tagsReplaceWarning": "The ticked kinds of tags will be removed from all {{count}} files before the new ones are added."
   },
   "hint": {
+    "selectionAiTags": "Tag all selected files with AI in a background job",
+    "selectionConvert": "Convert the selected videos in a background job",
     "selectFile": "Select this file for group actions (Ctrl+click toggles, Shift+click selects a range)",
     "selectionTags": "Add tags to, or replace the tags of, all selected files",
     "selectionMove": "Move all selected files to another folder",
@@ -40,6 +48,8 @@
     "jobs": "Background jobs: conversions, previews, tagging — progress and log",
     "settings": "Settings: sources, conversion, previews, AI tagging, interface",
     "showPreviews": "Show the preview pictures in the grid again",
+    "mediaFitLabel": "Fit or fill pictures",
+    "mediaFit": "Switch every picture and video between whole frame with black bars and filled frame with cropped edges",
     "hidePreviews": "Hide the preview pictures in the grid",
     "search": "Search tags, file names and folders; prefixes tag:, file:, path:",
     "quickFilter": "Filter this folder's files and subfolders by name",
@@ -99,6 +109,9 @@
     "interfaceSection": "Interface",
     "language": "Language",
     "theme": "Theme",
+    "overlayButtonsTitle": "Buttons over pictures and videos",
+    "overlayButtonsHint": "Applies to every button drawn over the full-screen player, image viewer and full-size view: navigation, close, delete, tags, folders and seeking. 0% is solid black, 100% leaves only the icon.",
+    "overlayButtonsTransparency": "Button transparency",
     "folderLabelSizeTitle": "Folder name on preview",
     "folderLabelSizeHint": "Folder cards show the folder name over the bottom-left of their preview. Font size of that label; stored in this browser only.",
     "folderLabelSize": "Label font size",
@@ -950,6 +963,7 @@
     "resume": "Resume",
     "restart": "Restart",
     "remove": "Remove",
+    "scopeSelectedFiles": "{{count}} selected files",
     "scopeWholeSource": "Whole source",
     "indicatorTooltip": "{{jobType}} — {{current}}",
     "interruptedTooltip": "Interrupted by a backend restart — click Restart to resume",

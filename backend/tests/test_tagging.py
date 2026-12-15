@@ -895,3 +895,23 @@ def test_tag_job_fails_without_vocabulary(engine, source):
     job = service.create_job(engine, "tag", "source", None, {"path": ""})
     with pytest.raises(RuntimeError, match="vocabulary"):
         tag_job.run_tag_job(engine, job)
+
+
+@pytest.mark.skipif(ffmpeg_missing, reason="ffmpeg/ffprobe not on PATH")
+def test_tag_job_files_scope_tags_only_the_listed_files(engine, source, stub_provider):
+    _enable_openrouter(engine)
+    tags_service.create_tag(engine, {"display_name": "Beach"})
+    make_video(source["root"] / "clips" / "a.mp4", duration=2.0, size="320x240")
+    make_video(source["root"] / "clips" / "b.mp4", duration=2.0, size="320x240")
+    scan_source(engine, source["id"], source["root"])
+    with engine.connect() as conn:
+        a_id = conn.execute(text("SELECT id FROM files WHERE relative_path = 'clips/a.mp4'")).scalar()
+
+    job = service.create_job(engine, "tag", "files", None, {"file_ids": [a_id], "skip_processed": True})
+    status, message = tag_job.run_tag_job(engine, job)
+
+    assert status == "completed"
+    assert "1 of 1" in message
+    with engine.connect() as conn:
+        tagged = conn.execute(text("SELECT relative_path FROM files WHERE tagged_at IS NOT NULL")).scalars().all()
+    assert tagged == ["clips/a.mp4"]

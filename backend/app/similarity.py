@@ -195,6 +195,7 @@ def find_similar(
                     "relative_path": row.relative_path,
                     "file_name": row.file_name,
                     "distance": round(distance, 2),
+                    "similarity": max(0, min(100, round(100 * (1 - distance / (HASH_SIZE * HASH_SIZE))))),
                 }
             )
 
