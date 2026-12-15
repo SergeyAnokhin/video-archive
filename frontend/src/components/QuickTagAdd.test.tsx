@@ -33,7 +33,7 @@ const IDLE: QuickTagState = {
   status: 'idle', unseen: false, tag_count: 0, error: null, provider_type: null, model_name: null,
 }
 
-function mockBackend(opts: { tags: FileTagAssignment[]; quick: QuickTagState }) {
+function mockBackend(opts: { tags: FileTagAssignment[]; quick: QuickTagState; used?: unknown[] }) {
   const calls: string[] = []
   let quick = opts.quick
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -51,7 +51,7 @@ function mockBackend(opts: { tags: FileTagAssignment[]; quick: QuickTagState }) 
       case 'POST /api/files/f1/quick-tag/seen':
         return jsonResponse({ ...quick, unseen: false })
       case 'GET /api/tags/used':
-        return jsonResponse({ tags: [] })
+        return jsonResponse({ tags: opts.used ?? [] })
       case 'DELETE /api/files/f1/tags/t1':
         return jsonResponse({ deleted: true })
       default:
@@ -87,6 +87,19 @@ describe('QuickTagAdd', () => {
     fireEvent.click(screen.getByRole('button', { name: /remove tag|удалить тег/i }))
     await waitFor(() => expect(screen.queryByText('Beach')).toBeNull())
     expect(calls).toContain('DELETE /api/files/f1/tags/t1')
+  })
+
+  it('does not suggest user-defined tags (they have their own button)', async () => {
+    const pool = [
+      { ...fileTag('t3', 'Sunset'), id: 't3' },
+      { ...fileTag('t4', 'Rewatch', { is_user_defined: true, is_ai_vocabulary: false }), id: 't4' },
+    ]
+    mockBackend({ tags: [], quick: IDLE, used: pool })
+    render(<QuickTagAdd fileId="f1" />)
+    fireEvent.click(screen.getByRole('button', { name: /add tag|добавить тег/i }))
+
+    await screen.findByText('Sunset')
+    expect(screen.queryByText('Rewatch')).toBeNull()
   })
 
   it('starts the AI run in the background and shows it as running', async () => {

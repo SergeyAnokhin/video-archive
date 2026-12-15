@@ -100,7 +100,10 @@ export function QuickTagAdd({ fileId, onTagAdded, open: controlledOpen, onOpenCh
           if (!cancelled) {
             // While typing, show every match (not just the 10-per-block cap
             // meant to keep the empty-input list compact).
-            setSuggestions(buildTagSuggestions(getRecentTags(), data.tags, query ? 50 : 10))
+            // User-defined tags are left out (user request): they have their
+            // own button, so this one stays the AI-vocabulary + ad-hoc side.
+            const pool = data.tags.filter((tag) => !tag.is_user_defined)
+            setSuggestions(buildTagSuggestions(getRecentTags(), pool, query ? 50 : 10))
           }
         } catch {
           if (!cancelled) {
