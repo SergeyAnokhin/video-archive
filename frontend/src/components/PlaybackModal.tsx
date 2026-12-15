@@ -51,6 +51,16 @@ export function PlaybackModal({
   // one while the other was already open left both stacked on screen).
   const [openTagPicker, setOpenTagPicker] = useState<'quick' | 'user' | null>(null)
   const swipeStartRef = useRef<{ pointerId: number; x: number; y: number } | null>(null)
+  const videoRef = useRef<HTMLVideoElement | null>(null)
+
+  // Big forward-seek buttons (user request: the native scrub bar is hard to
+  // hit precisely, so tapping +10 s / +1 min repeatedly is how you skim).
+  function seekForward(seconds: number) {
+    const video = videoRef.current
+    if (video) {
+      video.currentTime = video.currentTime + seconds
+    }
+  }
 
   useEffect(() => {
     let cancelled = false
@@ -182,6 +192,28 @@ export function PlaybackModal({
             onOpenChange={(open) => setOpenTagPicker(open ? 'user' : null)}
           />
         </div>
+        {info && mode === 'stream' && (
+          <div className="playback-overlay__seek">
+            <button
+              type="button"
+              className="playback-overlay__seek-btn"
+              aria-label={t('playbackModal.seekForward10')}
+              title={t('playbackModal.seekForward10')}
+              onClick={() => seekForward(10)}
+            >
+              {t('playbackModal.seekForward10Short')}
+            </button>
+            <button
+              type="button"
+              className="playback-overlay__seek-btn"
+              aria-label={t('playbackModal.seekForward60')}
+              title={t('playbackModal.seekForward60')}
+              onClick={() => seekForward(60)}
+            >
+              {t('playbackModal.seekForward60Short')}
+            </button>
+          </div>
+        )}
         {onMoved && <FolderQuickActions fileId={file.id} onMoved={onMoved} placement="up" />}
       </div>
 
@@ -279,6 +311,7 @@ export function PlaybackModal({
           // unmount/remount a fresh <video> per file, which does load its
           // <source> normally, same as a first-ever mount.
           key={file.id}
+          ref={videoRef}
           className="playback-overlay__video"
           controls
           autoPlay
