@@ -367,21 +367,35 @@ export function TagBenchmarkModal({ file, onClose }: TagBenchmarkModalProps) {
     return (
       <li key={entry.id} className="tag-bench__model">
         <div className="tag-bench__model-row">
-          <button
-            type="button"
-            className="tag-bench__model-name"
-            disabled={!result}
-            aria-expanded={isOpen}
-            onClick={() => setExpanded(isOpen ? null : entry.id)}
-          >
-            {result ? isOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} /> : null}
-            <span className="tag-bench__model-title">
-              <span className="tag-bench__provider">{entry.provider_type}</span>
-              <span className="tag-bench__slash">/</span>
-              {entry.vision_model}
-            </span>
-          </button>
-          <ModelLink providerType={entry.provider_type} modelId={entry.vision_model} />
+          <span className="tag-bench__name-cell">
+            <button
+              type="button"
+              className="tag-bench__icon-btn tag-bench__remove"
+              aria-label={t('tagBench.removeModel')}
+              title={t('tagBench.removeModel')}
+              disabled={running}
+              onClick={() => setRemoved((current) => new Set(current).add(entry.id))}
+            >
+              <X size={12} />
+            </button>
+            <button
+              type="button"
+              className="tag-bench__model-name"
+              disabled={!result}
+              aria-expanded={isOpen}
+              onClick={() => setExpanded(isOpen ? null : entry.id)}
+            >
+              <span className="tag-bench__chevron">
+                {result ? isOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} /> : null}
+              </span>
+              <span className="tag-bench__model-title">
+                <span className="tag-bench__provider">{entry.provider_type}</span>
+                <span className="tag-bench__slash">/</span>
+                {entry.vision_model}
+              </span>
+            </button>
+            <ModelLink providerType={entry.provider_type} modelId={entry.vision_model} />
+          </span>
           <span className="tag-bench__quality">
             <QualityBadge quality={history?.quality} benchF1={history?.bench_f1} />
             {history?.quality.score != null && <span className="tag-bench__muted">{history.quality.score}</span>}
@@ -465,16 +479,6 @@ export function TagBenchmarkModal({ file, onClose }: TagBenchmarkModalProps) {
                 <FileText size={12} />
               </button>
             )}
-            <button
-              type="button"
-              className="tag-bench__icon-btn tag-bench__remove"
-              aria-label={t('tagBench.removeModel')}
-              title={t('tagBench.removeModel')}
-              disabled={running}
-              onClick={() => setRemoved((current) => new Set(current).add(entry.id))}
-            >
-              <X size={12} />
-            </button>
           </span>
         </div>
         {result && isOpen && (

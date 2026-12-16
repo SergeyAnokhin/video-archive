@@ -184,7 +184,7 @@
 
 .tag-bench__model-row {
   display: grid;
-  grid-template-columns: minmax(160px, 1fr) 84px 62px 156px 72px minmax(150px, 210px) 88px;
+  grid-template-columns: minmax(220px, 1fr) 84px 62px 156px 72px minmax(150px, 210px) 56px;
   align-items: center;
   column-gap: var(--space-2);
   padding: 4px var(--space-2);
@@ -193,6 +193,7 @@
 
 .tag-bench__model-name {
   display: flex;
+  flex: 0 1 auto;
   align-items: center;
   gap: 4px;
   min-width: 0;
@@ -264,7 +265,7 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-1);
-  padding: 2px var(--space-3) var(--space-2) 20px;
+  padding: 2px var(--space-3) var(--space-2) 52px;
 }
 
 .tag-bench__result-group {
@@ -330,6 +331,11 @@
   cursor: pointer;
 }
 
+/* "Model" title lines up with the names, past the ✕ and chevron. */
+.tag-bench__sort--name {
+  padding-left: 40px;
+}
+
 .tag-bench__sort:hover,
 .tag-bench__sort--active {
   color: var(--color-text);
@@ -387,13 +393,27 @@
   gap: 2px;
 }
 
-/* Removing a model sits alone at the far right, apart from the per-row
-   retry / inspect buttons and the expand chevron at the left. */
+/* First cell of a row: remove (✕), expand chevron + name, then the docs link
+   right after the name. The divider keeps ✕ visually apart from the chevron and
+   from the per-row retry / inspect buttons at the far right. */
+.tag-bench__name-cell {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
 .tag-bench__remove {
-  margin-left: var(--space-2);
-  padding-left: var(--space-2);
-  border-left: 1px solid var(--color-border);
-  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+  margin-right: 2px;
+  padding-right: var(--space-2);
+  border-right: 1px solid var(--color-border);
+  border-radius: var(--radius-sm) 0 0 var(--radius-sm);
+}
+
+.tag-bench__chevron {
+  display: inline-flex;
+  flex-shrink: 0;
+  width: 12px;
 }
 
 .tag-bench__remove:hover:not(:disabled) {
