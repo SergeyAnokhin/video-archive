@@ -28,34 +28,65 @@
   opacity: 0.8;
 }
 
-.mini-meter {
+.quality-badge {
   display: inline-flex;
   align-items: center;
   gap: 3px;
-  font-size: 11px;
   cursor: default;
 }
 
-.mini-meter__track {
-  width: 26px;
-  height: 5px;
-  overflow: hidden;
-  background: rgba(255, 255, 255, 0.12);
-  border-radius: 3px;
+.quality-badge__dot {
+  width: 9px;
+  height: 9px;
+  box-sizing: border-box;
+  border-radius: 50%;
 }
 
-.mini-meter__fill {
-  display: block;
-  height: 100%;
-  border-radius: 3px;
-}
-
-.mini-meter__fill--good {
+.quality-badge__dot--good {
   background: var(--color-success);
 }
 
-.mini-meter__fill--neutral {
+.quality-badge__dot--mid {
   background: var(--color-warning);
+}
+
+.quality-badge__dot--bad {
+  background: #ff5c5c;
+}
+
+/* No data: an empty ring. */
+.quality-badge__dot--none {
+  border: 1px solid var(--color-text-muted);
+}
+
+/* Confidence: three ascending bars, filled up to the attempt-count level. */
+.quality-badge__bars {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 1px;
+  height: 9px;
+}
+
+.quality-badge__bar {
+  width: 3px;
+  background: var(--color-text-muted);
+  opacity: 0.25;
+}
+
+.quality-badge__bar:nth-child(1) {
+  height: 3px;
+}
+
+.quality-badge__bar:nth-child(2) {
+  height: 6px;
+}
+
+.quality-badge__bar:nth-child(3) {
+  height: 9px;
+}
+
+.quality-badge__bar--on {
+  opacity: 0.9;
 }
 
 /* Lying battery: 40px total, the nub is part of that width. */

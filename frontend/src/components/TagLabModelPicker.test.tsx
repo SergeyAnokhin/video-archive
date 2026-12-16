@@ -6,8 +6,8 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import '../i18n'
-import type { ModelStar, ProviderEntry } from '../types/api'
-import { StarRating } from './ModelMeters'
+import type { ModelQuality, ModelStar, ModelStats, ProviderEntry } from '../types/api'
+import { QualityBadge, StarRating } from './ModelMeters'
 import { TagLabModelPicker } from './TagLabModelPicker'
 
 function entry(id: string, model: string): ProviderEntry {
@@ -52,5 +52,48 @@ describe('StarRating', () => {
     rerender(<StarRating value={3} onChange={onChange} />)
     fireEvent.click(screen.getAllByRole('radio')[2])
     expect(onChange).toHaveBeenLastCalledWith(null)
+  })
+})
+
+function quality(overrides: Partial<ModelQuality>): ModelQuality {
+  return {
+    score: null, level: 'none', confidence: 0, attempts: 0, precision: null, recall: null, tags_kept: 0,
+    tags_removed: 0, tags_added: 0, bench_files: 0, ignored_runs: 0, legacy_skipped: 0, ...overrides,
+  }
+}
+
+describe('QualityBadge', () => {
+  afterEach(cleanup)
+
+  it('shows an empty ring and a hint when the model has no data', () => {
+    const { container } = render(<QualityBadge quality={quality({})} benchF1={null} />)
+    expect(container.querySelector('.quality-badge__dot--none')).not.toBeNull()
+    expect(container.querySelectorAll('.quality-badge__bar--on')).toHaveLength(0)
+    expect(container.querySelector('.quality-badge')?.getAttribute('title')).toMatch(/\S/)
+  })
+
+  it('colours the dot by level, lights bars by confidence and explains the score in the tooltip', () => {
+    const { container } = render(
+      <QualityBadge
+        quality={quality({ score: 77, level: 'good', confidence: 2, attempts: 5, precision: 88, recall: 68, tags_kept: 9, bench_files: 2 })}
+        benchF1={0.71}
+      />,
+    )
+    expect(container.querySelector('.quality-badge__dot--good')).not.toBeNull()
+    expect(container.querySelectorAll('.quality-badge__bar--on')).toHaveLength(2)
+    const title = container.querySelector('.quality-badge')?.getAttribute('title') ?? ''
+    expect(title).toContain('77')
+    expect(title).toContain('88')
+    expect(title).toContain('71')
+  })
+
+  it('is the first cell of a picker row', () => {
+    const stats = { provider_type: 'gemini', model_name: 'm-a', quality: quality({ score: 40, level: 'bad', confidence: 1, attempts: 1 }) } as ModelStats
+    const { container } = render(
+      <TagLabModelPicker
+        entries={[entry('a', 'm-a')]} prices={[]} ratings={[stats]} stars={[]} value="a" onChange={() => {}} disabled={false}
+      />,
+    )
+    expect(container.querySelector('.tag-lab-model-picker__row')?.firstElementChild?.querySelector('.quality-badge__dot--bad')).not.toBeNull()
   })
 })

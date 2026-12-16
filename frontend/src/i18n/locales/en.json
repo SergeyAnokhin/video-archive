@@ -763,13 +763,15 @@
     "priceOutputPlaceholder": "$ out / 1M",
     "priceSave": "Save",
     "priceBatteryTooltip": "Relative cost of a call: ${{cost}} per 1M tokens (input 4 : output 1). A full bar is the most expensive model in the list; the scale is logarithmic.",
-    "statsLikeRatioTooltip": "Share of liked tags among all liked/disliked tags from this model's runs (ignores tags with no vote).",
-    "statsLikeRatioValue": "{{percent}}%",
-    "statsPercentValue": "{{percent}}%",
-    "statsChangedTooltip": "Share of runs applied with edits — tags added and/or removed before applying, out of all runs.",
-    "statsTotalRunsTooltip": "Total number of attempts (runs) with this model.",
-    "statsTagsTooltip": "Tags from applied suggestions: kept / taken out by you / added by you because the model missed them.",
-    "statsTagsValue": "{{kept}} ✓ · {{removed}} ✕ · {{added}} +"
+    "qualityNone": "No quality data yet: run the model and apply the result.",
+    "qualityHeader": "Quality {{score}}/100 · confidence: {{confidence}} (attempts: {{attempts}})",
+    "qualityConfidence1": "low",
+    "qualityConfidence2": "medium",
+    "qualityConfidence3": "high",
+    "qualityPrecision": "🎯 Precision {{percent}}%: of what it suggested you kept {{kept}}, removed {{removed}}",
+    "qualityRecall": "🔎 Recall {{percent}}%: you added {{added}} (counted at half weight)",
+    "qualityBench": "🧪 Benchmark: {{count}} files, F1 {{f1}}%",
+    "qualitySkipped": "⏸ Not counted: runs with no apply and no votes — {{ignored}}, old records without detail — {{legacy}}"
   },
   "previewSettings": {
     "title": "Preview",

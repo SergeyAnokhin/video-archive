@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { ModelPricing, ModelStar, ModelStats, ProviderEntry } from '../types/api'
 import { blendedPrice, modelKey, priceFill, priceFor, sortByStars, starsFor } from '../utils/modelMeters'
-import { MiniMeter, PriceBattery, StarRating } from './ModelMeters'
+import { PriceBattery, QualityBadge, StarRating } from './ModelMeters'
 
 interface TagLabModelPickerProps {
   entries: ProviderEntry[]
@@ -25,16 +25,12 @@ function statsFor(entry: ProviderEntry, ratings: ModelStats[]): ModelStats | und
     : undefined
 }
 
-function percent(part: number, whole: number): number {
-  return whole > 0 ? Math.round((part / whole) * 100) : 0
-}
-
 // Row content shared between the closed toggle and each open-list option.
 // A fixed-column grid (user request -- everything one above the other down
-// the list): name | personal stars | like / unchanged / edited meters | runs
-// | $in/$out | price battery. A column without data stays an empty cell so
-// the others don't shift. A native <option> can't carry this, hence a custom
-// popover instead of <select> below.
+// the list): quality badge | name | personal stars | $in/$out | price battery.
+// A column without data stays an empty cell so the others don't shift. A
+// native <option> can't carry this, hence a custom popover instead of
+// <select> below.
 function ModelRow({
   entry,
   prices,
@@ -53,16 +49,12 @@ function ModelRow({
   const price = priceFor(entry, prices)
   const stats = statsFor(entry, ratings)
   const cost = blendedPrice(price)
-  const votes = stats ? stats.likes + stats.dislikes : 0
-  const runs = stats?.runs_total ?? 0
-
-  const likePercent = stats ? percent(stats.likes, votes) : 0
-  const unchangedPercent = stats ? percent(stats.applied_unchanged_count, runs) : 0
-  const changedPercent = stats ? percent(stats.applied_changed_count, runs) : 0
-  const tagsTotal = stats ? stats.tags_kept + stats.tags_removed + stats.tags_added : 0
-
   return (
     <span className="tag-lab-model-picker__row">
+      <span className="tag-lab-model-picker__cell">
+        <QualityBadge quality={stats?.quality} benchF1={stats?.bench_f1} />
+      </span>
+
       <span className="tag-lab-model-picker__name">
         {hasCustomName && <span className="tag-lab-model-picker__custom-name">{entry.display_name}</span>}
         <span className="tag-lab-model-picker__pair">
@@ -74,51 +66,6 @@ function ModelRow({
 
       <span className="tag-lab-model-picker__cell">
         <StarRating value={starsFor(entry, stars)} size={11} />
-      </span>
-
-      <span className="tag-lab-model-picker__cell">
-        {votes > 0 && (
-          <MiniMeter
-            icon="👍"
-            tone="good"
-            fill={likePercent / 100}
-            title={`${t('tagLab.statsLikeRatioTooltip')}: ${t('tagLab.statsLikeRatioValue', { percent: likePercent })}`}
-          />
-        )}
-      </span>
-      <span className="tag-lab-model-picker__cell">
-        {runs > 0 && (
-          <MiniMeter
-            icon="✅"
-            tone="good"
-            fill={unchangedPercent / 100}
-            title={`${t('tagLab.statsUnchangedTooltip')}: ${t('tagLab.statsPercentValue', { percent: unchangedPercent })}`}
-          />
-        )}
-      </span>
-      <span className="tag-lab-model-picker__cell">
-        {runs > 0 && (
-          <MiniMeter
-            icon="✏️"
-            tone="neutral"
-            fill={changedPercent / 100}
-            title={`${t('tagLab.statsChangedTooltip')}: ${t('tagLab.statsPercentValue', { percent: changedPercent })}`}
-          />
-        )}
-      </span>
-      <span
-        className="tag-lab-model-picker__cell tag-lab-model-picker__runs"
-        title={
-          tagsTotal > 0 && stats
-            ? `${t('tagLab.statsTagsTooltip')}: ${t('tagLab.statsTagsValue', {
-                kept: stats.tags_kept,
-                removed: stats.tags_removed,
-                added: stats.tags_added,
-              })}`
-            : t('tagLab.statsTotalRunsTooltip')
-        }
-      >
-        {runs > 0 && <>🔁 {runs}</>}
       </span>
 
       <span className="tag-lab-model-picker__cell tag-lab-model-picker__price">

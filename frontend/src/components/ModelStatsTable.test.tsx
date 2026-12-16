@@ -14,7 +14,12 @@ function stats(overrides: Partial<ModelStats>): ModelStats {
     provider_type: 'openrouter', model_name: 'model-a', likes: 0, dislikes: 0, runs_total: 0,
     applied_count: 0, not_applied_count: 0, applied_unchanged_count: 0, applied_changed_count: 0,
     tags_kept: 0, tags_removed: 0, tags_added: 0,
-    bench_files: 0, bench_f1: null, bench_precision: null, bench_recall: null, ...overrides,
+    bench_files: 0, bench_f1: null, bench_precision: null, bench_recall: null,
+    quality: {
+      score: null, level: 'none', confidence: 0, attempts: 0, precision: null, recall: null, tags_kept: 0,
+      tags_removed: 0, tags_added: 0, bench_files: 0, ignored_runs: 0, legacy_skipped: 0,
+    },
+    ...overrides,
   }
 }
 

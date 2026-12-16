@@ -136,7 +136,7 @@
 .tag-lab-model-picker__row {
   display: grid;
   flex: 1;
-  grid-template-columns: minmax(0, 1fr) 62px 46px 46px 46px 38px 92px 40px;
+  grid-template-columns: 34px minmax(0, 1fr) 62px 92px 40px;
   align-items: center;
   column-gap: var(--space-2);
   min-width: 0;
@@ -149,10 +149,6 @@
   align-items: center;
   min-width: 0;
   white-space: nowrap;
-}
-
-.tag-lab-model-picker__runs {
-  cursor: default;
 }
 
 .tag-lab-model-picker__name {

@@ -25,6 +25,8 @@ from datetime import datetime, timezone
 
 from sqlalchemy import text
 
+from app import model_quality
+
 
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
@@ -194,6 +196,8 @@ def get_model_stats(engine, provider_type: str, model_name: str | None) -> dict:
         "bench_f1": round(bench_row.f1, 4) if bench_row.files else None,
         "bench_precision": round(bench_row.precision, 4) if bench_row.files else None,
         "bench_recall": round(bench_row.recall, 4) if bench_row.files else None,
+        # The single quality indicator shown in the model picker.
+        "quality": model_quality.quality_for(engine, provider_type, model_name),
     }
 
 

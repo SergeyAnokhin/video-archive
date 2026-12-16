@@ -763,13 +763,15 @@
     "priceOutputPlaceholder": "$ выход / 1М",
     "priceSave": "Сохранить",
     "priceBatteryTooltip": "Относительная стоимость вызова: ${{cost}} за 1M токенов (вход 4 : выход 1). Полная шкала — самая дорогая модель в списке, шкала логарифмическая.",
-    "statsLikeRatioTooltip": "Доля лайкнутых тегов среди всех оценённых (лайк/дизлайк) тегов этой модели (теги без оценки не учитываются).",
-    "statsLikeRatioValue": "{{percent}}%",
-    "statsPercentValue": "{{percent}}%",
-    "statsChangedTooltip": "Доля попыток, применённых с правками — теги были добавлены и/или убраны перед применением, от общего числа попыток.",
-    "statsTotalRunsTooltip": "Общее количество попыток (запусков) с этой моделью.",
-    "statsTagsTooltip": "Теги из применённых предложений: оставлено / удалено вами / добавлено вами, потому что модель их пропустила.",
-    "statsTagsValue": "{{kept}} ✓ · {{removed}} ✕ · {{added}} +"
+    "qualityNone": "Данных о качестве пока нет: запустите модель и примените результат.",
+    "qualityHeader": "Качество {{score}}/100 · надёжность: {{confidence}} (попыток: {{attempts}})",
+    "qualityConfidence1": "низкая",
+    "qualityConfidence2": "средняя",
+    "qualityConfidence3": "высокая",
+    "qualityPrecision": "🎯 Точность {{percent}}%: из предложенного оставлено {{kept}}, убрано {{removed}}",
+    "qualityRecall": "🔎 Полнота {{percent}}%: добавлено вами {{added}} (считается вполовину)",
+    "qualityBench": "🧪 Прогонка: файлов {{count}}, F1 {{f1}}%",
+    "qualitySkipped": "⏸ Не учтено: запусков без применения и без оценок — {{ignored}}, старых записей без деталей — {{legacy}}"
   },
   "previewSettings": {
     "title": "Превью",

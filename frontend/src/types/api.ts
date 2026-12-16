@@ -583,6 +583,26 @@ export interface ModelImportReport {
   keys_set: ProviderType[]
 }
 
+export type ModelQualityLevel = 'none' | 'bad' | 'mid' | 'good'
+
+// Single quality indicator from the user's own behaviour (`app/model_quality.py`).
+// `score` is null while there is no usable data; `confidence` 0..3 is how many
+// attempts stand behind it.
+export interface ModelQuality {
+  score: number | null
+  level: ModelQualityLevel
+  confidence: 0 | 1 | 2 | 3
+  attempts: number
+  precision: number | null
+  recall: number | null
+  tags_kept: number
+  tags_removed: number
+  tags_added: number
+  bench_files: number
+  ignored_runs: number
+  legacy_skipped: number
+}
+
 export interface ModelStats {
   provider_type: ProviderType
   model_name: string | null
@@ -604,6 +624,7 @@ export interface ModelStats {
   bench_f1: number | null
   bench_precision: number | null
   bench_recall: number | null
+  quality: ModelQuality
 }
 
 export interface TagDescriptionsImportReport {

@@ -1,5 +1,6 @@
 import { Star } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
+import type { ModelQuality } from '../types/api'
 import './ModelMeters.css'
 
 interface StarRatingProps {
@@ -42,25 +43,50 @@ export function StarRating({ value, onChange, size = 12 }: StarRatingProps) {
   )
 }
 
-interface MiniMeterProps {
-  icon: string
-  // 0..1
-  fill: number
-  tone: 'good' | 'neutral'
-  title: string
+interface QualityBadgeProps {
+  quality: ModelQuality | undefined
+  // Average F1 (0..1) of the tag-tuning benchmark, for the tooltip only.
+  benchF1: number | null | undefined
 }
 
-// Small horizontal bar standing in for a percentage (user request -- read
-// quality at a glance instead of reading digits; exact number is the tooltip).
-export function MiniMeter({ icon, fill, tone, title }: MiniMeterProps) {
+// The one-glance quality indicator (user request, replaces the separate like /
+// unchanged / edited meters): a dot coloured by the score plus 1-3 bars for how
+// many attempts the score rests on. Empty ring = no data yet. The breakdown is
+// the tooltip.
+export function QualityBadge({ quality, benchF1 }: QualityBadgeProps) {
+  const { t } = useTranslation()
+  const level = quality?.level ?? 'none'
+  const confidence = quality?.confidence ?? 0
+  let title = t('tagLab.qualityNone')
+  if (quality && quality.score != null) {
+    const lines = [
+      t('tagLab.qualityHeader', {
+        score: quality.score,
+        confidence: t(`tagLab.qualityConfidence${confidence}`),
+        attempts: quality.attempts,
+      }),
+      t('tagLab.qualityPrecision', {
+        percent: quality.precision,
+        kept: quality.tags_kept,
+        removed: quality.tags_removed,
+      }),
+      t('tagLab.qualityRecall', { percent: quality.recall, added: quality.tags_added }),
+    ]
+    if (quality.bench_files > 0 && benchF1 != null) {
+      lines.push(t('tagLab.qualityBench', { count: quality.bench_files, f1: Math.round(benchF1 * 100) }))
+    }
+    if (quality.ignored_runs > 0 || quality.legacy_skipped > 0) {
+      lines.push(t('tagLab.qualitySkipped', { ignored: quality.ignored_runs, legacy: quality.legacy_skipped }))
+    }
+    title = lines.join('\n')
+  }
   return (
-    <span className="mini-meter" title={title}>
-      <span className="mini-meter__icon">{icon}</span>
-      <span className="mini-meter__track">
-        <span
-          className={`mini-meter__fill mini-meter__fill--${tone}`}
-          style={{ width: `${Math.round(Math.min(1, Math.max(0, fill)) * 100)}%` }}
-        />
+    <span className="quality-badge" title={title}>
+      <span className={`quality-badge__dot quality-badge__dot--${level}`} />
+      <span className="quality-badge__bars">
+        {[1, 2, 3].map((bar) => (
+          <span key={bar} className={`quality-badge__bar${bar <= confidence ? ' quality-badge__bar--on' : ''}`} />
+        ))}
       </span>
     </span>
   )
