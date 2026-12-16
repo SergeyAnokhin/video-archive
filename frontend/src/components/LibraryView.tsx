@@ -49,7 +49,8 @@ import { TagLabModal } from './TagLabModal'
 import { api, ApiError, tryApi } from '../api/client'
 import type { DirectoryChildrenResponse, DirectoryRefreshResponse, FileEntry, JobSummary } from '../types/api'
 import { formatSize } from '../utils/format'
-import { filesBeingConverted, type LargestFilesResponse, type LargestMode } from '../utils/largestFiles'
+import { useLargestFiles } from '../hooks/useLargestFiles'
+import { filesBeingConverted, type ConvertState, type LargestMode } from '../utils/largestFiles'
 import { hasEscapeHandlers } from '../hooks/useEscapeClose'
 import { isTypingTarget, matchesHotkey, modalCount, withHotkey } from '../utils/hotkeys'
 import { refreshPreviewCache } from '../utils/previewUrl'
@@ -79,6 +80,8 @@ interface LibraryViewProps {
 // "Split by date" appears in the folder menu once a folder holds more files than this.
 const DATE_SPLIT_MIN_FILES = 100
 
+const NO_CONVERTING: ReadonlyMap<string, ConvertState> = new Map()
+
 const SORT_ICON: Record<SortBy, typeof ArrowDownAZ> = {
   name: ArrowDownAZ,
   size: HardDrive,
@@ -103,7 +106,6 @@ export function LibraryView({
 }: LibraryViewProps) {
   const { t } = useTranslation()
   const { jobs, activeJob, jobItemsById, refresh: refreshJobs } = useJobs()
-  const [largestTotals, setLargestTotals] = useState<{ count: number; sizeBytes: number } | null>(null)
   const converting = largest ? filesBeingConverted(jobs, jobItemsById) : null
   const [data, setData] = useState<DirectoryChildrenResponse | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -127,6 +129,15 @@ export function LibraryView({
   const [historyOpen, setHistoryOpen] = useState(false)
   const [sortBy, setSortBy] = useState<SortBy>('name')
   const [reloadTick, setReloadTick] = useState(0)
+  // Largest-files mode: the grid's data comes from this list instead of a folder.
+  const { list: largestList, failed: largestFailed } = useLargestFiles(largest, reloadTick, converting ?? NO_CONVERTING)
+  useEffect(() => {
+    if (largest) {
+      setData(largestList ? { path: '', directories: [], files: largestList.files } : null)
+      setError(largestFailed && !largestList ? t('largest.loadFailed') : null)
+      setErrorCode(undefined)
+    }
+  }, [largest, largestList, largestFailed, t])
   const [searchFiles, setSearchFiles] = useState<FileEntry[]>([])
   const [createFolderOpen, setCreateFolderOpen] = useState(false)
   const [quickFilterOpen, setQuickFilterOpen] = useState(false)
@@ -270,9 +281,12 @@ export function LibraryView({
     // per-item update) fetches quietly and swaps the grid's data in place,
     // so cards update without a flash back to "Loading...". The largest-files
     // list is one location whatever its filters, so changing them swaps in place too.
-    const location = largest ? '\0largest' : path
-    const isNewLocation = lastLoadedPathRef.current !== location
-    lastLoadedPathRef.current = location
+    if (largest) {
+      lastLoadedPathRef.current = '\0largest' // the list comes from `useLargestFiles`
+      return
+    }
+    const isNewLocation = lastLoadedPathRef.current !== path
+    lastLoadedPathRef.current = path
     if (isNewLocation) {
       setData(null)
       setError(null)
@@ -281,17 +295,6 @@ export function LibraryView({
 
     async function load() {
       try {
-        if (largest) {
-          const params = new URLSearchParams({ kind: largest.kind, limit: String(largest.limit) })
-          const json = await api<LargestFilesResponse>(`/api/largest-files?${params.toString()}`)
-          if (!cancelled) {
-            setData({ path: '', directories: [], files: json.files })
-            setLargestTotals({ count: json.total, sizeBytes: json.total_size_bytes })
-            setError(null)
-            setErrorCode(undefined)
-          }
-          return
-        }
         const params = new URLSearchParams({ path, include_status: 'true', include_top_tags: 'true' })
         const json = await api<DirectoryChildrenResponse>(`/api/directories/children?${params.toString()}`)
         if (!cancelled) {
@@ -315,7 +318,7 @@ export function LibraryView({
     return () => {
       cancelled = true
     }
-  }, [path, activeSearch, reloadTick, largest?.kind, largest?.limit])
+  }, [path, activeSearch, reloadTick, !!largest])
 
   // Quick single-folder sync against the source each time a folder is opened:
   // the grid above shows the cached listing instantly, this re-lists just this
@@ -919,7 +922,7 @@ export function LibraryView({
       {largest && (
         <LargestToolbar
           mode={largest}
-          totals={largestTotals}
+          totals={largestList?.totals ?? null}
           onChange={(mode) => onLargestChange?.(mode)}
           onRefresh={() => setReloadTick((tick) => tick + 1)}
           onClose={() => onCloseLargest?.()}
@@ -1258,6 +1261,7 @@ export function LibraryView({
                   selectionActive={hasSelection}
                   cursor={selection.cursorKey === `file:${file.id}`}
                   converting={converting?.get(file.id)}
+                  convertedCheck={largestList?.checkedIds.has(file.id)}
                   onToggleSelect={() => selection.toggleFile(file.id)}
                   onSelectRange={() => selection.selectRangeTo(`file:${file.id}`)}
                   onPlay={() => openPlay(file)}

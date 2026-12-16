@@ -1076,6 +1076,7 @@
     "fileNoPreview": "Превью ещё нет",
     "fileConverting": "Идёт конвертация",
     "fileConvertQueued": "Ждёт конвертации",
+    "fileJustConverted": "Только что сконвертирован — проверьте результат",
     "fileIsVariant": "Результат тюнинга — сравните и удалите лишнее",
     "fileIsOriginal": "Сохранённый оригинал",
     "variantTagDimension": "Размер {{value}}px",
@@ -1114,6 +1115,7 @@
     "refresh": "Обновить список",
     "close": "Назад к папкам",
     "closeHint": "Вернуться к просмотру папок",
+    "loadFailed": "Не удалось загрузить список.",
     "empty": "В этом источнике нет видео и фото."
   },
   "duplicates": {

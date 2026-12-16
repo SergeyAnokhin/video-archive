@@ -1076,6 +1076,7 @@
     "fileNoPreview": "No preview yet",
     "fileConverting": "Converting now",
     "fileConvertQueued": "Waiting for conversion",
+    "fileJustConverted": "Just converted — check the result",
     "fileIsVariant": "Tuning output — compare and delete the ones you don't need",
     "fileIsOriginal": "Preserved original",
     "variantTagDimension": "Size {{value}}px",
@@ -1114,6 +1115,7 @@
     "refresh": "Reload the list",
     "close": "Back to folders",
     "closeHint": "Back to the folder view",
+    "loadFailed": "Could not load the list.",
     "empty": "No videos or photos in this source."
   },
   "duplicates": {

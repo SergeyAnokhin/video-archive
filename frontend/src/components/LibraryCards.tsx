@@ -1,5 +1,5 @@
 import { useTranslation } from 'react-i18next'
-import { Archive, Check, Clock, File as FileIcon, Film, Folder, Image as ImageIcon, Info, Loader2, SlidersHorizontal, Star, Trash2 } from 'lucide-react'
+import { Archive, Check, CheckCircle2, Clock, File as FileIcon, Film, Folder, Image as ImageIcon, Info, Loader2, SlidersHorizontal, Star, Trash2 } from 'lucide-react'
 import type { DirectoryEntry, FileEntry, VariantTag } from '../types/api'
 import { formatDuration, formatSize } from '../utils/format'
 import type { ConvertState } from '../utils/largestFiles'
@@ -210,6 +210,8 @@ interface FileCardProps {
   onSelectRange?: () => void
   /** A convert job is encoding this file now, or still has it waiting. */
   converting?: ConvertState
+  /** A conversion result kept on screen (largest-files list) for checking its quality. */
+  convertedCheck?: boolean
 }
 
 export function FileCard({
@@ -223,6 +225,7 @@ export function FileCard({
   onToggleSelect,
   onSelectRange,
   converting,
+  convertedCheck,
 }: FileCardProps) {
   const { t } = useTranslation()
   // Each thumbnail source retries on its own before the card falls back to the
@@ -287,6 +290,11 @@ export function FileCard({
             </span>
           )}
         </button>
+        {convertedCheck && !converting && (
+          <span className="library-card__converted-check" title={t('indicators.fileJustConverted')}>
+            <CheckCircle2 size={20} />
+          </span>
+        )}
         {converting && (
           <span
             className="library-card__converting"

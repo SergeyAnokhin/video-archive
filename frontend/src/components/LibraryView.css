@@ -364,6 +364,19 @@
   position: relative;
 }
 
+/* A conversion result kept on screen for checking: green check in the top-right corner. */
+.library-card__converted-check {
+  position: absolute;
+  top: var(--space-1);
+  right: var(--space-1);
+  z-index: 1;
+  display: inline-flex;
+  padding: 2px;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.6);
+  color: var(--color-success);
+}
+
 /* A convert job is working on (or has queued) this file: dim the thumbnail and show a spinner / clock over it. */
 .library-card__converting {
   position: absolute;
