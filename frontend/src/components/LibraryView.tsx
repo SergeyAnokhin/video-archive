@@ -56,6 +56,7 @@ import { filesBeingConverted, type ConvertState, type LargestMode } from '../uti
 import { hasEscapeHandlers } from '../hooks/useEscapeClose'
 import { isTypingTarget, matchesHotkey, modalCount, withHotkey } from '../utils/hotkeys'
 import { refreshPreviewCache } from '../utils/previewUrl'
+import { keepInViewport } from '../utils/keepInViewport'
 import { getRecentFolderVisits, recordFolderVisit, recordRecentFolder } from '../utils/recentFolders'
 import { recordRecentlyViewed } from '../utils/recentlyViewed'
 import { cursorMoveForCode, type NavItem } from '../utils/selection'
@@ -1049,7 +1050,7 @@ export function LibraryView({
               <History size={16} />
             </button>
             {historyOpen && recentVisits.length > 0 && (
-              <div className="library-view__history-menu">
+              <div className="library-view__history-menu" ref={keepInViewport}>
                 <HistoryFolderMenu
                   paths={recentVisits}
                   rootLabel={t('library.root')}

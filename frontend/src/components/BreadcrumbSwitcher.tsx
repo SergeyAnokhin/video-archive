@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { ChevronDown, Folder, Search } from 'lucide-react'
 import { tryApi } from '../api/client'
 import type { DirectoryEntry } from '../types/api'
+import { keepInViewport } from '../utils/keepInViewport'
 import './BreadcrumbSwitcher.css'
 
 interface BreadcrumbSwitcherProps {
@@ -90,7 +91,7 @@ export function BreadcrumbSwitcher({ parentPath, currentPath, onSelect }: Breadc
       </button>
 
       {open && (
-        <div className="breadcrumb-switcher__menu" role="menu" onClick={(event) => event.stopPropagation()}>
+        <div className="breadcrumb-switcher__menu" role="menu" ref={keepInViewport} onClick={(event) => event.stopPropagation()}>
           <div className="breadcrumb-switcher__filter">
             <Search size={12} className="breadcrumb-switcher__filter-icon" />
             <input

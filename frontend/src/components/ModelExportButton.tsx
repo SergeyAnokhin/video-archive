@@ -1,6 +1,7 @@
 import { ChevronDown, Download } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { keepInViewport } from '../utils/keepInViewport'
 
 interface ModelExportButtonProps {
   onExport: (includeKeys: boolean) => void
@@ -50,7 +51,7 @@ export function ModelExportButton({ onExport }: ModelExportButtonProps) {
         <ChevronDown size={14} />
       </button>
       {open && (
-        <div className="model-export__menu" role="menu">
+        <div className="model-export__menu" role="menu" ref={keepInViewport}>
           <button
             type="button"
             role="menuitem"

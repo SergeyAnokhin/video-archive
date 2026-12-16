@@ -7,6 +7,7 @@ import { useExclusiveMenu } from '../hooks/useExclusiveMenu'
 import { useMenuKeys } from '../hooks/useMenuKeys'
 import type { DirectoryEntry, FavoriteDirectory } from '../types/api'
 import { isTypingTarget, modalCount } from '../utils/hotkeys'
+import { keepInViewport } from '../utils/keepInViewport'
 import { getRecentFolders, recordFolderVisit, recordRecentFolder } from '../utils/recentFolders'
 import { DirectoryMoveMenu } from './DirectoryMoveMenu'
 import { HistoryFolderMenu } from './HistoryFolderMenu'
@@ -197,7 +198,7 @@ export function FolderQuickActions({ fileId, onMoved, placement = 'down', keyboa
             <History size={14} />
           </button>
           {openMenu === 'history' && (
-            <div className="folder-quick-actions__history-menu" onClick={(event) => event.stopPropagation()}>
+            <div className="folder-quick-actions__history-menu" ref={keepInViewport} onClick={(event) => event.stopPropagation()}>
               <HistoryFolderMenu
                 paths={history}
                 rootLabel={t('library.root')}

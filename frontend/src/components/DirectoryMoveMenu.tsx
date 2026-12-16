@@ -4,6 +4,7 @@ import { ArrowLeft, Check, ChevronRight, Folder, FolderPlus } from 'lucide-react
 import { tryApi } from '../api/client'
 import { useMenuKeys } from '../hooks/useMenuKeys'
 import type { DirectoryEntry } from '../types/api'
+import { keepInViewport } from '../utils/keepInViewport'
 import { getMoveMenuRecents, recordMoveMenuPick } from '../utils/recentFolders'
 import { CreateFolderDialog } from './CreateFolderDialog'
 import './DirectoryMoveMenu.css'
@@ -138,7 +139,7 @@ export function DirectoryMoveMenu({ rootPath, rootName, onPick, keyboard = false
   }
 
   return (
-    <div className="directory-move-menu" onClick={(event) => event.stopPropagation()}>
+    <div className="directory-move-menu" ref={keepInViewport} onClick={(event) => event.stopPropagation()}>
       <div className="directory-move-menu__header">
         {stack.length > 1 && (
           <button
