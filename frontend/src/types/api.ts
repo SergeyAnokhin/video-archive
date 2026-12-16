@@ -716,6 +716,11 @@ export interface BackupSummary {
   schema_version: number
   source_name: string
   includes_secrets: boolean
+  /** Absent in backups made before machine-specific settings were captured. */
+  includes_machine_settings?: boolean
+  machine_name?: string
+  /** True when the backup was made on this same system (machine id). */
+  machine_match: boolean
   size_bytes: number | null
 }
 

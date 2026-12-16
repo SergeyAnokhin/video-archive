@@ -10,8 +10,12 @@ Package contents (see `docs/spec/backup-format.md`):
 - `manifest.json`: backup id, timestamps, app/schema version, source name.
 - `data.json`: the local metadata a source switch wipes (`directories`,
   `files`, `file_tags`) plus the global settings entities backup-format.md
-  lists as included data (conversion profiles, tag vocabulary, preview/
-  tagging/provider/playback/backup settings). Video files, preview collages,
+  lists as included data (conversion/photo profiles, tag catalog, preview/
+  tagging/provider/playback/backup/interface settings, model pricing and
+  ratings, Tag Lab history) and the machine-specific settings (performance,
+  conversion thresholds, I/O, monitoring, log rotation), stamped with the
+  `machine_id` in the manifest: restore applies the latter only on the same
+  system unless told otherwise. Video files, preview collages,
   and job history are deliberately not included (backup-format.md "Excluded
   Data"; job history is short-lived 24h-retention data, not durable state).
 - `secrets.env` (optional): a raw copy of the local secrets file, included
@@ -32,7 +36,7 @@ from datetime import datetime, timezone
 from sqlalchemy import text
 
 from app import backup_settings as backup_settings_service
-from app import secrets_store
+from app import machine_id, secrets_store
 from app.config import APP_VERSION
 
 BACKUP_DIR = ".video-archive/backups"
@@ -46,8 +50,42 @@ _SOURCE_SCOPED_TABLES = ("directories", "files")
 
 # Tables restored with an upsert-by-id (global settings, not tied to a
 # source, so restoring must not wipe entries the backup didn't include).
-_GLOBAL_SINGLE_TABLES = ("preview_settings", "tagging_settings", "playback_settings", "backup_settings")
-_GLOBAL_MULTI_TABLES = ("conversion_profiles", "tag_catalog", "provider_entries", "preview_layout_presets")
+#
+# Not captured at all: usage/job/duplicate/sample history.
+_GLOBAL_SINGLE_TABLES = (
+    "preview_settings",
+    "tagging_settings",
+    "playback_settings",
+    "backup_settings",
+    "interface_settings",
+)
+_GLOBAL_MULTI_TABLES = (
+    "conversion_profiles",
+    "tag_catalog",
+    "provider_entries",
+    "preview_layout_presets",
+    "image_profiles",
+    "model_pricing",
+    "model_ratings",
+    # Tag Lab / tag-tuning history: feeds the model quality indicator.
+    "tag_lab_runs",
+    "tag_lab_tag_feedback",
+    "tag_lab_applies",
+    "tag_benchmark_results",
+)
+
+# Tuned per machine (hardware, disks, network). Always written to the package
+# (stamped with the machine id), but restored only when the restoring system
+# has the same machine id as the backup -- or when the user explicitly asks.
+# `conversion_profiles.hardware_accel` follows the same rule.
+_MACHINE_SPECIFIC_TABLES = (
+    "performance_settings",
+    "conversion_settings",
+    "source_io_settings",
+    "resource_monitor_settings",
+    "backend_health_settings",
+    "log_rotation_settings",
+)
 
 
 class RestoreError(Exception):
@@ -78,6 +116,12 @@ def _read_manifest(access, rel_path: str) -> dict:
             return json.loads(zf.read(MANIFEST_NAME))
 
 
+def _same_machine(manifest: dict) -> bool:
+    """False for backups made before machine ids existed."""
+    backup_machine = manifest.get("machine_id")
+    return bool(backup_machine) and backup_machine == machine_id.get_machine_id()
+
+
 def list_backups(access) -> list[dict]:
     """Backups found in the active source's technical folder, newest first.
     Returns `[]` (rather than erroring) when the folder doesn't exist yet."""
@@ -97,6 +141,7 @@ def list_backups(access) -> list[dict]:
                 "filename": entry.name,
                 "size_bytes": entry.stat.size if entry.stat else None,
                 **manifest,
+                "machine_match": _same_machine(manifest),
             }
         )
     backups.sort(key=lambda b: b["created_at"], reverse=True)
@@ -120,30 +165,21 @@ def _collect_data(engine, source_id: str) -> dict:
             ),
             {"sid": source_id},
         )]
-        conversion_profiles = [dict(r._mapping) for r in conn.execute(text("SELECT * FROM conversion_profiles"))]
-        preview_layout_presets = [
-            dict(r._mapping)
-            for r in conn.execute(text("SELECT * FROM preview_layout_presets WHERE is_builtin = 0"))
-        ]
-        preview_settings = [dict(r._mapping) for r in conn.execute(text("SELECT * FROM preview_settings"))]
-        tag_catalog = [dict(r._mapping) for r in conn.execute(text("SELECT * FROM tag_catalog"))]
-        tagging_settings = [dict(r._mapping) for r in conn.execute(text("SELECT * FROM tagging_settings"))]
-        provider_entries = [dict(r._mapping) for r in conn.execute(text("SELECT * FROM provider_entries"))]
-        playback_settings = [dict(r._mapping) for r in conn.execute(text("SELECT * FROM playback_settings"))]
-        backup_settings_rows = [dict(r._mapping) for r in conn.execute(text("SELECT * FROM backup_settings"))]
+        global_rows = {
+            table: [
+                dict(r._mapping)
+                for r in conn.execute(
+                    text(f"SELECT * FROM {table}" + (" WHERE is_builtin = 0" if table == "preview_layout_presets" else ""))
+                )
+            ]
+            for table in (*_GLOBAL_MULTI_TABLES, *_GLOBAL_SINGLE_TABLES, *_MACHINE_SPECIFIC_TABLES)
+        }
 
     return {
         "directories": directories,
         "files": files,
         "file_tags": file_tags,
-        "conversion_profiles": conversion_profiles,
-        "preview_layout_presets": preview_layout_presets,
-        "preview_settings": preview_settings,
-        "tag_catalog": tag_catalog,
-        "tagging_settings": tagging_settings,
-        "provider_entries": provider_entries,
-        "playback_settings": playback_settings,
-        "backup_settings": backup_settings_rows,
+        **global_rows,
     }
 
 
@@ -157,6 +193,9 @@ def create_backup(engine, access, source_row, include_secrets: bool = False) -> 
         "schema_version": _schema_version(),
         "source_name": source_row.name,
         "includes_secrets": bool(include_secrets and secrets_store.SECRETS_PATH.exists()),
+        "includes_machine_settings": True,
+        "machine_id": machine_id.get_machine_id(),
+        "machine_name": machine_id.get_machine_name(),
     }
     data = _collect_data(engine, source_row.id)
     filename = f"{_format_timestamp(now)}_{backup_id[:8]}.zip"
@@ -212,13 +251,28 @@ def delete_backup(access, backup_id: str) -> bool:
 # --- restore ------------------------------------------------------------
 
 
-def restore_backup(engine, access, source_row, backup_id: str, *, include_global: bool = True) -> dict:
+def restore_backup(
+    engine,
+    access,
+    source_row,
+    backup_id: str,
+    *,
+    include_global: bool = True,
+    include_machine_settings: bool | None = None,
+) -> dict:
     """`include_global=False` restores only this source's own scoped data
     (directories/files/file_tags) and leaves every global settings table and
     the secrets file untouched -- used when auto-restoring during a source
     switch (user request: app-wide settings are shared across all sources
     and must never change as a side effect of switching). The default
-    (`True`) keeps the original manual "Restore from backup" behavior."""
+    (`True`) keeps the original manual "Restore from backup" behavior.
+
+    `include_machine_settings` governs the machine-specific tables
+    (`_MACHINE_SPECIFIC_TABLES` and each conversion profile's
+    `hardware_accel`): `None` restores them only when the backup came from
+    this same system (machine id), `True` forces them, `False` skips them.
+    When skipped, a profile keeps its local `hardware_accel` (`off` for a new
+    profile)."""
     rel_path = f"{BACKUP_DIR}/{backup_id}.zip"
     if not access.exists(rel_path):
         raise RestoreError(f"Backup not found: {backup_id}")
@@ -242,8 +296,18 @@ def restore_backup(engine, access, source_row, backup_id: str, *, include_global
             f"({schema_version}); update the application before restoring."
         )
 
+    machine_match = _same_machine(manifest)
+    restore_machine = machine_match if include_machine_settings is None else include_machine_settings
+    skipped_machine_tables = [
+        table for table in _MACHINE_SPECIFIC_TABLES if data.get(table)
+    ] if include_global and not restore_machine else []
+
     source_id = source_row.id
     with engine.begin() as conn:
+        local_hardware_accel = (
+            {} if restore_machine
+            else {r.id: r.hardware_accel for r in conn.execute(text("SELECT id, hardware_accel FROM conversion_profiles"))}
+        )
         conn.execute(
             text("DELETE FROM file_tags WHERE file_id IN (SELECT id FROM files WHERE source_id = :sid)"),
             {"sid": source_id},
@@ -257,15 +321,23 @@ def restore_backup(engine, access, source_row, backup_id: str, *, include_global
         for row in data.get("file_tags", []):
             _insert_or_replace(conn, "file_tags", row)
         if include_global:
-            for table in _GLOBAL_MULTI_TABLES:
+            for table in (*_GLOBAL_MULTI_TABLES, *_GLOBAL_SINGLE_TABLES):
                 for row in data.get(table, []):
+                    if table == "conversion_profiles" and not restore_machine:
+                        row = {**row, "hardware_accel": local_hardware_accel.get(row["id"], "off")}
                     _insert_or_replace(conn, table, row)
-            for table in _GLOBAL_SINGLE_TABLES:
-                for row in data.get(table, []):
-                    _insert_or_replace(conn, table, row)
+            if restore_machine:
+                for table in _MACHINE_SPECIFIC_TABLES:
+                    for row in data.get(table, []):
+                        _insert_or_replace(conn, table, row)
 
     if include_global and secrets_bytes is not None:
         secrets_store.SECRETS_PATH.write_bytes(secrets_bytes)
 
     counts = {key: len(value) for key, value in data.items()}
-    return {"manifest": manifest, "counts": counts}
+    return {
+        "manifest": manifest,
+        "counts": counts,
+        "machine_match": machine_match,
+        "skipped_machine_tables": skipped_machine_tables,
+    }

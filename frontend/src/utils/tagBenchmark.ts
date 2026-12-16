@@ -1,4 +1,11 @@
-import type { ModelPricing, ModelStar, ProviderEntry, TagBenchmarkEstimate, TagBenchmarkResult } from '../types/api'
+import type {
+  ModelPricing,
+  ModelStar,
+  ModelStats,
+  ProviderEntry,
+  TagBenchmarkEstimate,
+  TagBenchmarkResult,
+} from '../types/api'
 import { blendedPrice, modelKey, priceFor, sortByStars, starsFor } from './modelMeters'
 
 // Tag tuning (user request): pure helpers behind `TagBenchmarkModal` -- which
@@ -106,4 +113,86 @@ export function orderByMatch(models: ProviderEntry[], rows: Record<string, Bench
       return right.f1 - left.f1 || right.precision - left.precision
     })
   return [...finished, ...models.filter((entry) => done(entry) == null)]
+}
+
+// Sortable columns of the model list (user request): the model name, the
+// one-glance quality score, personal stars, price per 1M tokens, the cost of
+// one request and the match from the run (or from past runs before it).
+export type SortKey = 'name' | 'quality' | 'stars' | 'price' | 'cost' | 'match'
+export type SortDirection = 'asc' | 'desc'
+export interface SortState {
+  key: SortKey
+  dir: SortDirection
+}
+
+// A first click shows the "best" end of a column on top: best quality / most
+// stars / best match first, cheapest first, A-Z.
+const FIRST_DIRECTION: Record<SortKey, SortDirection> = {
+  name: 'asc',
+  quality: 'desc',
+  stars: 'desc',
+  price: 'asc',
+  cost: 'asc',
+  match: 'desc',
+}
+
+// Header click: a new column starts at its first direction, the same column
+// flips, a third click drops the sort (back to the default order).
+export function nextSort(current: SortState | null, key: SortKey): SortState | null {
+  const first = FIRST_DIRECTION[key]
+  if (!current || current.key !== key) return { key, dir: first }
+  if (current.dir === first) return { key, dir: first === 'asc' ? 'desc' : 'asc' }
+  return null
+}
+
+export interface SortContext {
+  prices: ModelPricing[]
+  stars: ModelStar[]
+  ratings: ModelStats[]
+  estimate: TagBenchmarkEstimate | null
+  rows: Record<string, BenchmarkRow>
+}
+
+// What the row shows in a column, as a sortable value; null = nothing shown
+// (always sorted last, whichever the direction).
+export function sortValue(entry: ProviderEntry, key: SortKey, ctx: SortContext): number | string | null {
+  const price = priceFor(entry, ctx.prices)
+  const row = ctx.rows[entry.id]
+  const result = row?.status === 'done' ? row.result : null
+  switch (key) {
+    case 'name':
+      return `${entry.provider_type}/${entry.vision_model ?? ''}`.toLowerCase()
+    case 'quality':
+      return (
+        ctx.ratings.find(
+          (item) => modelKey(item.provider_type, item.model_name) === modelKey(entry.provider_type, entry.vision_model),
+        )?.quality.score ?? null
+      )
+    case 'stars':
+      return starsFor(entry, ctx.stars) ?? 0
+    case 'price':
+      return blendedPrice(price)
+    case 'cost':
+      return result?.cost_usd ?? (ctx.estimate ? estimateCost(ctx.estimate, price) : null)
+    case 'match':
+      if (result) return result.f1
+      if (row) return null
+      return (
+        ctx.ratings.find(
+          (item) => modelKey(item.provider_type, item.model_name) === modelKey(entry.provider_type, entry.vision_model),
+        )?.bench_f1 ?? null
+      )
+  }
+}
+
+export function sortModels(models: ProviderEntry[], sort: SortState, ctx: SortContext): ProviderEntry[] {
+  const sign = sort.dir === 'asc' ? 1 : -1
+  return models
+    .map((entry) => ({ entry, value: sortValue(entry, sort.key, ctx) }))
+    .sort((a, b) => {
+      if (a.value == null || b.value == null) return a.value == null ? (b.value == null ? 0 : 1) : -1
+      const order = typeof a.value === 'string' ? a.value.localeCompare(b.value as string) : a.value - (b.value as number)
+      return order * sign
+    })
+    .map((item) => item.entry)
 }

@@ -83,12 +83,22 @@ export function BackupMaintenanceSection() {
     }
   }
 
-  async function handleRestore(backupId: string) {
+  async function handleRestore(entry: BackupSummary) {
+    const backupId = entry.id
     if (!window.confirm(t('backupMaintenance.confirmRestore'))) return
+    // A backup from another system: machine-specific sections are skipped
+    // unless the user insists (the backend applies the same rule by default).
+    const otherSystem = entry.includes_machine_settings && !entry.machine_match
+    const includeMachineSettings = otherSystem
+      ? window.confirm(t('backupMaintenance.confirmRestoreMachineSettings', { name: entry.machine_name ?? '?' }))
+      : undefined
     setBusyId(backupId)
     setError(null)
     try {
-      const job = await postJob('/api/backups/restore', { backup_id: backupId })
+      const job = await postJob('/api/backups/restore', {
+        backup_id: backupId,
+        include_machine_settings: includeMachineSettings,
+      })
       setPendingJobId(job.id)
       await refreshJobs()
     } catch (err) {
@@ -148,6 +158,11 @@ export function BackupMaintenanceSection() {
             {entry.includes_secrets && (
               <span className="backup-row__badge">{t('backupMaintenance.includesSecretsBadge')}</span>
             )}
+            {entry.includes_machine_settings && !entry.machine_match && (
+              <span className="backup-row__badge">
+                {t('backupMaintenance.otherSystemBadge', { name: entry.machine_name ?? '?' })}
+              </span>
+            )}
             <p className="settings-modal__hint">
               {t('backupMaintenance.summary', {
                 source: entry.source_name,
@@ -159,7 +174,7 @@ export function BackupMaintenanceSection() {
             <button
               type="button"
               className="settings-modal__option settings-modal__option--icon"
-              onClick={() => handleRestore(entry.id)}
+              onClick={() => handleRestore(entry)}
               disabled={busyId === entry.id}
               aria-label={t('backupMaintenance.restore')}
               title={t('backupMaintenance.restore')}

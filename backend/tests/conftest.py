@@ -26,6 +26,14 @@ def isolated_secrets_file(tmp_path, monkeypatch):
     monkeypatch.setattr(secrets_store_module, "SECRETS_PATH", tmp_path / "secrets.env")
 
 
+@pytest.fixture(autouse=True)
+def isolated_machine_id(tmp_path, monkeypatch):
+    """Every test gets its own machine id file, never the developer's real one."""
+    import app.machine_id as machine_id_module
+
+    monkeypatch.setattr(machine_id_module, "MACHINE_ID_PATH", tmp_path / "machine_id")
+
+
 @pytest.fixture()
 def engine(tmp_path, monkeypatch):
     monkeypatch.setattr(db_module, "DATABASE_PATH", tmp_path / "test.db")

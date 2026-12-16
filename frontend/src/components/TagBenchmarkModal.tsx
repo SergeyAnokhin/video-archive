@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronRight, FileText, FlaskConical, Play, RefreshCw, RotateCcw, X } from 'lucide-react'
+import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, FileText, FlaskConical, Play, RefreshCw, RotateCcw, X } from 'lucide-react'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { api, ApiError, tryApi } from '../api/client'
@@ -15,18 +15,22 @@ import type {
   TagBenchmarkResult,
   TagBenchmarkTag,
 } from '../types/api'
-import { modelKey, priceFor, starsFor } from '../utils/modelMeters'
+import { blendedPrice, modelKey, priceFill, priceFor, starsFor } from '../utils/modelMeters'
 import { fileCollageUrl } from '../utils/previewUrl'
 import {
   estimateCost,
+  nextSort,
   orderByMatch,
   selectModels,
+  sortModels,
   summarizeCost,
   uniqueModels,
   type BenchmarkRow,
   type ModelFilters,
+  type SortKey,
+  type SortState,
 } from '../utils/tagBenchmark'
-import { StarRating } from './ModelMeters'
+import { PriceBattery, QualityBadge, StarRating } from './ModelMeters'
 import { TagBadge } from './TagBadge'
 import './ConvertDialog.css'
 import './TagBenchmarkModal.css'
@@ -41,6 +45,15 @@ const DEFAULT_REQUEST_TIMEOUT_SECONDS = 30
 const CLIENT_TIMEOUT_MARGIN_SECONDS = 15
 // Containers a browser plays natively; anything else shows the preview collage.
 const BROWSER_PLAYABLE_EXTENSIONS = ['mp4', 'm4v', 'webm']
+// Column headers of the model list, each one a sort button.
+const SORT_COLUMNS: { key: SortKey; label: string }[] = [
+  { key: 'name', label: 'tagBench.colModel' },
+  { key: 'quality', label: 'tagBench.colQuality' },
+  { key: 'stars', label: 'tagBench.colStars' },
+  { key: 'price', label: 'tagBench.colPrice' },
+  { key: 'cost', label: 'tagBench.colCost' },
+  { key: 'match', label: 'tagBench.colMatch' },
+]
 
 function seconds(ms: number): string {
   return `${(ms / 1000).toFixed(1)} s`
@@ -134,6 +147,8 @@ export function TagBenchmarkModal({ file, onClose }: TagBenchmarkModalProps) {
   const [ratings, setRatings] = useState<ModelStats[]>([])
   const [removed, setRemoved] = useState<Set<string>>(new Set())
   const [filters, setFilters] = useState<ModelFilters>({ minStars: 0, maxPrice: '', query: '' })
+  // null = the default order: finished models by match, then by stars.
+  const [sort, setSort] = useState<SortState | null>(null)
   const [threshold, setThreshold] = useState(DEFAULT_THRESHOLD)
   const [estimate, setEstimate] = useState<TagBenchmarkEstimate | null>(null)
   const [estimateError, setEstimateError] = useState<string | null>(null)
@@ -199,7 +214,19 @@ export function TagBenchmarkModal({ file, onClose }: TagBenchmarkModalProps) {
     () => selectModels(entries, prices, stars, removed, filters),
     [entries, prices, stars, removed, filters],
   )
-  const ordered = useMemo(() => orderByMatch(models, rows), [models, rows])
+  const ordered = useMemo(
+    () => (sort ? sortModels(models, sort, { prices, stars, ratings, estimate, rows }) : orderByMatch(models, rows)),
+    [models, rows, sort, prices, stars, ratings, estimate],
+  )
+  // The price battery is relative to the most expensive of all listed models,
+  // so filtering the list does not rescale it.
+  const allCosts = useMemo(
+    () =>
+      uniqueModels(entries)
+        .map((entry) => blendedPrice(priceFor(entry, prices)))
+        .filter((value): value is number => value != null),
+    [entries, prices],
+  )
   const hiddenCount = uniqueModels(entries).length - models.length
   const cost = useMemo(() => summarizeCost(estimate, models, prices), [estimate, models, prices])
   const vocabularyById = useMemo(() => new Map(vocabulary.map((tag) => [tag.id, tag])), [vocabulary])
@@ -276,6 +303,17 @@ export function TagBenchmarkModal({ file, onClose }: TagBenchmarkModalProps) {
     void refreshRatings()
   }
 
+  // Personal 1-5 star verdict (null clears it), same endpoint as Tag Lab. It is
+  // shared by every entry of that model, and the list re-sorts at once.
+  async function handleRateModel(entry: ProviderEntry, value: number | null) {
+    if (!entry.vision_model) return
+    const data = await tryApi<{ stars: ModelStar[] }>('/api/settings/model-stars', {
+      method: 'PUT',
+      body: { provider_type: entry.provider_type, model_name: entry.vision_model, stars: value },
+    })
+    if (data) setStars(data.stars)
+  }
+
   function refreshRatings() {
     return tryApi<{ ratings: ModelStats[] }>('/api/settings/model-ratings').then((data) => {
       if (data) setRatings(data.ratings)
@@ -299,11 +337,29 @@ export function TagBenchmarkModal({ file, onClose }: TagBenchmarkModalProps) {
     )
   }
 
+  function renderSortHeader({ key, label }: { key: SortKey; label: string }) {
+    const active = sort?.key === key ? sort.dir : null
+    return (
+      <button
+        key={key}
+        type="button"
+        className={`tag-bench__sort tag-bench__sort--${key}${active ? ' tag-bench__sort--active' : ''}`}
+        title={t('tagBench.sortTooltip')}
+        onClick={() => setSort(nextSort(sort, key))}
+      >
+        {t(label)}
+        {active === 'asc' && <ArrowUp size={11} />}
+        {active === 'desc' && <ArrowDown size={11} />}
+      </button>
+    )
+  }
+
   function renderRow(entry: ProviderEntry) {
     const row = rows[entry.id]
     const price = priceFor(entry, prices)
     const expectedCost = estimate ? estimateCost(estimate, price) : null
     const history = ratings.find((item) => modelKey(item.provider_type, item.model_name) === modelKey(entry.provider_type, entry.vision_model))
+    const blended = blendedPrice(price)
     const result = row?.status === 'done' ? row.result : null
     const isOpen = expanded === entry.id
 
@@ -334,14 +390,23 @@ export function TagBenchmarkModal({ file, onClose }: TagBenchmarkModalProps) {
               {entry.vision_model}
             </span>
           </button>
-          <StarRating value={starsFor(entry, stars)} size={11} />
-          <span
-            className="tag-bench__price"
-            title={t('tagBench.priceTooltip')}
-          >
-            {price?.input_per_million != null && price.output_per_million != null
-              ? `$${price.input_per_million} / $${price.output_per_million}`
-              : t('tagBench.noPrice')}
+          <span className="tag-bench__quality">
+            <QualityBadge quality={history?.quality} benchF1={history?.bench_f1} />
+            {history?.quality.score != null && <span className="tag-bench__muted">{history.quality.score}</span>}
+          </span>
+          <StarRating value={starsFor(entry, stars)} size={11} onChange={(value) => void handleRateModel(entry, value)} />
+          <span className="tag-bench__price" title={t('tagBench.priceTooltip')}>
+            <span className="tag-bench__price-text">
+              {price?.input_per_million != null && price.output_per_million != null
+                ? `$${price.input_per_million} / $${price.output_per_million}`
+                : t('tagBench.noPrice')}
+            </span>
+            {blended != null && (
+              <PriceBattery
+                fill={priceFill(blended, allCosts)}
+                title={t('tagLab.priceBatteryTooltip', { cost: blended.toFixed(2) })}
+              />
+            )}
           </span>
           <span className="tag-bench__cost" title={t('tagBench.callCostTooltip')}>
             {result?.cost_usd != null
@@ -558,7 +623,16 @@ export function TagBenchmarkModal({ file, onClose }: TagBenchmarkModalProps) {
             {hiddenCount > 0 && (
               <p className="convert-dialog__hint">{t('tagBench.hiddenModels', { count: hiddenCount })}</p>
             )}
-            <ul className="tag-bench__models">{ordered.map(renderRow)}</ul>
+            <ul className="tag-bench__models">
+              <li className="tag-bench__model tag-bench__model--head" role="presentation">
+                <div className="tag-bench__model-row">
+                  <span />
+                  {SORT_COLUMNS.map(renderSortHeader)}
+                  <span />
+                </div>
+              </li>
+              {ordered.map(renderRow)}
+            </ul>
 
             <div className="tag-bench__footer">
               <div className="tag-bench__summary">

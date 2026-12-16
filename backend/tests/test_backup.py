@@ -6,6 +6,7 @@ handlers, against both `local` and `smb` sources (`fake_smb`).
 
 from __future__ import annotations
 
+import json
 import uuid
 import zipfile
 from datetime import datetime, timezone
@@ -14,7 +15,15 @@ import pytest
 from sqlalchemy import text
 
 import app.db as db_module
-from app import backup, backup_settings, provider_entries
+from app import (
+    backup,
+    backup_settings,
+    conversion_profiles,
+    interface_settings,
+    machine_id,
+    performance_settings,
+    provider_entries,
+)
 from app import secrets_store as secrets_store_module
 from app import tags as tags_service
 from app.jobs import service
@@ -233,6 +242,110 @@ def test_backup_and_restore_provider_entries(engine, source):
     assert len(restored) == 1
     assert restored[0]["display_name"] == "My Gemini"
     assert restored[0]["provider_type"] == "gemini"
+
+
+def test_backup_roundtrips_portable_and_same_machine_settings(engine, source):
+    now = datetime.now(timezone.utc).isoformat()
+    interface_settings.get_settings(engine)  # singleton rows are created lazily
+    performance_settings.get_settings(engine)
+    with engine.begin() as conn:
+        conn.execute(text("UPDATE interface_settings SET language = 'ru' WHERE id = 1"))
+        conn.execute(text("UPDATE performance_settings SET updated_at = 'marker' WHERE id = 1"))
+        conn.execute(
+            text("INSERT INTO model_ratings (provider_type, model_name, stars, updated_at) VALUES ('gemini', 'm', 4, :n)"),
+            {"n": now},
+        )
+        conn.execute(
+            text(
+                "INSERT INTO image_profiles (id, name, is_default, quality, progressive, created_at, updated_at) "
+                "VALUES ('ip1', 'photo', 0, 80, 1, :n, :n)"
+            ),
+            {"n": now},
+        )
+    row = _source_row(engine, source["id"])
+    access = get_source_access(row)
+    backup.create_backup(engine, access, row)
+    backup_id = backup.list_backups(access)[0]["id"]
+
+    with access.local_copy(f"{backup.BACKUP_DIR}/{backup_id}.zip") as local_zip:
+        with zipfile.ZipFile(local_zip) as zf:
+            packaged = json.loads(zf.read(backup.DATA_NAME))
+    assert packaged["performance_settings"] and packaged["conversion_settings"] is not None
+    assert backup.list_backups(access)[0]["machine_match"] is True
+
+    with engine.begin() as conn:
+        conn.execute(text("UPDATE interface_settings SET language = 'en' WHERE id = 1"))
+        conn.execute(text("DELETE FROM model_ratings"))
+        conn.execute(text("DELETE FROM image_profiles"))
+        conn.execute(text("UPDATE performance_settings SET updated_at = 'local' WHERE id = 1"))
+
+    backup.restore_backup(engine, access, row, backup_id)
+
+    with engine.connect() as conn:
+        assert conn.execute(text("SELECT language FROM interface_settings WHERE id = 1")).scalar() == "ru"
+        assert conn.execute(text("SELECT stars FROM model_ratings")).scalar() == 4
+        assert conn.execute(text("SELECT name FROM image_profiles")).scalar() == "photo"
+        assert conn.execute(text("SELECT updated_at FROM performance_settings WHERE id = 1")).scalar() == "marker"
+
+
+def _backup_with_machine_state(engine, source):
+    """Backup holding a machine-specific marker and an `nvenc` profile, then
+    local state changed to different values."""
+    performance_settings.get_settings(engine)
+    profile = conversion_profiles.create_profile(
+        engine,
+        {"name": "P", "video_codec": "h265", "container": "mp4", "crf": 30, "drop_audio": True,
+         "hardware_accel": "nvenc"},
+    )
+    with engine.begin() as conn:
+        conn.execute(text("UPDATE performance_settings SET updated_at = 'server' WHERE id = 1"))
+    row = _source_row(engine, source["id"])
+    access = get_source_access(row)
+    backup.create_backup(engine, access, row)
+    backup_id = backup.list_backups(access)[0]["id"]
+    with engine.begin() as conn:
+        conn.execute(text("UPDATE performance_settings SET updated_at = 'local' WHERE id = 1"))
+        conn.execute(text("UPDATE conversion_profiles SET hardware_accel = 'off' WHERE id = :id"), {"id": profile["id"]})
+    return row, access, backup_id, profile["id"]
+
+
+def _state(engine, profile_id):
+    with engine.connect() as conn:
+        return (
+            conn.execute(text("SELECT updated_at FROM performance_settings WHERE id = 1")).scalar(),
+            conn.execute(
+                text("SELECT hardware_accel FROM conversion_profiles WHERE id = :id"), {"id": profile_id}
+            ).scalar(),
+        )
+
+
+def test_restore_from_other_machine_skips_machine_specific_settings(engine, source, tmp_path, monkeypatch):
+    row, access, backup_id, profile_id = _backup_with_machine_state(engine, source)
+    monkeypatch.setattr(machine_id, "MACHINE_ID_PATH", tmp_path / "other_machine_id")
+
+    assert backup.list_backups(access)[0]["machine_match"] is False
+    result = backup.restore_backup(engine, access, row, backup_id)
+
+    assert "performance_settings" in result["skipped_machine_tables"]
+    assert _state(engine, profile_id) == ("local", "off")
+
+
+def test_restore_from_other_machine_can_force_machine_specific_settings(engine, source, tmp_path, monkeypatch):
+    row, access, backup_id, profile_id = _backup_with_machine_state(engine, source)
+    monkeypatch.setattr(machine_id, "MACHINE_ID_PATH", tmp_path / "other_machine_id")
+
+    result = backup.restore_backup(engine, access, row, backup_id, include_machine_settings=True)
+
+    assert result["skipped_machine_tables"] == []
+    assert _state(engine, profile_id) == ("server", "nvenc")
+
+
+def test_restore_on_same_machine_can_skip_machine_specific_settings(engine, source):
+    row, access, backup_id, profile_id = _backup_with_machine_state(engine, source)
+
+    backup.restore_backup(engine, access, row, backup_id, include_machine_settings=False)
+
+    assert _state(engine, profile_id) == ("local", "off")
 
 
 def test_restore_backup_with_include_global_false_skips_global_tables(engine, source):

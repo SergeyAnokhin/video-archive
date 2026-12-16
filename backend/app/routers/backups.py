@@ -58,6 +58,9 @@ def create_backup(body: CreateBackupRequest):
 
 class RestoreBackupRequest(BaseModel):
     backup_id: str
+    # None: restore machine-specific settings only if the backup came from this
+    # system; True: restore them anyway; False: never.
+    include_machine_settings: bool | None = None
 
 
 @router.post("/backups/restore")
@@ -74,7 +77,7 @@ def restore_backup(body: RestoreBackupRequest):
         job_type="restore",
         scope_type="maintenance",
         scope_ref=body.backup_id,
-        parameters={"backup_id": body.backup_id},
+        parameters={"backup_id": body.backup_id, "include_machine_settings": body.include_machine_settings},
     )
 
 

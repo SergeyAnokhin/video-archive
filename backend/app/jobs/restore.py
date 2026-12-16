@@ -27,7 +27,10 @@ def run_restore_job(engine, job: dict) -> tuple[str, str]:
 
     access = get_source_access(source_row)
     try:
-        result = backup.restore_backup(engine, access, source_row, backup_id)
+        result = backup.restore_backup(
+            engine, access, source_row, backup_id,
+            include_machine_settings=params.get("include_machine_settings"),
+        )
     except backup.RestoreError as exc:
         service.log_event(engine, job["id"], None, "error", "job_item_failed", str(exc))
         return "failed", str(exc)
@@ -37,5 +40,11 @@ def run_restore_job(engine, job: dict) -> tuple[str, str]:
         f"Restored {counts.get('files', 0)} file record(s) and {counts.get('directories', 0)} "
         f"folder record(s) from backup {backup_id}."
     )
+    if result["skipped_machine_tables"]:
+        message += (
+            " The backup was made on a different system, so machine-specific settings were not restored: "
+            + ", ".join(result["skipped_machine_tables"])
+            + " (and conversion profiles kept their local hardware acceleration)."
+        )
     service.log_event(engine, job["id"], None, "info", "job_item_completed", message)
     return "completed", message

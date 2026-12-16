@@ -97,6 +97,49 @@ describe('TagBenchmarkModal', () => {
     expect(runs).toEqual([['t-beach'], ['t-beach']])
   })
 
+  it('sorts the model list by a clicked column header, and resets on the third click', async () => {
+    mockBackend(() => ({}))
+    render(<TagBenchmarkModal file={FILE} onClose={() => {}} />)
+    const names = () => screen.getAllByRole('listitem').map((item) => item.textContent ?? '')
+    await waitFor(() => expect(names()).toHaveLength(2))
+    expect(names()[0]).toContain('slow-model') // default order: the entries' own
+
+    const header = screen.getByRole('button', { name: /^(Модель|Model)$/ })
+    fireEvent.click(header) // A-Z
+    expect(names()[0]).toContain('best-model')
+    fireEvent.click(header) // Z-A
+    expect(names()[0]).toContain('slow-model')
+    fireEvent.click(screen.getByRole('button', { name: /^(Цена за 1M|Price per 1M)$/ })) // cheapest first, unpriced last
+    expect(names()[0]).toContain('best-model')
+    fireEvent.click(screen.getByRole('button', { name: /^(Цена за 1M|Price per 1M)/ }))
+    fireEvent.click(screen.getByRole('button', { name: /^(Цена за 1M|Price per 1M)/ })) // third click: back to default
+    expect(names()[0]).toContain('slow-model')
+  })
+
+  it('rates a model by stars right in the list and re-sorts at once', async () => {
+    const saved: unknown[] = []
+    const fetchMock = mockBackend(() => ({}))
+    const base = fetchMock.getMockImplementation()!
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (url.endsWith('/model-stars') && init?.method === 'PUT') {
+        const body = JSON.parse(String(init.body))
+        saved.push(body)
+        return { ok: true, status: 200, json: async () => ({ stars: [{ provider_type: body.provider_type, model_name: body.model_name, stars: body.stars }] }) } as Response
+      }
+      return base(url, init)
+    })
+    render(<TagBenchmarkModal file={FILE} onClose={() => {}} />)
+    const names = () => screen.getAllByRole('listitem').map((item) => item.textContent ?? '')
+    await waitFor(() => expect(names()).toHaveLength(2))
+    expect(names()[0]).toContain('slow-model')
+
+    // Four stars on the second (best-model) row: it jumps to the top.
+    const bestRow = screen.getAllByRole('listitem')[1]
+    fireEvent.click(within(bestRow).getAllByRole('radio')[3])
+    await waitFor(() => expect(names()[0]).toContain('best-model'))
+    expect(saved).toEqual([{ provider_type: 'openrouter', model_name: 'best-model', stars: 4 }])
+  })
+
   it('cannot run until at least one correct tag is marked', async () => {
     mockBackend(() => result('x', 1))
     render(<TagBenchmarkModal file={FILE} onClose={() => {}} />)

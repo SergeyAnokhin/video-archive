@@ -1,6 +1,16 @@
 import { describe, expect, it } from 'vitest'
 import type { ModelPricing, ModelStar, ProviderEntry, TagBenchmarkResult } from '../types/api'
-import { estimateCost, orderByMatch, selectModels, summarizeCost, uniqueModels, type BenchmarkRow } from './tagBenchmark'
+import {
+  estimateCost,
+  nextSort,
+  orderByMatch,
+  selectModels,
+  sortModels,
+  summarizeCost,
+  uniqueModels,
+  type BenchmarkRow,
+  type SortContext,
+} from './tagBenchmark'
 
 function entry(id: string, model: string | null, provider: ProviderEntry['provider_type'] = 'openrouter'): ProviderEntry {
   return {
@@ -63,5 +73,53 @@ describe('tag benchmark helpers', () => {
       d: { status: 'error', message: 'x' },
     }
     expect(orderByMatch(models, rows).map((m) => m.id)).toEqual(['c', 'b', 'a', 'd'])
+  })
+
+  describe('sorting', () => {
+    const entries = [entry('a', 'beta'), entry('b', 'alpha'), entry('c', 'gamma')]
+    const ctx: SortContext = {
+      prices: [price('beta', 1, 4), price('alpha', 10, 40)], // gamma: no price
+      stars: [{ provider_type: 'openrouter', model_name: 'gamma', stars: 5 }],
+      ratings: [
+        { provider_type: 'openrouter', model_name: 'beta', quality: { score: 80 }, bench_f1: 0.4 },
+        { provider_type: 'openrouter', model_name: 'alpha', quality: { score: 60 }, bench_f1: null },
+      ] as never,
+      estimate: null,
+      rows: {},
+    }
+    const ids = (key: Parameters<typeof nextSort>[1], dir: 'asc' | 'desc') =>
+      sortModels(entries, { key, dir }, ctx).map((m) => m.id)
+
+    it('cycles a header click: best end first, reversed, then reset', () => {
+      const first = nextSort(null, 'quality')
+      expect(first).toEqual({ key: 'quality', dir: 'desc' })
+      const second = nextSort(first, 'quality')
+      expect(second).toEqual({ key: 'quality', dir: 'asc' })
+      expect(nextSort(second, 'quality')).toBeNull()
+      expect(nextSort(second, 'price')).toEqual({ key: 'price', dir: 'asc' })
+    })
+
+    it('orders by name, quality, stars and price, keeping value-less models last in both directions', () => {
+      expect(ids('name', 'asc')).toEqual(['b', 'a', 'c'])
+      expect(ids('name', 'desc')).toEqual(['c', 'a', 'b'])
+      expect(ids('quality', 'desc')).toEqual(['a', 'b', 'c'])
+      expect(ids('quality', 'asc')).toEqual(['b', 'a', 'c'])
+      expect(ids('stars', 'desc')).toEqual(['c', 'a', 'b'])
+      expect(ids('price', 'asc')).toEqual(['a', 'b', 'c'])
+      expect(ids('price', 'desc')).toEqual(['b', 'a', 'c'])
+    })
+
+    it('sorts by the request cost: the actual one once a model has run, the estimate before', () => {
+      const withRun: SortContext = {
+        ...ctx,
+        estimate: { tokens_in: 1_000_000, tokens_out: 0 } as never,
+        rows: {
+          c: { status: 'done', result: { cost_usd: 0.5, f1: 0.9 } as TagBenchmarkResult },
+        },
+      }
+      // beta: $1 est, alpha: $10 est, gamma (unpriced) ran for $0.5 actual.
+      expect(sortModels(entries, { key: 'cost', dir: 'asc' }, withRun).map((m) => m.id)).toEqual(['c', 'a', 'b'])
+      expect(sortModels(entries, { key: 'match', dir: 'desc' }, withRun).map((m) => m.id)).toEqual(['c', 'a', 'b'])
+    })
   })
 })
