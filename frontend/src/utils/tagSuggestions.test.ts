@@ -12,6 +12,7 @@ function makeTag(id: string, displayName: string): Tag {
     is_user_defined: false,
     sort_order: 0,
     color: '#123456',
+    description: '',
     created_at: '',
     updated_at: '',
   }

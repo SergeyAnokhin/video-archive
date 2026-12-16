@@ -8,6 +8,7 @@ import { buildTagSuggestions } from '../utils/tagSuggestions'
 import type {
   FileEntry,
   ModelPricing,
+  ModelStar,
   ModelStats,
   ProviderEntry,
   Tag,
@@ -15,6 +16,7 @@ import type {
   TagLabPreparedResult,
   TagLabRunResult,
 } from '../types/api'
+import { StarRating } from './ModelMeters'
 import { TagBadge } from './TagBadge'
 import { TagLabModelPicker } from './TagLabModelPicker'
 import './ConvertDialog.css'
@@ -82,6 +84,7 @@ export function TagLabModal({ file, onClose, onApplied, hasPrev, hasNext, onPrev
   const [entryId, setEntryId] = useState('')
   const [prices, setPrices] = useState<ModelPricing[]>([])
   const [ratings, setRatings] = useState<ModelStats[]>([])
+  const [stars, setStars] = useState<ModelStar[]>([])
   const [running, setRunning] = useState(false)
   const [runError, setRunError] = useState<string | null>(null)
   const [runErrorRaw, setRunErrorRaw] = useState<{ raw_response?: string; raw_full_response?: unknown } | null>(null)
@@ -148,9 +151,17 @@ export function TagLabModal({ file, onClose, onApplied, hasPrev, hasNext, onPrev
     }
   }
 
+  async function refreshStars() {
+    const json = await tryApi<{ stars: ModelStar[] }>('/api/settings/model-stars')
+    if (json) {
+      setStars(json.stars)
+    }
+  }
+
   useEffect(() => {
     void refreshPrices()
     void refreshRatings()
+    void refreshStars()
   }, [])
 
   // Navigating to prev/next (user request) reuses this same mounted
@@ -229,7 +240,7 @@ export function TagLabModal({ file, onClose, onApplied, hasPrev, hasNext, onPrev
       setResult(data)
       setSelectedTags(
         data.tags
-          .filter((tag) => tag.score > 0)
+          .filter((tag) => tag.suggested ?? tag.score > 0)
           .map((tag) => ({
             tag_id: tag.tag_id,
             display_name: tag.display_name,
@@ -355,6 +366,21 @@ export function TagLabModal({ file, onClose, onApplied, hasPrev, hasNext, onPrev
     }
   }
 
+  // Personal 1-5 star verdict on the model of the current result (user
+  // request); `null` clears it. Shared by every entry using that model.
+  async function handleRateModel(value: number | null) {
+    if (!result || !result.model_name) {
+      return
+    }
+    const json = await tryApi<{ stars: ModelStar[] }>('/api/settings/model-stars', {
+      method: 'PUT',
+      body: { provider_type: result.provider_type, model_name: result.model_name, stars: value },
+    })
+    if (json) {
+      setStars(json.stars)
+    }
+  }
+
   async function handleApply() {
     if (!result) {
       return
@@ -438,6 +464,7 @@ export function TagLabModal({ file, onClose, onApplied, hasPrev, hasNext, onPrev
             entries={entries}
             prices={prices}
             ratings={ratings}
+            stars={stars}
             value={entryId}
             onChange={setEntryId}
             disabled={entries.length === 0}
@@ -575,6 +602,17 @@ export function TagLabModal({ file, onClose, onApplied, hasPrev, hasNext, onPrev
                 </span>
               )}
             </p>
+
+            {result.model_name && (
+              <p className="tag-lab__model-rating">
+                {t('modelRating.label')}
+                <StarRating
+                  size={16}
+                  value={stars.find((row) => row.provider_type === result.provider_type && row.model_name === result.model_name)?.stars}
+                  onChange={(value) => void handleRateModel(value)}
+                />
+              </p>
+            )}
 
             <RawResponseDetails rawResponse={result.raw_response} rawFullResponse={result.raw_full_response} />
 

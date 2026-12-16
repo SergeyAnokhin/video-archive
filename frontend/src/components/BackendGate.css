@@ -1,0 +1,49 @@
+/* Fades in after a short delay so a backend that is already up (health answers
+   in a few ms) never flashes this screen. */
+.backend-gate {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  padding: var(--space-5);
+  text-align: center;
+  background: var(--color-bg);
+  color: var(--color-text);
+  opacity: 0;
+  animation: backend-gate-in 0.3s ease-out 0.4s forwards;
+}
+
+.backend-gate__spinner {
+  width: 28px;
+  height: 28px;
+  margin-bottom: var(--space-2);
+  border: 3px solid var(--color-border);
+  border-top-color: var(--color-accent);
+  border-radius: 50%;
+  animation: backend-gate-spin 0.9s linear infinite;
+}
+
+.backend-gate__title {
+  margin: 0;
+  font-size: 1.1rem;
+}
+
+.backend-gate__hint {
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: 0.9rem;
+}
+
+@keyframes backend-gate-in {
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes backend-gate-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}

@@ -487,6 +487,20 @@ def test_tagging_settings_singleton_roundtrip(engine):
     assert updated["request_timeout_seconds"] == 45
 
 
+def test_min_tag_score_defaults_off_and_is_clamped(engine):
+    assert tagging_settings.get_settings(engine)["min_tag_score"] == 0
+    assert tagging_settings.update_settings(engine, {"min_tag_score": 30})["min_tag_score"] == 30
+    assert tagging_settings.update_settings(engine, {"min_tag_score": 250})["min_tag_score"] == 100
+    assert tagging_settings.update_settings(engine, {"min_tag_score": -5})["min_tag_score"] == 0
+
+
+def test_passes_min_score_needs_positive_score_and_minimum():
+    assert tagging_settings.passes_min_score(25, 0) is True
+    assert tagging_settings.passes_min_score(0, 0) is False   # a 0 score is never a tag
+    assert tagging_settings.passes_min_score(29, 30) is False
+    assert tagging_settings.passes_min_score(30, 30) is True
+
+
 def test_secrets_store_roundtrip():
     # `isolated_secrets_file` (conftest.py, autouse) already points
     # `secrets_store.SECRETS_PATH` at a per-test temp file.
@@ -671,6 +685,26 @@ def test_tag_job_file_scope_assigns_top_n_tags(engine, source, stub_provider):
     assert [row.display_name for row in rows] == ["Beach", "Birthday"]
     assert rows[0].provider_name == "openrouter"
     assert updated_file.tagged_at is not None
+
+
+@pytest.mark.skipif(ffmpeg_missing, reason="ffmpeg/ffprobe not on PATH")
+def test_tag_job_drops_tags_below_the_minimum_score_before_taking_top_n(engine, source, stub_provider):
+    """Scores are 90, 80, 70, 60 by position: with top-3 and a 75% minimum
+    only the two strong ones stay -- the weak third does not fill the quota."""
+    _enable_openrouter(engine)
+    tagging_settings.update_settings(engine, {"top_tag_count": 3, "min_tag_score": 75})
+    for name in ("Beach", "Birthday", "Snow", "Dog"):
+        tags_service.create_tag(engine, {"display_name": name})
+    make_video(source["root"] / "clips" / "movie.mp4", duration=2.0, size="320x240")
+    scan_source(engine, source["id"], source["root"])
+    with engine.connect() as conn:
+        file_row = conn.execute(text("SELECT * FROM files WHERE relative_path = 'clips/movie.mp4'")).fetchone()
+
+    job = service.create_job(engine, "tag", "file", file_row.id, {"file_id": file_row.id})
+    service.start_job(engine, job["id"])
+    status, message = tag_job.run_tag_job(engine, job)
+
+    assert status == "completed" and "2 tag(s)" in message
 
 
 @pytest.mark.skipif(ffmpeg_missing, reason="ffmpeg/ffprobe not on PATH")

@@ -29,6 +29,7 @@ from app import batch_submissions, provider_entries, similarity, tagging, taggin
 from app.jobs import service
 from app.media import is_test_artifact
 from app.providers import registry
+from app.providers.base import prompt_labels
 from app.sources import SourceAccess, get_source_access
 
 
@@ -61,13 +62,15 @@ def _tag_one_file(
         )
         if not is_video:
             _try_store_similarity_signature_for_image(engine, job_id, file_row.id, local_path)
-    display_names = [tag["display_name"] for tag in vocabulary]
+    display_names = prompt_labels(vocabulary)
     scores, used_entry = registry.score_tags_with_fallback(
         engine, entries, images, display_names, dead_entries, job_id=job_id
     )
 
     ranked = sorted(zip(vocabulary, scores), key=lambda pair: pair[1], reverse=True)
-    top = [pair for pair in ranked if pair[1] > 0][: settings["top_tag_count"]]
+    top = [pair for pair in ranked if tagging_settings.passes_min_score(pair[1], settings["min_tag_score"])][
+        : settings["top_tag_count"]
+    ]
     scored_tags = [
         {
             "id": tag["id"],

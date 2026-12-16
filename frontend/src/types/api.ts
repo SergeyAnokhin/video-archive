@@ -418,6 +418,9 @@ export interface Tag {
   is_user_defined: boolean
   sort_order: number
   color: string
+  // Optional explanation sent to the model next to the tag name in the
+  // tagging prompt ("" when none).
+  description: string
   created_at: string
   updated_at: string
 }
@@ -449,6 +452,8 @@ export interface TaggingSettings {
   sample_frame_count: number
   combine_into_collage: boolean
   top_tag_count: number
+  // Minimum model score (0-100) for a tag to be kept; 0 = no minimum.
+  min_tag_score: number
   image_resolution: number
   request_timeout_seconds: number
   // Provider entry used by the playback screen's AI tag button; null = the
@@ -508,6 +513,8 @@ export interface TagLabRankedTag {
   display_name: string
   color: string
   score: number
+  // Kept by the app's own rules (minimum score + top-N); absent from older responses.
+  suggested?: boolean
 }
 
 export interface TagLabImage {
@@ -546,6 +553,36 @@ export interface ModelPricing {
   updated_at: string
 }
 
+// Personal 1-5 star rating of a model (`GET /api/settings/model-stars`).
+export interface ModelStar {
+  provider_type: ProviderType
+  model_name: string
+  stars: number
+}
+
+export interface ModelPriceChange {
+  provider_type: ProviderType
+  model_name: string
+  input_per_million: number
+  output_per_million: number
+  old_input_per_million?: number
+  old_output_per_million?: number
+}
+
+// Report of the last model-list import (`GET .../provider-entries/last-import`).
+export interface ModelImportReport {
+  imported_at: string
+  entries_added: { provider_type: ProviderType; vision_model: string | null; display_name: string }[]
+  entries_existing: number
+  entries_skipped: number
+  prices_added: ModelPriceChange[]
+  prices_changed: ModelPriceChange[]
+  prices_unchanged: number
+  stars_set: number
+  stars_kept_local: number
+  keys_set: ProviderType[]
+}
+
 export interface ModelStats {
   provider_type: ProviderType
   model_name: string | null
@@ -561,6 +598,53 @@ export interface ModelStats {
   tags_kept: number
   tags_removed: number
   tags_added: number
+  // Tag tuning: average match (0..1) against the user's hand-picked tags over
+  // the files this model was benchmarked on; null until it has been.
+  bench_files: number
+  bench_f1: number | null
+  bench_precision: number | null
+  bench_recall: number | null
+}
+
+export interface TagDescriptionsImportReport {
+  updated: string[]
+  unchanged: number
+  unknown: string[]
+}
+
+export interface TagBenchmarkEstimate {
+  // The images and prompt every model receives (same shape as Tag Lab's prepare).
+  images: { data_url: string; width: number; height: number }[]
+  prompt: string
+  image_count: number
+  prompt_chars: number
+  tokens_in: number
+  tokens_out: number
+}
+
+export interface TagBenchmarkTag {
+  tag_id: string
+  display_name: string
+  score: number
+}
+
+export interface TagBenchmarkResult {
+  provider_type: ProviderType
+  model_name: string
+  threshold: number
+  precision: number
+  recall: number
+  f1: number
+  matched: TagBenchmarkTag[]
+  extra: TagBenchmarkTag[]
+  missed: TagBenchmarkTag[]
+  tokens_in: number | null
+  tokens_out: number | null
+  cost_usd: number | null
+  duration_ms: number
+  // What the model wrote, and the provider's complete reply.
+  raw_response: string | null
+  raw_full_response: unknown
 }
 
 export interface BatchSubmission {

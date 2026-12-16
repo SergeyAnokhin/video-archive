@@ -45,6 +45,7 @@ import { LargestToolbar } from './LargestToolbar'
 import { SearchResults } from './SearchResults'
 import { SimilarFilesModal } from './SimilarFilesModal'
 import { TagDirectoryDialog } from './TagDirectoryDialog'
+import { TagBenchmarkModal } from './TagBenchmarkModal'
 import { TagLabModal } from './TagLabModal'
 import { api, ApiError, tryApi } from '../api/client'
 import type { DirectoryChildrenResponse, DirectoryRefreshResponse, FileEntry, JobSummary } from '../types/api'
@@ -118,6 +119,7 @@ export function LibraryView({
   const [previewingFileId, setPreviewingFileId] = useState<string | null>(null)
   const [tagDirOpen, setTagDirOpen] = useState(false)
   const [tagLabFile, setTagLabFile] = useState<FileEntry | null>(null)
+  const [tagTuneFile, setTagTuneFile] = useState<FileEntry | null>(null)
   const [playingFile, setPlayingFile] = useState<FileEntry | null>(null)
   const [similarFile, setSimilarFile] = useState<FileEntry | null>(null)
   const [infoFile, setInfoFile] = useState<FileEntry | null>(null)
@@ -1429,6 +1431,7 @@ export function LibraryView({
           onNext={() => goToTagLabOffset(1)}
         />
       )}
+      {tagTuneFile && <TagBenchmarkModal file={tagTuneFile} onClose={() => setTagTuneFile(null)} />}
       {infoFile && (
         <FileInfoPanel
           file={infoFile}
@@ -1437,6 +1440,10 @@ export function LibraryView({
           onPreview={() => void handlePreviewFile(infoFile.id)}
           onTag={() => {
             setTagLabFile(infoFile)
+            closeInfoPanel()
+          }}
+          onTagTune={() => {
+            setTagTuneFile(infoFile)
             closeInfoPanel()
           }}
           onConvert={() => {

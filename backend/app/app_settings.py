@@ -82,16 +82,15 @@ def apply_import(engine, data: dict) -> dict:
             # recoloring a tag should sync the color, not pile up duplicates
             # that `create_tag`'s tag_key uniqueness would reject anyway.
             tag = tags_service.get_or_create_tag(engine, item["display_name"], **pool_kwargs)
-            tags_service.update_tag(
-                engine,
-                tag["id"],
-                {
-                    "display_name": item["display_name"],
-                    "is_active": item.get("is_active", True),
-                    "sort_order": item.get("sort_order", 0),
-                    "color": item.get("color"),
-                },
-            )
+            update = {
+                "display_name": item["display_name"],
+                "is_active": item.get("is_active", True),
+                "sort_order": item.get("sort_order", 0),
+                "color": item.get("color"),
+            }
+            if "description" in item:  # bundles from before descriptions existed keep the local one
+                update["description"] = item["description"]
+            tags_service.update_tag(engine, tag["id"], update)
             tags_upserted += 1
 
     profiles_created = 0

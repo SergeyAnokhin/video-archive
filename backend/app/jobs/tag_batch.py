@@ -31,7 +31,7 @@ from app import batch_submissions, provider_entries, provider_usage, tagging, ta
 from app.jobs import service
 from app.jobs.tag import _log_tag_scores, _process_pending_file
 from app.providers import registry
-from app.providers.base import BatchPollResult, ProviderError, build_prompt
+from app.providers.base import BatchPollResult, ProviderError, build_prompt, prompt_labels
 from app.sources import SourceAccess
 
 # How often a batch submission is re-checked, and how long it may stay
@@ -56,7 +56,7 @@ def run_batch(
     `stop_status` is `'cancelled'`/`'paused'`/`None` (the job was
     paused/cancelled while polling -- the submission is left `polling` for
     a future resume, see `_poll_until_resolved()`)."""
-    display_names = [tag["display_name"] for tag in vocabulary]
+    display_names = prompt_labels(vocabulary)
     items: list[tuple[str, list[bytes]]] = []
     keyed_rows: dict[str, tuple] = {}
     # Rows not (yet) turned into a batch `items` entry -- unprepped because of
@@ -124,6 +124,7 @@ def run_batch(
         external_batch_id=external_batch_id,
         tag_ids=[tag["id"] for tag in vocabulary],
         top_tag_count=settings["top_tag_count"],
+        min_tag_score=settings["min_tag_score"],
         items=[
             {"file_id": row.id, "item_id": item_id, "relative_path": row.relative_path}
             for row, item_id in keyed_rows.values()
@@ -226,7 +227,7 @@ def _poll_and_apply(
     per-file ranking, keeping the rest positionally aligned with `scores`
     rather than raising. Returns `(processed_count, fallback_pending,
     stop_status)`, the same shape `run_batch()` returns."""
-    display_names = [tag["display_name"] if tag else None for tag in vocabulary]
+    display_names = prompt_labels(vocabulary)
     stop_type, poll_result = _poll_until_resolved(engine, job, submission, display_names)
     if stop_type in ("cancel", "pause"):
         return 0, [], ("cancelled" if stop_type == "cancel" else "paused")
@@ -286,7 +287,10 @@ def _poll_and_apply(
                 ((tag, score) for tag, score in zip(vocabulary, scores) if tag is not None),
                 key=lambda pair: pair[1], reverse=True,
             )
-            top = [pair for pair in ranked if pair[1] > 0][: submission["top_tag_count"]]
+            top = [
+                pair for pair in ranked
+                if tagging_settings.passes_min_score(pair[1], submission["min_tag_score"])
+            ][: submission["top_tag_count"]]
             scored_tags = [
                 {
                     "id": tag["id"],

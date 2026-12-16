@@ -154,6 +154,19 @@ def get_model_stats(engine, provider_type: str, model_name: str | None) -> dict:
             {"provider_type": provider_type, "model_name": model_name},
         ).fetchone()
 
+    with engine.connect() as conn:
+        bench_row = conn.execute(
+            text(
+                """
+                SELECT COUNT(*) AS files, AVG(f1_value) AS f1, AVG(precision_value) AS precision,
+                       AVG(recall_value) AS recall
+                FROM tag_benchmark_results
+                WHERE provider_type = :provider_type AND model_name IS :model_name
+                """
+            ),
+            {"provider_type": provider_type, "model_name": model_name},
+        ).fetchone()
+
     runs_total = apply_row.runs_total or 0
     applied_count = apply_row.applied_count or 0
     applied_unchanged_count = apply_row.applied_unchanged_count or 0
@@ -174,14 +187,26 @@ def get_model_stats(engine, provider_type: str, model_name: str | None) -> dict:
         "tags_kept": apply_row.tags_kept or 0,
         "tags_removed": apply_row.tags_removed or 0,
         "tags_added": apply_row.tags_added or 0,
+        # Tag tuning (`app/tag_benchmark.py`): how closely this model's tags
+        # matched the user's hand-picked ones, averaged over the files it was
+        # benchmarked on. `None` until it has been benchmarked at all.
+        "bench_files": bench_row.files or 0,
+        "bench_f1": round(bench_row.f1, 4) if bench_row.files else None,
+        "bench_precision": round(bench_row.precision, 4) if bench_row.files else None,
+        "bench_recall": round(bench_row.recall, 4) if bench_row.files else None,
     }
 
 
 def get_all_model_stats(engine) -> list[dict]:
     """One entry per `(provider_type, model_name)` that has at least one
-    run, for Tag Lab's model picker."""
+    run or benchmark result, for Tag Lab's model picker."""
     with engine.connect() as conn:
-        pairs = conn.execute(text("SELECT DISTINCT provider_type, model_name FROM tag_lab_runs")).all()
+        pairs = conn.execute(
+            text(
+                "SELECT provider_type, model_name FROM tag_lab_runs "
+                "UNION SELECT provider_type, model_name FROM tag_benchmark_results"
+            )
+        ).all()
     return [get_model_stats(engine, row.provider_type, row.model_name) for row in pairs]
 
 

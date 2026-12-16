@@ -85,6 +85,7 @@
   justify-content: space-between;
   gap: var(--space-2);
   width: 100%;
+  text-align: left;
   cursor: pointer;
 }
 
@@ -133,21 +134,25 @@
 }
 
 .tag-lab-model-picker__row {
-  display: flex;
+  display: grid;
   flex: 1;
+  grid-template-columns: minmax(0, 1fr) 62px 46px 46px 46px 38px 92px 40px;
   align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3);
+  column-gap: var(--space-2);
   min-width: 0;
+  font-size: 11px;
+  color: var(--color-text-muted);
 }
 
-.tag-lab-model-picker__name-group {
+.tag-lab-model-picker__cell {
   display: flex;
-  flex: 1;
   align-items: center;
-  gap: var(--space-3);
   min-width: 0;
-  overflow: hidden;
+  white-space: nowrap;
+}
+
+.tag-lab-model-picker__runs {
+  cursor: default;
 }
 
 .tag-lab-model-picker__name {
@@ -155,19 +160,6 @@
   flex-direction: column;
   min-width: 0;
   overflow: hidden;
-}
-
-.tag-lab-model-picker__stats {
-  display: flex;
-  flex-shrink: 0;
-  gap: var(--space-2);
-  font-size: 11px;
-  color: var(--color-text-muted);
-  white-space: nowrap;
-}
-
-.tag-lab-model-picker__stats span {
-  cursor: default;
 }
 
 .tag-lab-model-picker__custom-name {
@@ -211,13 +203,8 @@
 }
 
 .tag-lab-model-picker__price {
-  flex-shrink: 0;
-  display: flex;
-  align-items: center;
+  justify-content: flex-end;
   gap: 2px;
-  font-size: 11px;
-  color: var(--color-text-muted);
-  white-space: nowrap;
 }
 
 .tag-lab-model-picker__price-in {
@@ -407,4 +394,13 @@
 
 .tag-lab__vote-btn--active-dislike {
   color: var(--color-danger);
+}
+
+.tag-lab__model-rating {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: var(--space-2) 0;
+  font-size: 13px;
+  color: var(--color-text-muted);
 }

@@ -42,6 +42,7 @@ def _row_to_dict(row) -> dict:
         "status": row.status,
         "tag_ids_json": row.tag_ids_json,
         "top_tag_count": row.top_tag_count,
+        "min_tag_score": row.min_tag_score,
         "items_json": row.items_json,
         "error_message": row.error_message,
         "created_at": row.created_at,
@@ -61,6 +62,7 @@ def create_submission(
     tag_ids: list[str],
     top_tag_count: int,
     items: list[dict],
+    min_tag_score: int = 0,
 ) -> dict:
     """`items` is `[{"file_id": ..., "item_id": ..., "relative_path": ...}]`,
     in the same order sent to the provider (Gemini correlates batch results
@@ -74,10 +76,10 @@ def create_submission(
                 """
                 INSERT INTO batch_submissions (
                     id, job_id, provider_entry_id, provider_type, model_name, external_batch_id,
-                    status, tag_ids_json, top_tag_count, items_json, created_at, updated_at
+                    status, tag_ids_json, top_tag_count, min_tag_score, items_json, created_at, updated_at
                 ) VALUES (
                     :id, :job_id, :provider_entry_id, :provider_type, :model_name, :external_batch_id,
-                    :status, :tag_ids_json, :top_tag_count, :items_json, :now, :now
+                    :status, :tag_ids_json, :top_tag_count, :min_tag_score, :items_json, :now, :now
                 )
                 """
             ),
@@ -91,6 +93,7 @@ def create_submission(
                 "status": STATUS_POLLING,
                 "tag_ids_json": json.dumps(tag_ids),
                 "top_tag_count": top_tag_count,
+                "min_tag_score": min_tag_score,
                 "items_json": json.dumps(items),
                 "now": now,
             },

@@ -34,7 +34,7 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import Response
 from pydantic import BaseModel
 
-from app import model_pricing, provider_catalog, provider_entries as service
+from app import model_import, model_pricing, model_ratings, provider_catalog, provider_entries as service
 from app import provider_usage, secrets_store, tag_lab_feedback
 from app.config import APP_VERSION
 from app.db import get_engine
@@ -85,10 +85,24 @@ class ModelPricingImportItem(BaseModel):
     source: str = "manual"
 
 
+class ModelStarsImportItem(BaseModel):
+    provider_type: str
+    model_name: str
+    stars: int
+
+
 class ProviderEntriesImportRequest(BaseModel):
-    entries: list[ProviderEntryImportItem]
+    entries: list[ProviderEntryImportItem] = []
     model_pricing: list[ModelPricingImportItem] = []
+    model_stars: list[ModelStarsImportItem] = []
     provider_keys: dict[str, str] = {}
+
+
+class ModelStarsRequest(BaseModel):
+    provider_type: str
+    model_name: str
+    # None clears the rating.
+    stars: int | None = None
 
 
 class ReorderRequest(BaseModel):
@@ -260,6 +274,23 @@ def get_model_ratings():
     return {"ratings": tag_lab_feedback.get_all_model_stats(get_engine())}
 
 
+@router.get("/settings/model-stars")
+def get_model_stars():
+    """The user's personal 1-5 star rating per model (`app/model_ratings.py`)."""
+    return {"stars": model_ratings.list_ratings(get_engine())}
+
+
+@router.put("/settings/model-stars")
+def set_model_stars(body: ModelStarsRequest):
+    _check_provider_type(body.provider_type)
+    engine = get_engine()
+    try:
+        model_ratings.set_stars(engine, body.provider_type, body.model_name, body.stars)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail={"error": {"code": "invalid_stars", "message": str(exc)}})
+    return {"stars": model_ratings.list_ratings(engine)}
+
+
 @router.post("/settings/provider-entries")
 def create_provider_entry(body: ProviderEntryCreateRequest):
     engine = get_engine()
@@ -330,7 +361,11 @@ def list_models_for_entry(entry_id: str):
 
 
 @router.get("/settings/provider-entries/export")
-def export_provider_entries():
+def export_provider_entries(include_keys: bool = False):
+    """The model list as a JSON file meant to be edited elsewhere (e.g. an AI
+    chat that adds missing models and refreshes prices) and imported back.
+    API keys are left out unless `include_keys=true` -- an explicit,
+    user-requested exception, so the frontend must warn before downloading."""
     engine = get_engine()
     entries = []
     for entry in service.list_entries(engine):
@@ -346,53 +381,37 @@ def export_provider_entries():
                 "sort_order": entry["sort_order"],
             }
         )
-    provider_keys = {
-        provider_type: key
-        for provider_type in service.PROVIDER_TYPES
-        if (key := secrets_store.get_provider_api_key(provider_type))
-    }
-    payload = {
+    payload: dict = {
+        "format": "video-archive-models",
         "exported_at": datetime.now(timezone.utc).isoformat(),
         "app_version": APP_VERSION,
-        "provider_keys": provider_keys,
         "entries": entries,
         "model_pricing": model_pricing.list_prices(engine),
+        "model_stars": model_ratings.list_ratings(engine),
     }
+    filename = "provider-entries-export.json"
+    if include_keys:
+        payload["provider_keys"] = {
+            provider_type: key
+            for provider_type in service.PROVIDER_TYPES
+            if (key := secrets_store.get_provider_api_key(provider_type))
+        }
+        filename = "provider-entries-export-with-keys.json"
     return Response(
         content=json.dumps(payload, indent=2),
         media_type="application/json",
-        headers={"Content-Disposition": "attachment; filename=provider-entries-export.json"},
+        headers={"Content-Disposition": f"attachment; filename={filename}"},
     )
 
 
 @router.post("/settings/provider-entries/import")
 def import_provider_entries(body: ProviderEntriesImportRequest):
-    engine = get_engine()
-    for provider_type, api_key in body.provider_keys.items():
-        if provider_type in service.PROVIDER_TYPES and api_key:
-            secrets_store.set_provider_api_key(provider_type, api_key)
+    """Merges an exported/AI-edited model list into the current one
+    (`app/model_import.py`) and returns the change report, which is also
+    kept for `GET .../last-import`."""
+    return model_import.import_models(get_engine(), body.model_dump())
 
-    created = []
-    skipped = 0
-    for item in body.entries:
-        data = item.model_dump()
-        legacy_key = data.pop("api_key")
-        try:
-            created.append(service.create_entry(engine, data))
-        except service.UnknownProviderTypeError:
-            skipped += 1
-            continue
-        if legacy_key and not secrets_store.get_provider_api_key(item.provider_type):
-            secrets_store.set_provider_api_key(item.provider_type, legacy_key)
 
-    prices_imported = 0
-    for price in body.model_pricing:
-        if price.input_per_million is None or price.output_per_million is None:
-            continue
-        model_pricing.upsert_price(
-            engine, price.provider_type, price.model_name,
-            price.input_per_million, price.output_per_million, price.source,
-        )
-        prices_imported += 1
-
-    return {"entries": created, "skipped": skipped, "prices_imported": prices_imported}
+@router.get("/settings/provider-entries/last-import")
+def get_last_import_report():
+    return {"report": model_ratings.get_import_report(get_engine())}

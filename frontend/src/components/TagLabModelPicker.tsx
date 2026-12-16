@@ -1,12 +1,15 @@
 import { ChevronDown } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import type { ModelPricing, ModelStats, ProviderEntry } from '../types/api'
+import type { ModelPricing, ModelStar, ModelStats, ProviderEntry } from '../types/api'
+import { blendedPrice, modelKey, priceFill, priceFor, sortByStars, starsFor } from '../utils/modelMeters'
+import { MiniMeter, PriceBattery, StarRating } from './ModelMeters'
 
 interface TagLabModelPickerProps {
   entries: ProviderEntry[]
   prices: ModelPricing[]
   ratings: ModelStats[]
+  stars: ModelStar[]
   value: string
   onChange: (id: string) => void
   disabled: boolean
@@ -16,97 +19,125 @@ function defaultLabelFor(entry: ProviderEntry): string {
   return `${entry.provider_type}/${entry.vision_model ?? '?'}`
 }
 
-function priceFor(entry: ProviderEntry, prices: ModelPricing[]): ModelPricing | undefined {
-  return entry.vision_model
-    ? prices.find((row) => row.provider_type === entry.provider_type && row.model_name === entry.vision_model)
-    : undefined
-}
-
-function statsKey(providerType: string, modelName: string | null): string {
-  return `${providerType}:${modelName ?? ''}`
-}
-
 function statsFor(entry: ProviderEntry, ratings: ModelStats[]): ModelStats | undefined {
   return entry.vision_model
-    ? ratings.find((row) => statsKey(row.provider_type, row.model_name) === statsKey(entry.provider_type, entry.vision_model))
+    ? ratings.find((row) => modelKey(row.provider_type, row.model_name) === modelKey(entry.provider_type, entry.vision_model))
     : undefined
 }
 
-// Row content shared between the closed toggle and each open-list option
-// (user request -- stop always appending "(provider/model)" after the name:
-// that repeated the exact same text whenever display_name was still the
-// auto-generated "{provider}/{model}" default, e.g. the screenshot showing
-// "gemini/gemini-3.1-flash-lite (gemini/gemini-3.1-flash-lite)". Now the
-// provider/model pair is only shown once, colored to stand apart from a
-// genuinely custom display name, and price sits in its own right-aligned
-// column. A native <option> can't carry per-part colors or a column layout,
-// hence a custom popover instead of <select> below.
-function ModelRow({ entry, prices, ratings }: { entry: ProviderEntry; prices: ModelPricing[]; ratings: ModelStats[] }) {
+function percent(part: number, whole: number): number {
+  return whole > 0 ? Math.round((part / whole) * 100) : 0
+}
+
+// Row content shared between the closed toggle and each open-list option.
+// A fixed-column grid (user request -- everything one above the other down
+// the list): name | personal stars | like / unchanged / edited meters | runs
+// | $in/$out | price battery. A column without data stays an empty cell so
+// the others don't shift. A native <option> can't carry this, hence a custom
+// popover instead of <select> below.
+function ModelRow({
+  entry,
+  prices,
+  ratings,
+  stars,
+  allCosts,
+}: {
+  entry: ProviderEntry
+  prices: ModelPricing[]
+  ratings: ModelStats[]
+  stars: ModelStar[]
+  allCosts: number[]
+}) {
   const { t } = useTranslation()
   const hasCustomName = entry.display_name !== defaultLabelFor(entry)
   const price = priceFor(entry, prices)
   const stats = statsFor(entry, ratings)
+  const cost = blendedPrice(price)
+  const votes = stats ? stats.likes + stats.dislikes : 0
+  const runs = stats?.runs_total ?? 0
+
+  const likePercent = stats ? percent(stats.likes, votes) : 0
+  const unchangedPercent = stats ? percent(stats.applied_unchanged_count, runs) : 0
+  const changedPercent = stats ? percent(stats.applied_changed_count, runs) : 0
+  const tagsTotal = stats ? stats.tags_kept + stats.tags_removed + stats.tags_added : 0
 
   return (
     <span className="tag-lab-model-picker__row">
-      <span className="tag-lab-model-picker__name-group">
-        <span className="tag-lab-model-picker__name">
-          {hasCustomName && <span className="tag-lab-model-picker__custom-name">{entry.display_name}</span>}
-          <span className="tag-lab-model-picker__pair">
-            <span className="tag-lab-model-picker__provider">{entry.provider_type}</span>
-            <span className="tag-lab-model-picker__slash">/</span>
-            <span className="tag-lab-model-picker__model">{entry.vision_model ?? '?'}</span>
-          </span>
+      <span className="tag-lab-model-picker__name">
+        {hasCustomName && <span className="tag-lab-model-picker__custom-name">{entry.display_name}</span>}
+        <span className="tag-lab-model-picker__pair">
+          <span className="tag-lab-model-picker__provider">{entry.provider_type}</span>
+          <span className="tag-lab-model-picker__slash">/</span>
+          <span className="tag-lab-model-picker__model">{entry.vision_model ?? '?'}</span>
         </span>
-        {/* Metrics without data are omitted entirely (user request -- the
-            "no data yet" placeholders cluttered the list). */}
-        {stats && (stats.likes + stats.dislikes > 0 || stats.runs_total > 0) && (
-          <span className="tag-lab-model-picker__stats">
-            {stats.likes + stats.dislikes > 0 && (
-              <span title={t('tagLab.statsLikeRatioTooltip')}>
-                👍{' '}
-                {t('tagLab.statsLikeRatioValue', {
-                  percent: Math.round((stats.likes / (stats.likes + stats.dislikes)) * 100),
-                })}
-              </span>
-            )}
-            {stats.runs_total > 0 && (
-              <>
-                <span title={t('tagLab.statsUnchangedTooltip')}>
-                  ✅{' '}
-                  {t('tagLab.statsPercentValue', {
-                    percent: Math.round((stats.applied_unchanged_count / stats.runs_total) * 100),
-                  })}
-                </span>
-                <span title={t('tagLab.statsChangedTooltip')}>
-                  ✏️{' '}
-                  {t('tagLab.statsPercentValue', {
-                    percent: Math.round((stats.applied_changed_count / stats.runs_total) * 100),
-                  })}
-                </span>
-                {stats.tags_kept + stats.tags_removed + stats.tags_added > 0 && (
-                  <span title={t('tagLab.statsTagsTooltip')}>
-                    🏷{' '}
-                    {t('tagLab.statsTagsValue', {
-                      kept: stats.tags_kept,
-                      removed: stats.tags_removed,
-                      added: stats.tags_added,
-                    })}
-                  </span>
-                )}
-                <span title={t('tagLab.statsTotalRunsTooltip')}>🔁 {stats.runs_total}</span>
-              </>
-            )}
-          </span>
+      </span>
+
+      <span className="tag-lab-model-picker__cell">
+        <StarRating value={starsFor(entry, stars)} size={11} />
+      </span>
+
+      <span className="tag-lab-model-picker__cell">
+        {votes > 0 && (
+          <MiniMeter
+            icon="👍"
+            tone="good"
+            fill={likePercent / 100}
+            title={`${t('tagLab.statsLikeRatioTooltip')}: ${t('tagLab.statsLikeRatioValue', { percent: likePercent })}`}
+          />
         )}
       </span>
-      {price?.input_per_million != null && price.output_per_million != null && (
-        <span className="tag-lab-model-picker__price">
-          <span className="tag-lab-model-picker__price-in">${price.input_per_million}</span>
-          <span className="tag-lab-model-picker__price-slash">/</span>
-          <span className="tag-lab-model-picker__price-out">${price.output_per_million}</span>
-        </span>
-      )}
+      <span className="tag-lab-model-picker__cell">
+        {runs > 0 && (
+          <MiniMeter
+            icon="✅"
+            tone="good"
+            fill={unchangedPercent / 100}
+            title={`${t('tagLab.statsUnchangedTooltip')}: ${t('tagLab.statsPercentValue', { percent: unchangedPercent })}`}
+          />
+        )}
+      </span>
+      <span className="tag-lab-model-picker__cell">
+        {runs > 0 && (
+          <MiniMeter
+            icon="✏️"
+            tone="neutral"
+            fill={changedPercent / 100}
+            title={`${t('tagLab.statsChangedTooltip')}: ${t('tagLab.statsPercentValue', { percent: changedPercent })}`}
+          />
+        )}
+      </span>
+      <span
+        className="tag-lab-model-picker__cell tag-lab-model-picker__runs"
+        title={
+          tagsTotal > 0 && stats
+            ? `${t('tagLab.statsTagsTooltip')}: ${t('tagLab.statsTagsValue', {
+                kept: stats.tags_kept,
+                removed: stats.tags_removed,
+                added: stats.tags_added,
+              })}`
+            : t('tagLab.statsTotalRunsTooltip')
+        }
+      >
+        {runs > 0 && <>🔁 {runs}</>}
+      </span>
+
+      <span className="tag-lab-model-picker__cell tag-lab-model-picker__price">
+        {price?.input_per_million != null && price.output_per_million != null && (
+          <>
+            <span className="tag-lab-model-picker__price-in">${price.input_per_million}</span>
+            <span className="tag-lab-model-picker__price-slash">/</span>
+            <span className="tag-lab-model-picker__price-out">${price.output_per_million}</span>
+          </>
+        )}
+      </span>
+      <span className="tag-lab-model-picker__cell">
+        {cost != null && (
+          <PriceBattery
+            fill={priceFill(cost, allCosts)}
+            title={t('tagLab.priceBatteryTooltip', { cost: cost.toFixed(2) })}
+          />
+        )}
+      </span>
     </span>
   )
 }
@@ -118,13 +149,20 @@ interface ListPosition {
   maxHeight: number
 }
 
-export function TagLabModelPicker({ entries, prices, ratings, value, onChange, disabled }: TagLabModelPickerProps) {
+export function TagLabModelPicker({ entries, prices, ratings, stars, value, onChange, disabled }: TagLabModelPickerProps) {
   const { t } = useTranslation()
   const [open, setOpen] = useState(false)
   const [listPosition, setListPosition] = useState<ListPosition | null>(null)
   const containerRef = useRef<HTMLDivElement | null>(null)
   const toggleRef = useRef<HTMLButtonElement | null>(null)
   const selectedEntry = entries.find((entry) => entry.id === value) ?? null
+  // Personal stars first, the entries' own priority order within a group.
+  const sortedEntries = useMemo(() => sortByStars(entries, stars), [entries, stars])
+  // The price battery is relative to the most expensive listed model.
+  const allCosts = useMemo(
+    () => entries.map((entry) => blendedPrice(priceFor(entry, prices))).filter((cost): cost is number => cost != null),
+    [entries, prices],
+  )
 
   useEffect(() => {
     if (!open) return
@@ -185,7 +223,7 @@ export function TagLabModelPicker({ entries, prices, ratings, value, onChange, d
         onClick={() => setOpen((current) => !current)}
       >
         {selectedEntry ? (
-          <ModelRow entry={selectedEntry} prices={prices} ratings={ratings} />
+          <ModelRow entry={selectedEntry} prices={prices} ratings={ratings} stars={stars} allCosts={allCosts} />
         ) : (
           <span className="tag-lab-model-picker__placeholder">{t('providerSettings.noModelSelected')}</span>
         )}
@@ -203,7 +241,7 @@ export function TagLabModelPicker({ entries, prices, ratings, value, onChange, d
             maxHeight: listPosition.maxHeight,
           }}
         >
-          {entries.map((entry) => (
+          {sortedEntries.map((entry) => (
             <button
               key={entry.id}
               type="button"
@@ -215,7 +253,7 @@ export function TagLabModelPicker({ entries, prices, ratings, value, onChange, d
                 setOpen(false)
               }}
             >
-              <ModelRow entry={entry} prices={prices} ratings={ratings} />
+              <ModelRow entry={entry} prices={prices} ratings={ratings} stars={stars} allCosts={allCosts} />
             </button>
           ))}
         </div>

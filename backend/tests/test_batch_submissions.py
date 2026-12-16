@@ -47,6 +47,20 @@ def test_create_and_get_submission_roundtrip(engine):
     assert fetched["job_id"] == job["id"]
 
 
+def test_min_tag_score_is_snapshotted_and_defaults_to_off(engine):
+    entry = _make_entry(engine)
+    job = _make_job(engine)
+    common = dict(
+        job_id=job["id"], provider_entry_id=entry["id"], provider_type="gemini", model_name="gemini-2.5-flash",
+        tag_ids=[], top_tag_count=5, items=[],
+    )
+    plain = batch_submissions.create_submission(engine, external_batch_id="batches/1", **common)
+    strict = batch_submissions.create_submission(engine, external_batch_id="batches/2", min_tag_score=40, **common)
+
+    assert plain["min_tag_score"] == 0
+    assert batch_submissions.get_submission(engine, strict["id"])["min_tag_score"] == 40
+
+
 def test_get_pending_for_job_only_returns_polling_rows(engine):
     entry = _make_entry(engine)
     job = _make_job(engine)

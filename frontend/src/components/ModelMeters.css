@@ -1,0 +1,90 @@
+.star-rating {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  line-height: 0;
+}
+
+.star-rating__star {
+  color: var(--color-text-muted);
+  opacity: 0.35;
+}
+
+.star-rating__star--on {
+  color: var(--color-warning);
+  fill: var(--color-warning);
+}
+
+.star-rating__btn {
+  display: inline-flex;
+  padding: 1px;
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  line-height: 0;
+}
+
+.star-rating__btn:hover .star-rating__star {
+  opacity: 0.8;
+}
+
+.mini-meter {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 11px;
+  cursor: default;
+}
+
+.mini-meter__track {
+  width: 26px;
+  height: 5px;
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.12);
+  border-radius: 3px;
+}
+
+.mini-meter__fill {
+  display: block;
+  height: 100%;
+  border-radius: 3px;
+}
+
+.mini-meter__fill--good {
+  background: var(--color-success);
+}
+
+.mini-meter__fill--neutral {
+  background: var(--color-warning);
+}
+
+/* Lying battery: 40px total, the nub is part of that width. */
+.price-battery {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  cursor: default;
+}
+
+.price-battery__body {
+  flex: 1;
+  height: 10px;
+  padding: 1px;
+  border: 1px solid var(--color-text-muted);
+  border-radius: 3px;
+}
+
+.price-battery__fill {
+  display: block;
+  height: 100%;
+  background: linear-gradient(90deg, var(--color-success), var(--color-warning) 60%, #ff5c5c);
+  background-size: 38px 100%;
+  border-radius: 1px;
+}
+
+.price-battery__nub {
+  width: 2px;
+  height: 5px;
+  background: var(--color-text-muted);
+  border-radius: 0 1px 1px 0;
+}

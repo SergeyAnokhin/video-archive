@@ -24,7 +24,7 @@ export function ModelStatsTable() {
   if (ratings === null) {
     return null
   }
-  const rows = [...ratings].sort((a, b) => b.runs_total - a.runs_total)
+  const rows = [...ratings].sort((a, b) => b.runs_total + b.bench_files - (a.runs_total + a.bench_files))
   const dash = t('tagging.modelStatsNone')
 
   return (
@@ -46,6 +46,7 @@ export function ModelStatsTable() {
                 <th>{t('tagging.modelStatsAdded')}</th>
                 <th title={t('tagging.modelStatsKeptShareTooltip')}>{t('tagging.modelStatsKeptShare')}</th>
                 <th>{t('tagging.modelStatsVotes')}</th>
+                <th title={t('tagging.modelStatsBenchTooltip')}>{t('tagging.modelStatsBench')}</th>
               </tr>
             </thead>
             <tbody>
@@ -61,6 +62,7 @@ export function ModelStatsTable() {
                   <td>{row.tags_added}</td>
                   <td>{percent(row.tags_kept, row.tags_kept + row.tags_removed) ?? dash}</td>
                   <td>{row.likes + row.dislikes > 0 ? `👍 ${row.likes} · 👎 ${row.dislikes}` : dash}</td>
+                  <td>{row.bench_f1 != null ? `🎯 ${Math.round(row.bench_f1 * 100)}% (${row.bench_files})` : dash}</td>
                 </tr>
               ))}
             </tbody>

@@ -13,7 +13,8 @@ function stats(overrides: Partial<ModelStats>): ModelStats {
   return {
     provider_type: 'openrouter', model_name: 'model-a', likes: 0, dislikes: 0, runs_total: 0,
     applied_count: 0, not_applied_count: 0, applied_unchanged_count: 0, applied_changed_count: 0,
-    tags_kept: 0, tags_removed: 0, tags_added: 0, ...overrides,
+    tags_kept: 0, tags_removed: 0, tags_added: 0,
+    bench_files: 0, bench_f1: null, bench_precision: null, bench_recall: null, ...overrides,
   }
 }
 
@@ -44,6 +45,19 @@ describe('ModelStatsTable', () => {
     expect(rows[0].textContent).toContain('25%') // 1 of 4 runs applied as suggested
     expect(rows[1].textContent).toContain('quiet')
     expect(rows[1].textContent).toContain('100%')
+  })
+
+  it('shows how closely a model matched the hand-picked tags in tag tuning', async () => {
+    mockRatings([
+      stats({ model_name: 'tuned', bench_files: 3, bench_f1: 0.82 }),
+      stats({ model_name: 'untuned', runs_total: 1 }),
+    ])
+    render(<ModelStatsTable />)
+
+    await screen.findByText(/openrouter · tuned/i)
+    const text = screen.getAllByRole('row').map((row) => row.textContent ?? '')
+    expect(text.find((row) => row.includes('· untuned'))).not.toContain('🎯')
+    expect(text.find((row) => row.includes('· tuned'))).toContain('🎯 82% (3)')
   })
 
   it('shows an empty hint when no model has been run', async () => {

@@ -10,7 +10,7 @@
 //
 // First component test in this repo -- see docs/development.md for the
 // jsdom/@testing-library/react setup this required.
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import '../i18n'
 import { TagsProvider } from '../context/TagsContext'
@@ -21,6 +21,7 @@ const SETTINGS = {
   sample_frame_count: 9,
   combine_into_collage: true,
   top_tag_count: 10,
+  min_tag_score: 0,
   image_resolution: 360,
   request_timeout_seconds: 30,
   quick_tag_provider_entry_id: null,
@@ -137,5 +138,43 @@ describe('TaggingSettingsSection preview demo', () => {
     fireEvent.click(button)
 
     expect(await screen.findByText(/no video available yet/i)).toBeTruthy()
+  })
+})
+
+describe('TaggingSettingsSection minimum tag probability', () => {
+  afterEach(() => {
+    cleanup()
+    vi.unstubAllGlobals()
+  })
+
+  it('saves the minimum score next to the top-N count, clamped to 0-100', async () => {
+    const saved: unknown[] = []
+    const router = fetchRouter({
+      'GET /api/tags': () => jsonResponse({ tags: [] }),
+      'GET /api/tags?category=user': () => jsonResponse({ tags: [] }),
+      'GET /api/tagging-settings': () => jsonResponse(SETTINGS),
+      'PUT /api/tagging-settings': () => jsonResponse(SETTINGS),
+    })
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        if (init?.method === 'PUT') saved.push(JSON.parse(String(init.body)))
+        return router(input, init)
+      }),
+    )
+    render(
+      <TagsProvider>
+        <TaggingSettingsSection />
+      </TagsProvider>,
+    )
+
+    const input = (await screen.findByLabelText(/minimum tag probability|Минимальная вероятность тега/i)) as HTMLInputElement
+    fireEvent.change(input, { target: { value: '250' } })
+    expect(input.value).toBe('100')
+    fireEvent.change(input, { target: { value: '30' } })
+    fireEvent.blur(input)
+
+    await waitFor(() => expect(saved).toHaveLength(1))
+    expect(saved[0]).toMatchObject({ min_tag_score: 30, top_tag_count: 10 })
   })
 })

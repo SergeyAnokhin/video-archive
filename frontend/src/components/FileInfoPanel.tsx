@@ -15,6 +15,7 @@ import {
   ChevronRight,
   Copy,
   Film,
+  FlaskConical,
   FolderInput,
   Images,
   PlayCircle,
@@ -47,6 +48,7 @@ interface FileInfoPanelProps {
   onClose: () => void
   onPreview: () => void
   onTag: () => void
+  onTagTune?: () => void
   onConvert: () => void
   onTune: () => void
   onSimilar: () => void
@@ -82,6 +84,7 @@ export function FileInfoPanel({
   onClose,
   onPreview,
   onTag,
+  onTagTune,
   onConvert,
   onTune,
   onSimilar,
@@ -648,6 +651,11 @@ export function FileInfoPanel({
           <button type="button" className="convert-dialog__button" title={withHotkey(t('hint.tagFile'), 'tags')} onClick={onTag}>
             <Tags size={14} /> {t('library.tagFile')}
           </button>
+          {onTagTune && (file.is_video_supported || file.is_image_supported) && (
+            <button type="button" className="convert-dialog__button" title={t('hint.tagTuneFile')} onClick={onTagTune}>
+              <FlaskConical size={14} /> {t('library.tagTuneFile')}
+            </button>
+          )}
           {file.is_video_supported && (
             <button type="button" className="convert-dialog__button" title={withHotkey(t('hint.convertFile'), 'convertFile')} onClick={onConvert}>
               <Wand2 size={14} /> {t('library.convertFile')}

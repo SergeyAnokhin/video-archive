@@ -120,9 +120,10 @@ def run_quick_tag(engine, file_id: str, entry: dict) -> None:
     """The background body of `start()`; never raises (failures land in the
     file's state). Public so tests can run it synchronously."""
     try:
-        limit = tagging_settings.get_settings(engine)["top_tag_count"]
+        settings = tagging_settings.get_settings(engine)
+        limit, min_score = settings["top_tag_count"], settings["min_tag_score"]
         result = tag_lab.run_tag_lab(engine, file_id, entry["id"], origin="quick", suggested_limit=limit)
-        chosen = [tag for tag in result["tags"] if tag["score"] > 0][:limit]
+        chosen = [tag for tag in result["tags"] if tagging_settings.passes_min_score(tag["score"], min_score)][:limit]
         added = tags_service.add_scored_tags(
             engine,
             file_id,

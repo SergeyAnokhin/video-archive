@@ -20,6 +20,7 @@ from sqlalchemy import text
 DEFAULT_SAMPLE_FRAME_COUNT = 9
 DEFAULT_COMBINE_INTO_COLLAGE = True
 DEFAULT_TOP_TAG_COUNT = 10
+DEFAULT_MIN_TAG_SCORE = 0
 DEFAULT_IMAGE_RESOLUTION = 360
 DEFAULT_REQUEST_TIMEOUT_SECONDS = 30
 
@@ -28,11 +29,19 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def passes_min_score(score: int, min_score: int) -> bool:
+    """Whether a model's score keeps a tag: positive, and at or above the
+    user's minimum (`min_tag_score`, 0 = no minimum). Used together with
+    `top_tag_count` by every place that turns scores into assigned tags."""
+    return score > 0 and score >= min_score
+
+
 def _row_to_dict(row) -> dict:
     return {
         "sample_frame_count": row.sample_frame_count,
         "combine_into_collage": bool(row.combine_into_collage),
         "top_tag_count": row.top_tag_count,
+        "min_tag_score": row.min_tag_score,
         "image_resolution": row.image_resolution,
         "request_timeout_seconds": row.request_timeout_seconds,
         # Provider entry the playback screen's one-tap AI tagging uses;
@@ -65,6 +74,7 @@ def update_settings(engine, data: dict) -> dict:
                 SET sample_frame_count = :frame_count,
                     combine_into_collage = :combine,
                     top_tag_count = :top_count,
+                    min_tag_score = :min_score,
                     image_resolution = :resolution,
                     request_timeout_seconds = :timeout,
                     quick_tag_provider_entry_id = :quick_entry_id,
@@ -77,6 +87,7 @@ def update_settings(engine, data: dict) -> dict:
                 "frame_count": data.get("sample_frame_count", DEFAULT_SAMPLE_FRAME_COUNT),
                 "combine": bool(data.get("combine_into_collage", DEFAULT_COMBINE_INTO_COLLAGE)),
                 "top_count": data.get("top_tag_count", DEFAULT_TOP_TAG_COUNT),
+                "min_score": max(0, min(100, int(data.get("min_tag_score", DEFAULT_MIN_TAG_SCORE)))),
                 "resolution": data.get("image_resolution", DEFAULT_IMAGE_RESOLUTION),
                 "timeout": data.get("request_timeout_seconds", DEFAULT_REQUEST_TIMEOUT_SECONDS),
                 "now": now,

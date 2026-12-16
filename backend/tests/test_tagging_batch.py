@@ -270,6 +270,29 @@ def test_directory_batch_tagging_all_succeed(engine, source, two_files, stub_bui
     assert batch_submissions.list_active(engine) == []  # resolved submissions aren't "active" anymore
 
 
+def test_directory_batch_tagging_applies_the_minimum_score_snapshot(engine, source, two_files, stub_build_images, monkeypatch):
+    """The minimum is snapshotted with the submission (like top-N) and applied
+    when the batch resolves: file A's weak 25% second tag is dropped."""
+    file_a, file_b = two_files
+    tagging_settings.update_settings(engine, {"top_tag_count": 2, "min_tag_score": 50})
+    monkeypatch.setattr(registry, "create_batch_with_entry", lambda engine_, entry, items, tags: "ext-batch-min")
+    monkeypatch.setattr(
+        registry, "poll_batch_with_entry",
+        lambda engine_, entry, external_id, ordered_keys, tags, **_kwargs: BatchPollResult(
+            done=True, results={file_a: [90, 25], file_b: [20, 25]}, usage=UsageInfo()
+        ),
+    )
+
+    _run_directory_tag_job(engine)
+
+    with engine.connect() as conn:
+        counts = {
+            row.file_id: row.n
+            for row in conn.execute(text("SELECT file_id, COUNT(*) AS n FROM file_tags GROUP BY file_id"))
+        }
+    assert counts == {file_a: 1}  # file B has nothing at or above 50%
+
+
 def test_directory_batch_tagging_logs_provider_and_model_used(engine, source, two_files, stub_build_images, monkeypatch):
     """User request -- same as the per-file path, batch-resolved tag scores
     should also be logged with the provider/model that produced them."""

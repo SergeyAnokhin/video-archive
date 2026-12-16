@@ -31,7 +31,7 @@ from sqlalchemy import text
 from app import provider_entries, provider_usage, tag_lab_feedback, tagging, tagging_settings
 from app import tags as tags_service
 from app.providers import registry
-from app.providers.base import ProviderError, build_prompt
+from app.providers.base import ProviderError, build_prompt, prompt_labels
 from app.sources import get_source_access
 
 logger = logging.getLogger("app.tag_lab")
@@ -120,8 +120,9 @@ def _images_and_prompt(engine, file_id: str, row) -> tuple[list[bytes], str, lis
 
     settings = tagging_settings.get_settings(engine)
     is_video = bool(row.is_video_supported)
-    display_names = [tag["display_name"] for tag in vocabulary]
-    signature = _image_cache_signature(settings, is_video, display_names)
+    # The cache signature uses names only: editing a description changes the
+    # prompt, not the sampled images, so it must not force a re-sample.
+    signature = _image_cache_signature(settings, is_video, [tag["display_name"] for tag in vocabulary])
 
     cached = _image_cache.get(file_id)
     if cached is not None and cached["signature"] == signature:
@@ -137,7 +138,7 @@ def _images_and_prompt(engine, file_id: str, row) -> tuple[list[bytes], str, lis
             raise TagLabError("tag_lab_failed", str(exc)) from exc
         _image_cache[file_id] = {"signature": signature, "images": images}
 
-    prompt = build_prompt(display_names)
+    prompt = build_prompt(prompt_labels(vocabulary))
 
     images_out = []
     for image_bytes in images:
@@ -157,13 +158,12 @@ def prepare_tag_lab(engine, file_id: str) -> dict:
     return {"images": images_out, "prompt": prompt}
 
 
-def run_tag_lab(
-    engine, file_id: str, provider_entry_id: str, *, origin: str = "lab", suggested_limit: int | None = None
-) -> dict:
-    """`origin`/`suggested_limit` are for the playback screen's quick AI
-    tagging (`app/quick_tag.py`), which reuses this run unchanged: it records
-    the run as `'quick'` and snapshots only the top `suggested_limit` scoring
-    tags as "suggested", since that is all it goes on to apply."""
+def _score_with_entry(engine, file_id: str, provider_entry_id: str) -> dict:
+    """Shared by `run_tag_lab()` and the tag-tuning benchmark
+    (`app/tag_benchmark.py`): resolves the file and the one picked provider
+    entry, builds (or reuses) the images/prompt, calls that entry directly --
+    no fallback chain -- and returns everything both callers need. Records
+    nothing; each caller decides what to store."""
     row = _file_row(engine, file_id)
 
     entry = provider_entries.get_entry(engine, provider_entry_id)
@@ -171,7 +171,7 @@ def run_tag_lab(
         raise TagLabError("provider_entry_not_found", f"Unknown provider entry: {provider_entry_id}")
 
     images, prompt, images_out, vocabulary, settings = _images_and_prompt(engine, file_id, row)
-    display_names = [tag["display_name"] for tag in vocabulary]
+    display_names = prompt_labels(vocabulary)
 
     # Chat request (2026-07-15): the modal occasionally reported a logged 200
     # response with the UI still stuck on "waiting" -- the exact cause wasn't
@@ -205,31 +205,58 @@ def run_tag_lab(
         file_id, (time.monotonic() - call_started) * 1000,
     )
 
+    cost = usage.cost_usd if usage.cost_usd is not None else provider_usage.estimate_cost_usd(
+        engine, entry["provider_type"], entry["vision_model"], usage.tokens_in, usage.tokens_out
+    )
+    return {
+        "entry": entry, "vocabulary": vocabulary, "scores": scores, "usage": usage, "cost": cost,
+        "images_out": images_out, "prompt": prompt,
+    }
+
+
+def run_tag_lab(
+    engine, file_id: str, provider_entry_id: str, *, origin: str = "lab", suggested_limit: int | None = None
+) -> dict:
+    """`origin`/`suggested_limit` are for the playback screen's quick AI
+    tagging (`app/quick_tag.py`), which reuses this run unchanged: it records
+    the run as `'quick'` and snapshots only the top `suggested_limit` scoring
+    tags as "suggested", since that is all it goes on to apply."""
+    scored = _score_with_entry(engine, file_id, provider_entry_id)
+    entry, vocabulary, scores, usage = scored["entry"], scored["vocabulary"], scored["scores"], scored["usage"]
+
     ranked = sorted(zip(vocabulary, scores), key=lambda pair: pair[1], reverse=True)
     tags_out = [
         {"tag_id": tag["id"], "display_name": tag["display_name"], "color": tag["color"], "score": score}
         for tag, score in ranked
     ]
 
+    # What the app itself would keep from this answer: the same minimum score
+    # and top-N the tagging jobs use, so Tag Lab does not pre-select the junk
+    # tags a model gives a token 20-25%. `tags_out` still lists every scored
+    # tag; `suggested` marks the kept ones.
+    tagging_config = tagging_settings.get_settings(engine)
+    limit = suggested_limit if suggested_limit is not None else tagging_config["top_tag_count"]
+    suggested_tags = [
+        tag for tag in tags_out if tagging_settings.passes_min_score(tag["score"], tagging_config["min_tag_score"])
+    ][:limit]
+    suggested_ids = {tag["tag_id"] for tag in suggested_tags}
+    for tag in tags_out:
+        tag["suggested"] = tag["tag_id"] in suggested_ids
+
     run_id = str(uuid.uuid4())
-    suggested_tags = [tag for tag in tags_out if tag["score"] > 0]
-    if suggested_limit is not None:
-        suggested_tags = suggested_tags[:suggested_limit]
     tag_lab_feedback.record_run(
         engine, run_id, entry["provider_type"], entry["vision_model"], file_id, suggested_tags, origin=origin
     )
 
     return {
         "run_id": run_id,
-        "images": images_out,
-        "prompt": prompt,
+        "images": scored["images_out"],
+        "prompt": scored["prompt"],
         "raw_response": usage.raw_text,
         "raw_full_response": usage.raw_full_response,
         "tokens_in": usage.tokens_in,
         "tokens_out": usage.tokens_out,
-        "estimated_cost_usd": usage.cost_usd if usage.cost_usd is not None else provider_usage.estimate_cost_usd(
-            engine, entry["provider_type"], entry["vision_model"], usage.tokens_in, usage.tokens_out
-        ),
+        "estimated_cost_usd": scored["cost"],
         "provider_type": entry["provider_type"],
         "model_name": entry["vision_model"],
         "tags": tags_out,

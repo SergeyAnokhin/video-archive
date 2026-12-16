@@ -27,6 +27,13 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def clean_description(value: str | None) -> str | None:
+    """Whitespace-collapsed description, `None` when blank (stored NULL, so an
+    emptied field and a never-filled one are the same)."""
+    cleaned = " ".join((value or "").split())
+    return cleaned or None
+
+
 # Mirrors `frontend/src/utils/tagColor.ts`'s `hashTagColor()` exactly (same
 # palette, same hash fold) so a tag with no explicit `color` gets the same
 # deterministic color server- and client-side -- the fallback used before
@@ -63,6 +70,9 @@ def _row_to_dict(row) -> dict:
         "is_user_defined": bool(row.is_user_defined),
         "sort_order": row.sort_order,
         "color": resolve_tag_color(row.id, row.color),
+        # Optional short explanation sent to the model next to the tag name
+        # in the tagging prompt (see `providers/base.py::format_tag_label`).
+        "description": row.description or "",
         "created_at": row.created_at,
         "updated_at": row.updated_at,
     }
@@ -229,9 +239,9 @@ def create_tag(engine, data: dict) -> dict:
                     """
                     INSERT INTO tag_catalog
                         (id, tag_key, display_name, is_active, is_ai_vocabulary, is_user_defined,
-                         sort_order, color, created_at, updated_at)
+                         sort_order, color, description, created_at, updated_at)
                     VALUES (:id, :tag_key, :display_name, :is_active, :is_ai_vocabulary, :is_user_defined,
-                            :sort_order, :color, :now, :now)
+                            :sort_order, :color, :description, :now, :now)
                     """
                 ),
                 {
@@ -243,6 +253,7 @@ def create_tag(engine, data: dict) -> dict:
                     "is_user_defined": bool(data.get("is_user_defined", False)),
                     "sort_order": data.get("sort_order", 0),
                     "color": data.get("color"),
+                    "description": clean_description(data.get("description")),
                     "now": now,
                 },
             )
@@ -267,7 +278,7 @@ def update_tag(engine, tag_id: str, data: dict) -> dict | None:
                 """
                 UPDATE tag_catalog
                 SET tag_key = :tag_key, display_name = :display_name, is_active = :is_active,
-                    sort_order = :sort_order, color = :color, updated_at = :now
+                    sort_order = :sort_order, color = :color, description = :description, updated_at = :now
                 WHERE id = :id
                 """
             ),
@@ -277,11 +288,73 @@ def update_tag(engine, tag_id: str, data: dict) -> dict | None:
                 "is_active": bool(merged["is_active"]),
                 "sort_order": merged["sort_order"],
                 "color": merged["color"],
+                "description": clean_description(merged.get("description")),
                 "now": now,
                 "id": tag_id,
             },
         )
     return get_tag(engine, tag_id)
+
+
+DESCRIPTIONS_FORMAT = "video-archive-tag-descriptions"
+
+_DESCRIPTIONS_INSTRUCTIONS = (
+    "Fill in 'description' for each tag. It is sent to a vision model right after the tag name, so it must define "
+    "the tag by what is VISIBLE in the frames: what counts as a match, and what does not (similar things that "
+    "must not get this tag). One or two concrete sentences, any language. Do not rename, add or remove tags; "
+    "an empty description leaves the existing one unchanged."
+)
+
+
+def export_descriptions(engine) -> dict:
+    """The AI vocabulary as `{name, description}` pairs -- the only tags a
+    vision model is ever asked about -- meant to be edited outside the app
+    (typically in an AI chat) and loaded back with `import_descriptions()`."""
+    return {
+        "format": DESCRIPTIONS_FORMAT,
+        "instructions": _DESCRIPTIONS_INSTRUCTIONS,
+        "tags": [
+            {"name": tag["display_name"], "description": tag["description"]} for tag in list_tags(engine)
+        ],
+    }
+
+
+def _description_items(payload: dict) -> list[tuple[str, str]]:
+    """Accepts `{"tags": [{"name", "description"}]}` (the export shape) or a
+    plain `{"name": "description"}` map, so a hand-typed file works too."""
+    raw = payload.get("tags", payload)
+    items: list[tuple[str, str]] = []
+    if isinstance(raw, list):
+        for item in raw:
+            if isinstance(item, dict) and isinstance(item.get("name"), str):
+                items.append((item["name"], item.get("description") or ""))
+    elif isinstance(raw, dict):
+        items = [(name, value) for name, value in raw.items() if isinstance(name, str) and isinstance(value, str)]
+    return [(name, value if isinstance(value, str) else "") for name, value in items]
+
+
+def import_descriptions(engine, payload: dict) -> dict:
+    """Sets descriptions on existing AI-vocabulary tags, matched by name
+    (case/whitespace-insensitive). Never creates, renames or deletes a tag,
+    and a blank description in the file leaves the stored one alone -- an AI
+    that drops a field must not erase the user's text. Returns what changed:
+    `updated`, `unchanged`, `unknown` (names with no matching tag)."""
+    by_key = {tag["tag_key"]: tag for tag in list_tags(engine)}
+    updated: list[str] = []
+    unchanged = 0
+    unknown: list[str] = []
+    for name, description in _description_items(payload):
+        tag = by_key.get(normalize_tag_key(name))
+        if tag is None:
+            unknown.append(name)
+            continue
+        cleaned = clean_description(description)
+        if cleaned is None or cleaned == tag["description"]:
+            unchanged += 1
+            continue
+        update_tag(engine, tag["id"], {"description": cleaned})
+        updated.append(tag["display_name"])
+    return {"updated": updated, "unchanged": unchanged, "unknown": unknown}
 
 
 def move_tag(engine, tag_id: str, category: str) -> dict | None:

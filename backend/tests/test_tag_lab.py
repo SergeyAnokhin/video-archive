@@ -92,6 +92,31 @@ def test_run_tag_lab_returns_images_prompt_response_and_ranked_tags(engine, sour
 
 
 @pytest.mark.skipif(ffmpeg_missing, reason="ffmpeg/ffprobe not on PATH")
+def test_run_tag_lab_marks_only_tags_the_app_would_keep_as_suggested(engine, source, stub_score_tags_with_entry):
+    """The vocabulary is Beach, Dog, Snow (alphabetical), scored 90, 80, 70.
+    With a 75% minimum Beach and Dog count as suggested -- the snapshot the
+    apply KPI compares against; Snow is still listed, just not pre-selected."""
+    import json
+
+    from app import tagging_settings
+
+    entry = _enable_openrouter(engine)
+    tagging_settings.update_settings(engine, {"top_tag_count": 10, "min_tag_score": 75})
+    for name in ("Beach", "Snow", "Dog"):
+        tags_service.create_tag(engine, {"display_name": name})
+    file_id = _scanned_video_id(engine, source)
+
+    result = tag_lab.run_tag_lab(engine, file_id, entry["id"])
+
+    assert [(t["display_name"], t["suggested"]) for t in result["tags"]] == [
+        ("Beach", True), ("Dog", True), ("Snow", False),
+    ]
+    with engine.connect() as conn:
+        snapshot = conn.execute(text("SELECT suggested_tags_json FROM tag_lab_runs")).scalar()
+    assert [tag["display_name"] for tag in json.loads(snapshot)] == ["Beach", "Dog"]
+
+
+@pytest.mark.skipif(ffmpeg_missing, reason="ffmpeg/ffprobe not on PATH")
 def test_run_tag_lab_works_for_standalone_image(engine, source, stub_score_tags_with_entry):
     """Unlike `POST /tagging-settings/preview` (video-only), Tag Lab must
     also work for standalone images, since the same "Tags" button is shared

@@ -103,6 +103,16 @@ def test_run_adds_suggested_tags_and_keeps_existing_ones(engine, source, fake_ru
     assert fake_run["calls"][0]["limit"] == tagging_settings.get_settings(engine)["top_tag_count"]
 
 
+def test_run_skips_tags_below_the_minimum_score(engine, source, fake_run, vocab):
+    entry = _entry(engine)
+    file_id = _insert_file(engine, source, "f-min")
+    tagging_settings.update_settings(engine, {"top_tag_count": 10, "min_tag_score": 85})  # Beach 90, Snow 80
+
+    quick_tag.run_quick_tag(engine, file_id, entry)
+
+    assert _file_tag_names(engine, file_id) == {"Beach": "openrouter"}
+
+
 def test_run_does_not_overwrite_a_manual_assignment_of_a_suggested_tag(engine, source, fake_run, vocab):
     entry = _entry(engine)
     file_id = _insert_file(engine, source, "f2")

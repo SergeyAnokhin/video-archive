@@ -12,6 +12,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 from sqlalchemy import text
 
+from app import tag_benchmark
 from app import tag_lab as service
 from app import tag_lab_feedback
 from app.db import get_engine
@@ -26,6 +27,7 @@ _TAG_LAB_ERROR_STATUS = {
     "empty_tag_vocabulary": 400,
     "provider_not_configured": 400,
     "tag_lab_failed": 400,
+    "benchmark_truth_empty": 400,
 }
 
 
@@ -128,3 +130,31 @@ def set_tag_lab_feedback(run_id: str, body: TagLabFeedbackRequest):
     back to neutral."""
     tag_lab_feedback.set_tag_vote(get_engine(), run_id, body.tag_id, body.display_name, body.vote)
     return {"ok": True}
+
+
+@router.post("/files/{file_id}/tag-benchmark/estimate")
+def estimate_tag_benchmark(file_id: str):
+    """Approximate token size of one model call for this file (tag tuning's
+    cost estimate; the UI multiplies it by each model's price)."""
+    try:
+        return tag_benchmark.estimate_request(get_engine(), file_id)
+    except service.TagLabError as err:
+        raise _tag_lab_http_error(err)
+
+
+class TagBenchmarkRunRequest(BaseModel):
+    provider_entry_id: str
+    truth_tag_ids: list[str]
+    threshold: int = tag_benchmark.DEFAULT_THRESHOLD
+
+
+@router.post("/files/{file_id}/tag-benchmark/run")
+def run_tag_benchmark(file_id: str, body: TagBenchmarkRunRequest):
+    """Runs ONE model on the file and stores how closely its tags match the
+    hand-picked `truth_tag_ids` (the UI calls this once per model)."""
+    try:
+        return tag_benchmark.run_benchmark(
+            get_engine(), file_id, body.provider_entry_id, body.truth_tag_ids, body.threshold
+        )
+    except service.TagLabError as err:
+        raise _tag_lab_http_error(err)

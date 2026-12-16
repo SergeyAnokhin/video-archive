@@ -91,12 +91,40 @@ def encode_image_base64(image_bytes: bytes) -> str:
     return base64.b64encode(image_bytes).decode("ascii")
 
 
+# Separates a tag's name from its optional explanation inside one prompt
+# label ("name — explanation"). Providers pass the labels through untouched.
+TAG_DESCRIPTION_SEPARATOR = " — "
+
+
+def format_tag_label(display_name: str, description: str | None) -> str:
+    return f"{display_name}{TAG_DESCRIPTION_SEPARATOR}{description}" if description else display_name
+
+
+def prompt_labels(vocabulary: list[dict | None]) -> list[str | None]:
+    """One prompt label per vocabulary tag, in order: the name plus the tag's
+    description when it has one (user request -- one word is often too vague
+    for a model). A `None` entry (a tag deleted since a batch was submitted)
+    stays `None`, keeping scores positionally aligned."""
+    return [format_tag_label(tag["display_name"], tag.get("description")) if tag else None for tag in vocabulary]
+
+
 def build_prompt(tags: list[str]) -> str:
     numbered = "\n".join(f"{i}: {tag}" for i, tag in enumerate(tags))
+    explained = any(TAG_DESCRIPTION_SEPARATOR in str(tag) for tag in tags)
+    clarification = (
+        f"Some tags carry a definition after \"{TAG_DESCRIPTION_SEPARATOR.strip()}\". The definition is authoritative: "
+        "it states exactly what the tag means, what counts as a match and what does not. "
+        "Judge such a tag strictly by its definition, not by the name alone; if what is visible does not fit "
+        "the definition, give a low score even when the name alone seems related. "
+        "The definition is not part of the tag name.\n"
+        if explained
+        else ""
+    )
     return (
         "You are scoring how well a fixed vocabulary of tags matches the attached image(s), "
         "which are sampled frames from one video.\n"
-        "Score each tag's relevance from 0 (not present/not applicable) to 100 (clearly present).\n\n"
+        "Score each tag's relevance from 0 (not present/not applicable) to 100 (clearly present).\n"
+        f"{clarification}\n"
         f"Tags:\n{numbered}\n\n"
         "Respond with ONLY a JSON array of integers, one score per tag, in the exact order listed "
         "above (same length, same order). Do not include tag names, explanations, or any other text."

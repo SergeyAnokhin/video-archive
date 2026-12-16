@@ -1056,4 +1056,67 @@ MIGRATIONS: dict[int, list[str]] = {
         )
         """,
     ],
+    # Personal 1-5 star rating per tagging model (user request), keyed like
+    # `model_pricing`/`tag_lab_runs` by (provider_type, model_name) so it
+    # survives entries being deleted/re-imported. `model_import_log` keeps the
+    # report of the last model-list import (what was added/re-priced) for
+    # Settings. See `app/model_ratings.py`.
+    59: [
+        """
+        CREATE TABLE model_ratings (
+            provider_type TEXT NOT NULL,
+            model_name TEXT NOT NULL,
+            stars INTEGER NOT NULL,
+            updated_at TEXT NOT NULL,
+            PRIMARY KEY (provider_type, model_name)
+        )
+        """,
+        """
+        CREATE TABLE model_import_log (
+            id INTEGER PRIMARY KEY CHECK (id = 1),
+            imported_at TEXT NOT NULL,
+            report_json TEXT NOT NULL
+        )
+        """,
+    ],
+    # User request: (1) a short explanation per tag, sent to the model next to
+    # the tag name in the tagging prompt (one word is often too ambiguous);
+    # (2) "tag tuning" -- one file's hand-picked tags compared against what
+    # each model returns (`app/tag_benchmark.py`). One row per
+    # (provider_type, model_name, file_id): re-running the same model on the
+    # same file replaces its row rather than counting the file twice.
+    # `scores_json` keeps every vocabulary tag's score so the result can be
+    # re-read at another threshold later; `truth_json` the picked tag ids.
+    60: [
+        "ALTER TABLE tag_catalog ADD COLUMN description TEXT",
+        """
+        CREATE TABLE tag_benchmark_results (
+            provider_type TEXT NOT NULL,
+            model_name TEXT NOT NULL,
+            file_id TEXT NOT NULL,
+            threshold INTEGER NOT NULL,
+            truth_json TEXT NOT NULL,
+            scores_json TEXT NOT NULL,
+            true_positive INTEGER NOT NULL,
+            false_positive INTEGER NOT NULL,
+            false_negative INTEGER NOT NULL,
+            precision_value REAL NOT NULL,
+            recall_value REAL NOT NULL,
+            f1_value REAL NOT NULL,
+            tokens_in INTEGER,
+            tokens_out INTEGER,
+            cost_usd REAL,
+            created_at TEXT NOT NULL,
+            PRIMARY KEY (provider_type, model_name, file_id)
+        )
+        """,
+    ],
+    # User request: besides "keep the N best tags", a minimum score -- some
+    # models give junk tags a token 20-25% next to the few real ones, and the
+    # leftovers had to be removed by hand. 0 = off (only 0-score tags dropped,
+    # as before). Snapshotted on a batch submission like `top_tag_count`.
+    61: [
+        "ALTER TABLE tagging_settings ADD COLUMN min_tag_score INTEGER NOT NULL DEFAULT 0",
+        "ALTER TABLE batch_submissions ADD COLUMN min_tag_score INTEGER NOT NULL DEFAULT 0",
+    ],
 }

@@ -31,6 +31,7 @@ class TaggingSettingsRequest(BaseModel):
     sample_frame_count: int = service.DEFAULT_SAMPLE_FRAME_COUNT
     combine_into_collage: bool = service.DEFAULT_COMBINE_INTO_COLLAGE
     top_tag_count: int = service.DEFAULT_TOP_TAG_COUNT
+    min_tag_score: int = service.DEFAULT_MIN_TAG_SCORE
     image_resolution: int = service.DEFAULT_IMAGE_RESOLUTION
     request_timeout_seconds: int = service.DEFAULT_REQUEST_TIMEOUT_SECONDS
     quick_tag_provider_entry_id: str | None = None

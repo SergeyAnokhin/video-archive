@@ -151,7 +151,11 @@ export function TagChipEditor({
               displayName={tag.display_name}
               color={tag.color}
               inactive={!tag.is_active}
-              title={tag.is_active ? t('tagging.deactivate') : t('tagging.activate')}
+              // The description (what the model is told this tag means) comes
+              // first, so hovering a tag shows that it was applied.
+              title={[tag.description, tag.is_active ? t('tagging.deactivate') : t('tagging.activate')]
+                .filter(Boolean)
+                .join('\n\n')}
               onClick={() => void handleToggleActive(tag)}
               onDoubleClick={() => startEditing(tag)}
               onColorChange={(color) => void handleSetColor(tag, color)}

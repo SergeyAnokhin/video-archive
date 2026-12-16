@@ -1,8 +1,10 @@
-import { Download, FileJson, GripVertical, MessageSquare, Pencil, Plus, Trash2, Upload } from 'lucide-react'
+import { GripVertical, MessageSquare, Pencil, Plus, Trash2, Upload } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { api, rawApi, tryApi } from '../api/client'
-import type { ModelPricing, ProviderEntry, ProviderStatus, ProviderUsageSummary } from '../types/api'
+import type { ModelImportReport, ModelPricing, ProviderEntry, ProviderStatus, ProviderUsageSummary } from '../types/api'
+import { ModelExportButton } from './ModelExportButton'
+import { ModelImportReportPanel } from './ModelImportReportPanel'
 import { ProviderEntryForm } from './ProviderEntryForm'
 import { ProviderKeysSection } from './ProviderKeysSection'
 import { ProviderUsageSection } from './ProviderUsageSection'
@@ -27,8 +29,8 @@ export function ProviderSettingsSection() {
   const [prices, setPrices] = useState<ModelPricing[]>([])
   const [usage, setUsage] = useState<ProviderUsageSummary[]>([])
   const [priceImportMessage, setPriceImportMessage] = useState<string | null>(null)
+  const [importReport, setImportReport] = useState<ModelImportReport | null>(null)
   const importInputRef = useRef<HTMLInputElement>(null)
-  const priceImportInputRef = useRef<HTMLInputElement>(null)
 
   async function refresh() {
     const json = await tryApi<{ entries: ProviderEntry[] }>('/api/settings/provider-entries')
@@ -69,6 +71,9 @@ export function ProviderSettingsSection() {
     })
     void tryApi<{ usage: ProviderUsageSummary[] }>('/api/settings/provider-usage').then((json) => {
       if (json) setUsage(json.usage)
+    })
+    void tryApi<{ report: ModelImportReport | null }>('/api/settings/provider-entries/last-import').then((json) => {
+      if (json) setImportReport(json.report)
     })
     void refreshCatalogs(false)
   }, [])
@@ -113,56 +118,56 @@ export function ProviderSettingsSection() {
     await refresh()
   }
 
-  async function handleExport() {
-    if (!window.confirm(t('providerSettings.exportConfirm'))) return
-    const res = await rawApi('/api/settings/provider-entries/export')
+  async function handleExport(includeKeys: boolean) {
+    if (includeKeys && !window.confirm(t('providerSettings.exportConfirm'))) return
+    const res = await rawApi(`/api/settings/provider-entries/export${includeKeys ? '?include_keys=true' : ''}`)
     if (!res.ok) return
     const blob = await res.blob()
     const url = URL.createObjectURL(blob)
     const anchor = document.createElement('a')
     anchor.href = url
-    anchor.download = 'provider-entries-export.json'
+    anchor.download = includeKeys ? 'provider-entries-export-with-keys.json' : 'provider-entries-export.json'
     anchor.click()
     URL.revokeObjectURL(url)
   }
 
+  // One import button for both file kinds (user request -- it detects which):
+  // this app's own model-list export (merged in, with a change report), or a
+  // third-party price catalog (`{"models": {...}}`, prices only).
   async function handleImportFile(file: File) {
-    if (!window.confirm(t('providerSettings.importConfirm'))) return
     try {
       const parsed = JSON.parse(await file.text())
-      const json = await api<{ entries: ProviderEntry[]; skipped: number; prices_imported: number }>(
-        '/api/settings/provider-entries/import',
-        {
-          method: 'POST',
-          body: {
-            entries: parsed.entries ?? [],
-            model_pricing: parsed.model_pricing ?? [],
-            provider_keys: parsed.provider_keys ?? {},
-          },
+      const isCatalog = !Array.isArray(parsed.entries) && parsed.models && typeof parsed.models === 'object'
+      if (isCatalog) {
+        await handleImportPriceFile(file, parsed)
+        return
+      }
+      const hasKeys = Object.keys(parsed.provider_keys ?? {}).length > 0
+      if (hasKeys && !window.confirm(t('providerSettings.importConfirm'))) return
+      const report = await api<ModelImportReport>('/api/settings/provider-entries/import', {
+        method: 'POST',
+        body: {
+          entries: parsed.entries ?? [],
+          model_pricing: parsed.model_pricing ?? [],
+          model_stars: parsed.model_stars ?? [],
+          provider_keys: parsed.provider_keys ?? {},
         },
-      )
+      })
+      setImportReport(report)
+      setPriceImportMessage(null)
       await refresh()
       await refreshPrices()
       const providersJson = await tryApi<ProvidersResponse>('/api/settings/providers')
       if (providersJson) setProviders(providersJson.providers)
-      const base =
-        json.skipped > 0
-          ? t('providerSettings.importResultWithSkipped', { count: json.entries.length, skipped: json.skipped })
-          : t('providerSettings.importResult', { count: json.entries.length })
-      const message =
-        json.prices_imported > 0
-          ? `${base} ${t('providerSettings.importResultPrices', { count: json.prices_imported })}`
-          : base
-      window.alert(message)
     } catch {
       window.alert(t('providerSettings.importError'))
     }
   }
 
-  async function handleImportPriceFile(file: File) {
+  async function handleImportPriceFile(file: File, parsed?: unknown) {
     setPriceImportMessage(null)
     try {
-      const catalog = JSON.parse(await file.text())
+      const catalog = parsed ?? JSON.parse(await file.text())
       const json = await api<CatalogImportResult>('/api/settings/model-pricing/import-catalog', {
         method: 'POST',
         body: catalog,
@@ -351,20 +356,6 @@ export function ProviderSettingsSection() {
             <button type="button" className="settings-modal__option" onClick={() => setEditing('new')}>
               <Plus size={14} /> {t('providerSettings.addModel')}
             </button>
-            <button type="button" className="settings-modal__option" onClick={() => priceImportInputRef.current?.click()}>
-              <FileJson size={14} /> {t('modelPricing.importCatalog')}
-            </button>
-            <input
-              ref={priceImportInputRef}
-              type="file"
-              accept="application/json"
-              hidden
-              onChange={(event) => {
-                const file = event.target.files?.[0]
-                event.target.value = ''
-                if (file) void handleImportPriceFile(file)
-              }}
-            />
             <button type="button" className="settings-modal__option" onClick={() => importInputRef.current?.click()}>
               <Upload size={14} /> {t('providerSettings.import')}
             </button>
@@ -379,15 +370,12 @@ export function ProviderSettingsSection() {
                 if (file) void handleImportFile(file)
               }}
             />
-            <button type="button" className="settings-modal__option" onClick={() => void handleExport()}>
-              <Download size={14} /> {t('providerSettings.export')}
-            </button>
+            <ModelExportButton onExport={(includeKeys) => void handleExport(includeKeys)} />
           </div>
         )}
         {priceImportMessage && <p className="settings-modal__hint">{priceImportMessage}</p>}
-        {editing === null && entries.length > 0 && (
-          <p className="settings-modal__hint">{t('providerSettings.exportWarning')}</p>
-        )}
+        {editing === null && <p className="settings-modal__hint">{t('providerSettings.importExportHint')}</p>}
+        {importReport && <ModelImportReportPanel report={importReport} />}
       </section>
 
       <ProviderUsageSection usage={usage} prices={prices} />

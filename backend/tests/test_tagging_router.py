@@ -449,16 +449,20 @@ def test_provider_entries_reorder_over_http(tmp_path, monkeypatch):
         assert r.status_code == 400
 
 
-def test_provider_entries_export_includes_plaintext_key_over_http(tmp_path, monkeypatch):
+def test_provider_entries_export_omits_keys_unless_requested_over_http(tmp_path, monkeypatch):
     with _fresh_client(tmp_path, monkeypatch) as client:
         client.post("/api/settings/provider-entries", json={"provider_type": "gemini", "api_key": "sk-export-me"})
 
         r = client.get("/api/settings/provider-entries/export")
         assert r.status_code == 200
         payload = r.json()
-        assert payload["provider_keys"] == {"gemini": "sk-export-me"}
+        assert "provider_keys" not in payload
+        assert "sk-export-me" not in r.text
         assert "api_key" not in payload["entries"][0]
         assert "attachment" in r.headers["content-disposition"]
+
+        r = client.get("/api/settings/provider-entries/export?include_keys=true")
+        assert r.json()["provider_keys"] == {"gemini": "sk-export-me"}
 
 
 def test_provider_entries_import_accepts_provider_keys_and_legacy_entry_keys(tmp_path, monkeypatch):
@@ -471,8 +475,8 @@ def test_provider_entries_import_accepts_provider_keys_and_legacy_entry_keys(tmp
                     # Legacy per-entry keys: ignored when the type already has
                     # a key, otherwise the first one becomes the provider key.
                     {"provider_type": "gemini", "api_key": "sk-gemini-old", "notes": "fast"},
-                    {"provider_type": "mistral", "api_key": "sk-mistral-1"},
-                    {"provider_type": "mistral", "api_key": "sk-mistral-2"},
+                    {"provider_type": "mistral", "vision_model": "m-1", "api_key": "sk-mistral-1"},
+                    {"provider_type": "mistral", "vision_model": "m-2", "api_key": "sk-mistral-2"},
                 ],
             },
         )
@@ -520,48 +524,82 @@ def test_provider_entry_update_keeps_notes_when_omitted(tmp_path, monkeypatch):
         assert r.json()["notes"] is None
 
 
-def test_provider_entries_import_round_trips_export_and_skips_unknown_types(tmp_path, monkeypatch):
+def test_provider_entries_import_merges_instead_of_duplicating_and_skips_unknown_types(tmp_path, monkeypatch):
     with _fresh_client(tmp_path, monkeypatch) as client:
-        client.post("/api/settings/provider-entries", json={"provider_type": "gemini", "api_key": "sk-export-me"})
-        exported = client.get("/api/settings/provider-entries/export").json()
+        client.post(
+            "/api/settings/provider-entries",
+            json={"provider_type": "gemini", "vision_model": "g-1", "api_key": "sk-export-me"},
+        )
+        exported = client.get("/api/settings/provider-entries/export?include_keys=true").json()
         exported["entries"].append({**exported["entries"][0], "provider_type": "not-a-provider"})
+        exported["entries"].append({**exported["entries"][0], "vision_model": "g-2", "display_name": "New one"})
 
-        r = client.post("/api/settings/provider-entries/import", json={"entries": exported["entries"]})
+        r = client.post("/api/settings/provider-entries/import", json=exported)
         assert r.status_code == 200
-        body = r.json()
-        assert len(body["entries"]) == 1
-        assert body["skipped"] == 1
+        report = r.json()
+        assert [e["vision_model"] for e in report["entries_added"]] == ["g-2"]
+        assert report["entries_existing"] == 1
+        assert report["entries_skipped"] == 1
+        assert report["keys_set"] == ["gemini"]
 
         all_entries = client.get("/api/settings/provider-entries").json()["entries"]
-        assert [e["provider_type"] for e in all_entries] == ["gemini", "gemini"]
+        assert [e["vision_model"] for e in all_entries] == ["g-1", "g-2"]
         assert all(e["has_api_key"] for e in all_entries)
 
+        # Re-importing the same file adds nothing.
+        again = client.post("/api/settings/provider-entries/import", json=exported).json()
+        assert again["entries_added"] == []
+        assert len(client.get("/api/settings/provider-entries").json()["entries"]) == 2
 
-def test_provider_entries_export_and_import_round_trip_model_pricing(tmp_path, monkeypatch):
+
+def test_provider_entries_import_reports_price_changes_and_keeps_local_stars(tmp_path, monkeypatch):
     with _fresh_client(tmp_path, monkeypatch) as client:
         client.put(
             "/api/settings/model-pricing",
-            json={
-                "provider_type": "gemini",
-                "model_name": "gemini-custom",
-                "input_per_million": 1.23,
-                "output_per_million": 4.56,
-            },
+            json={"provider_type": "gemini", "model_name": "gemini-custom",
+                  "input_per_million": 1.23, "output_per_million": 4.56},
         )
+        client.put("/api/settings/model-stars", json={"provider_type": "gemini", "model_name": "gemini-custom", "stars": 4})
         exported = client.get("/api/settings/provider-entries/export").json()
-        assert any(p["model_name"] == "gemini-custom" for p in exported["model_pricing"])
+        assert {"provider_type": "gemini", "model_name": "gemini-custom", "stars": 4} in exported["model_stars"]
 
-        r = client.post(
-            "/api/settings/provider-entries/import",
-            json={"entries": [], "model_pricing": exported["model_pricing"]},
-        )
-        assert r.status_code == 200
-        assert r.json()["prices_imported"] == len(exported["model_pricing"])
+        edited = {
+            "model_pricing": [
+                {"provider_type": "gemini", "model_name": "gemini-custom",
+                 "input_per_million": 2.0, "output_per_million": 4.56},
+                {"provider_type": "gemini", "model_name": "gemini-brand-new",
+                 "input_per_million": 0.1, "output_per_million": 0.2},
+            ],
+            "model_stars": [
+                {"provider_type": "gemini", "model_name": "gemini-custom", "stars": 1},
+                {"provider_type": "gemini", "model_name": "gemini-brand-new", "stars": 5},
+            ],
+        }
+        report = client.post("/api/settings/provider-entries/import", json=edited).json()
+        assert [p["model_name"] for p in report["prices_added"]] == ["gemini-brand-new"]
+        changed = report["prices_changed"][0]
+        assert (changed["old_input_per_million"], changed["input_per_million"]) == (1.23, 2.0)
+        assert report["stars_set"] == 1
+        assert report["stars_kept_local"] == 1
 
         prices = client.get("/api/settings/model-pricing").json()["prices"]
-        restored = next(p for p in prices if p["model_name"] == "gemini-custom")
-        assert restored["input_per_million"] == 1.23
-        assert restored["output_per_million"] == 4.56
+        assert next(p for p in prices if p["model_name"] == "gemini-custom")["input_per_million"] == 2.0
+        stars = {s["model_name"]: s["stars"] for s in client.get("/api/settings/model-stars").json()["stars"]}
+        assert stars == {"gemini-custom": 4, "gemini-brand-new": 5}
+
+        last = client.get("/api/settings/provider-entries/last-import").json()["report"]
+        assert last["imported_at"] and last["stars_set"] == 1
+
+
+def test_last_import_report_is_none_before_any_import_and_stars_validate(tmp_path, monkeypatch):
+    with _fresh_client(tmp_path, monkeypatch) as client:
+        assert client.get("/api/settings/provider-entries/last-import").json() == {"report": None}
+
+        body = {"provider_type": "gemini", "model_name": "m", "stars": 3}
+        assert client.put("/api/settings/model-stars", json=body).json()["stars"][0]["stars"] == 3
+        assert client.put("/api/settings/model-stars", json={**body, "stars": 6}).status_code == 400
+        assert client.put("/api/settings/model-stars", json={**body, "provider_type": "nope"}).status_code == 404
+        assert client.put("/api/settings/model-stars", json={**body, "stars": None}).json()["stars"] == []
 
 
 def test_provider_entries_model_listing_endpoints_over_http(tmp_path, monkeypatch):

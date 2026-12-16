@@ -1,9 +1,9 @@
-import { Eye, Maximize2, X } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { Download, Eye, Maximize2, Upload, X } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useTags } from '../context/TagsContext'
-import { api, tryApi } from '../api/client'
-import type { ProviderEntry, TaggingSettings } from '../types/api'
+import { api, rawApi, tryApi } from '../api/client'
+import type { ProviderEntry, TagDescriptionsImportReport, TaggingSettings } from '../types/api'
 import { loadPreviewSampleFileIds } from '../utils/recentlyViewed'
 import { ModelStatsTable } from './ModelStatsTable'
 import { TagChipEditor } from './TagChipEditor'
@@ -26,6 +26,8 @@ export function TaggingSettingsSection() {
   const [previewLoading, setPreviewLoading] = useState(false)
   const [previewError, setPreviewError] = useState<string | null>(null)
   const [previewFullscreen, setPreviewFullscreen] = useState(false)
+  const [descriptionsMessage, setDescriptionsMessage] = useState<string | null>(null)
+  const descriptionsInputRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
     void (async () => {
@@ -103,6 +105,40 @@ export function TaggingSettingsSection() {
     }
   }
 
+  // Tag descriptions are edited outside the app (user request): export the
+  // name + description pairs, fill them in (typically with an AI chat), import
+  // them back. Only tags matched by name get a description.
+  async function handleExportDescriptions() {
+    const res = await rawApi('/api/tags/descriptions/export')
+    if (!res.ok) return
+    const url = URL.createObjectURL(await res.blob())
+    const anchor = document.createElement('a')
+    anchor.href = url
+    anchor.download = 'tag-descriptions.json'
+    anchor.click()
+    URL.revokeObjectURL(url)
+  }
+
+  async function handleImportDescriptions(file: File) {
+    try {
+      const report = await api<TagDescriptionsImportReport>('/api/tags/descriptions/import', {
+        method: 'POST',
+        body: JSON.parse(await file.text()),
+      })
+      setDescriptionsMessage(
+        t('tagging.descriptionsImported', { updated: report.updated.length, unchanged: report.unchanged }) +
+          (report.unknown.length > 0
+            ? ' ' + t('tagging.descriptionsUnknown', { names: report.unknown.join(', ') })
+            : ''),
+      )
+      await refreshTags()
+    } catch {
+      setDescriptionsMessage(t('tagging.descriptionsImportError'))
+    }
+  }
+
+  const describedCount = tags.filter((tag) => tag.is_ai_vocabulary && tag.description).length
+
   return (
     <>
     <section className="settings-modal__section">
@@ -119,6 +155,30 @@ export function TaggingSettingsSection() {
         emptyText={t('tagging.vocabularyEmpty')}
         placeholderText={t('tagging.newTagPlaceholder')}
       />
+
+      <div className="settings-modal__actions">
+        <button type="button" className="settings-modal__option" onClick={() => void handleExportDescriptions()}>
+          <Download size={14} /> {t('tagging.descriptionsExport')}
+        </button>
+        <button type="button" className="settings-modal__option" onClick={() => descriptionsInputRef.current?.click()}>
+          <Upload size={14} /> {t('tagging.descriptionsImport')}
+        </button>
+        <input
+          ref={descriptionsInputRef}
+          type="file"
+          accept="application/json"
+          hidden
+          onChange={(event) => {
+            const file = event.target.files?.[0]
+            event.target.value = ''
+            if (file) void handleImportDescriptions(file)
+          }}
+        />
+      </div>
+      <p className="settings-modal__hint">
+        {t('tagging.descriptionsHint', { described: describedCount, total: tags.filter((tag) => tag.is_ai_vocabulary).length })}
+      </p>
+      {descriptionsMessage && <p className="settings-modal__hint">{descriptionsMessage}</p>}
 
       {settings && (
         <>
@@ -148,6 +208,22 @@ export function TaggingSettingsSection() {
                 onBlur={() => void handleSaveSettings(settings)}
               />
             </label>
+
+            <label className="settings-modal__label" title={t('tagging.minTagScoreHint')}>
+              {t('tagging.minTagScore')}
+              <input
+                className="settings-modal__input"
+                type="number"
+                min={0}
+                max={100}
+                value={settings.min_tag_score}
+                onChange={(event) =>
+                  setSettings({ ...settings, min_tag_score: Math.min(100, Math.max(0, Number(event.target.value) || 0)) })
+                }
+                onBlur={() => void handleSaveSettings(settings)}
+              />
+            </label>
+            <p className="settings-modal__hint">{t('tagging.minTagScoreHint')}</p>
 
             <label className="settings-modal__label">
               {t('tagging.imageResolution')}
