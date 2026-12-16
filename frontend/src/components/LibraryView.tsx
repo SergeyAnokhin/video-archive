@@ -39,6 +39,7 @@ import { SelectionBar } from './SelectionBar'
 import { MoveFileDialog } from './MoveFileDialog'
 import { OrphanedPreviewsDialog } from './OrphanedPreviewsDialog'
 import { SplitByDateDialog } from './SplitByDateDialog'
+import { TrashDialog } from './TrashDialog'
 import { PlaybackModal } from './PlaybackModal'
 import { PreviewDirectoryDialog } from './PreviewDirectoryDialog'
 import { LargestToolbar } from './LargestToolbar'
@@ -127,6 +128,7 @@ export function LibraryView({
   const [overflowOpen, setOverflowOpen] = useState(false)
   const [generateScriptOpen, setGenerateScriptOpen] = useState(false)
   const [orphanedPreviewsOpen, setOrphanedPreviewsOpen] = useState(false)
+  const [trashOpen, setTrashOpen] = useState(false)
   const [splitByDateOpen, setSplitByDateOpen] = useState(false)
   const [historyOpen, setHistoryOpen] = useState(false)
   const [sortBy, setSortBy] = useState<SortBy>('name')
@@ -604,6 +606,13 @@ export function LibraryView({
     },
   ]
 
+  async function handleEmptyTrash() {
+    if (!window.confirm(t('trash.confirmEmpty'))) {
+      return
+    }
+    await tryApi('/api/trash', { method: 'DELETE' })
+  }
+
   async function handleRescan() {
     setRescanning(true)
     try {
@@ -661,6 +670,18 @@ export function LibraryView({
       label: t('library.deleteOrphanedPreviews'),
       icon: <Trash2 size={16} />,
       onClick: () => setOrphanedPreviewsOpen(true),
+    },
+    {
+      key: 'openTrash',
+      label: t('library.openTrash'),
+      icon: <Trash2 size={16} />,
+      onClick: () => setTrashOpen(true),
+    },
+    {
+      key: 'emptyTrash',
+      label: t('library.emptyTrash'),
+      icon: <Trash2 size={16} />,
+      onClick: () => void handleEmptyTrash(),
     },
   ]
 
@@ -1381,6 +1402,16 @@ export function LibraryView({
           path={path}
           onClose={() => setOrphanedPreviewsOpen(false)}
           onDeleted={() => setReloadTick((tick) => tick + 1)}
+        />
+      )}
+
+      {trashOpen && (
+        <TrashDialog
+          onClose={() => setTrashOpen(false)}
+          onRestored={() => {
+            setReloadTick((tick) => tick + 1)
+            window.dispatchEvent(new Event('tune-previews-changed'))
+          }}
         />
       )}
 

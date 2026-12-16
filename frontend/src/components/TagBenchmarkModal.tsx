@@ -369,16 +369,6 @@ export function TagBenchmarkModal({ file, onClose }: TagBenchmarkModalProps) {
         <div className="tag-bench__model-row">
           <button
             type="button"
-            className="tag-bench__icon-btn"
-            aria-label={t('tagBench.removeModel')}
-            title={t('tagBench.removeModel')}
-            disabled={running}
-            onClick={() => setRemoved((current) => new Set(current).add(entry.id))}
-          >
-            <X size={12} />
-          </button>
-          <button
-            type="button"
             className="tag-bench__model-name"
             disabled={!result}
             aria-expanded={isOpen}
@@ -475,6 +465,16 @@ export function TagBenchmarkModal({ file, onClose }: TagBenchmarkModalProps) {
                 <FileText size={12} />
               </button>
             )}
+            <button
+              type="button"
+              className="tag-bench__icon-btn tag-bench__remove"
+              aria-label={t('tagBench.removeModel')}
+              title={t('tagBench.removeModel')}
+              disabled={running}
+              onClick={() => setRemoved((current) => new Set(current).add(entry.id))}
+            >
+              <X size={12} />
+            </button>
           </span>
         </div>
         {result && isOpen && (
@@ -628,7 +628,6 @@ export function TagBenchmarkModal({ file, onClose }: TagBenchmarkModalProps) {
             <ul className="tag-bench__models">
               <li className="tag-bench__model tag-bench__model--head" role="presentation">
                 <div className="tag-bench__model-row">
-                  <span />
                   {SORT_COLUMNS.map(renderSortHeader)}
                   <span />
                 </div>

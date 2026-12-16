@@ -12,7 +12,6 @@ import { ProviderSettingsSection } from './ProviderSettingsSection'
 import { PlaybackSettingsSection } from './PlaybackSettingsSection'
 import { AppSettingsExportSection } from './AppSettingsExportSection'
 import { BackupMaintenanceSection } from './BackupMaintenanceSection'
-import { TrashSection } from './TrashSection'
 import { InterfaceSection } from './InterfaceSection'
 import { PerformanceSettingsSection } from './PerformanceSettingsSection'
 import { ResourceHistoryChartSection } from './ResourceHistoryChartSection'
@@ -61,7 +60,6 @@ function BackupSettingsSection() {
   return (
     <>
       <BackupMaintenanceSection />
-      <TrashSection />
       <AppSettingsExportSection />
     </>
   )

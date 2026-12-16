@@ -856,12 +856,10 @@ def test_variant_sweep_never_touches_source(engine, source):
     assert row.converted_at is None
 
 
-def test_variant_sweep_tags_each_variant_with_its_parameters(engine, source):
-    """Every tuning-produced file carries its effective encode parameters as
-    ordinary vocabulary tags (user request): codec and CRF always, the
-    dimension cap when one applied -- provider `tuning`, so the UI can label
-    them, and removable like any other tag. Re-running the same sweep must
-    not duplicate the assignments."""
+def test_variant_sweep_does_not_tag_variants_with_their_parameters(engine, source):
+    """Encode parameters ("H265", "CRF 24", "100px") are not tags: a tuning
+    variant carries no tags at all, however often the sweep is re-run (a
+    converted file is marked by `files.converted_at`, not by tags)."""
     make_video(source["root"] / "clips" / "clip.mp4")
     scan_source(engine, source["id"], source["root"])
     profile = _make_profile(engine)  # video_codec h265
@@ -892,25 +890,17 @@ def test_variant_sweep_tags_each_variant_with_its_parameters(engine, source):
             ).all()
         return [(row.display_name, row.provider_name, row.score) for row in rows]
 
-    assert variant_tags("clips/clip.variant-crf24.mp4") == [
-        ("CRF 24", "tuning", 100),
-        ("H265", "tuning", 100),
-    ]
-    assert variant_tags("clips/clip.variant-d100-crf30.mp4") == [
-        ("100px", "tuning", 100),
-        ("CRF 30", "tuning", 100),
-        ("H265", "tuning", 100),
-    ]
+    assert variant_tags("clips/clip.variant-crf24.mp4") == []
+    assert variant_tags("clips/clip.variant-d100-crf30.mp4") == []
 
-    # The source file itself is untouched: no tags, still not "tagged".
+    # Neither the source file nor a variant counts as "tagged".
     assert variant_tags("clips/clip.mp4") == []
     assert _file_row(engine, "clips/clip.variant-crf24.mp4").tagged_at is None
 
 
-def test_variant_sweep_preset_override_produces_distinct_filenames_and_tag(engine, source):
+def test_variant_sweep_preset_override_produces_distinct_filenames(engine, source):
     """Two variants that only differ by ffmpeg preset must not collide on
-    filename (preset isn't part of the suffix unless overridden) and must
-    carry a `preset <value>` tuning tag, same as codec/CRF/dimension."""
+    filename (preset isn't part of the suffix unless overridden)."""
     make_video(source["root"] / "clips" / "clip.mp4")
     scan_source(engine, source["id"], source["root"])
     profile = _make_profile(engine)  # crf 30, preset defaults to "medium"
@@ -924,22 +914,6 @@ def test_variant_sweep_preset_override_produces_distinct_filenames_and_tag(engin
 
     variant_files = sorted(p.name for p in (source["root"] / "clips").glob("clip.variant-*.mp4"))
     assert variant_files == ["clip.variant-crf30-preset-fast.mp4", "clip.variant-crf30-preset-veryslow.mp4"]
-
-    with engine.connect() as conn:
-        rows = conn.execute(
-            text(
-                """
-                SELECT tc.display_name
-                FROM file_tags ft
-                JOIN tag_catalog tc ON tc.id = ft.tag_id
-                JOIN files f ON f.id = ft.file_id
-                WHERE f.relative_path = :rel
-                ORDER BY tc.display_name
-                """
-            ),
-            {"rel": "clips/clip.variant-crf30-preset-fast.mp4"},
-        ).all()
-    assert [row.display_name for row in rows] == ["CRF 30", "H265", "preset fast"]
 
 
 def test_repeated_variant_combination_across_sweeps_does_not_fail(engine, source):

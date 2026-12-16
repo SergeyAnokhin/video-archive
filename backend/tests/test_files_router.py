@@ -139,7 +139,7 @@ def test_delete_file_moves_it_to_the_trash_and_drops_the_db_row(engine, source):
         assert res.status_code == 200
         assert res.json()["deleted"] is True
         trashed = list((source["root"] / ".video-archive" / "trash" / res.json()["trash_id"]).iterdir())
-        assert [p.read_bytes() for p in trashed] == [b"data"]
+        assert [p.read_bytes() for p in trashed if p.name != "__meta.json"] == [b"data"]
 
         assert not video_path.exists()
         with engine.connect() as conn:
