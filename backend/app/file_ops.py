@@ -9,6 +9,7 @@ the `app/sources/` layer, so they work for `local` and `smb` sources alike.
 
 from __future__ import annotations
 
+import json
 import re
 import uuid
 from datetime import datetime, timezone
@@ -22,6 +23,7 @@ from app.media import (
     TRASH_COLLAGE_NAME,
     TRASH_DIR,
     TRASH_GIF_NAME,
+    TRASH_META_NAME,
     preview_gif_relative_path,
 )
 from app.sources import get_source_access
@@ -129,20 +131,47 @@ def _remove_from_source(access, row_rel_path: str, extension: str) -> None:
         access.remote_remove(gif_rel)
 
 
-def move_to_trash(conn, access, *, source_id: str, relative_path: str, size_bytes: int | None) -> dict:
+TRASH_ID_TIME_FORMAT = "%Y%m%dT%H%M%SZ"
+
+
+def new_trash_id() -> str:
+    """Starts with the UTC timestamp, so the age of an entry is readable from
+    its folder name alone (see `trash.purge_expired`)."""
+    return f"{datetime.now(timezone.utc).strftime(TRASH_ID_TIME_FORMAT)}-{uuid.uuid4().hex[:8]}"
+
+
+def write_trash_meta(access, trash_dir: str, meta: dict) -> None:
+    with access.stage_output_dir(trash_dir) as stage_dir:
+        local = stage_dir / TRASH_META_NAME
+        local.write_text(json.dumps(meta), encoding="utf-8")
+        access.commit_new_file(local, f"{trash_dir}/{TRASH_META_NAME}")
+
+
+def move_to_trash(access, *, relative_path: str, size_bytes: int | None) -> dict:
     """Moves a file -- and its sibling preview assets, so a restore brings the
     previews back -- into the source's own trash (`app/trash.py`) and records
-    it in `trashed_files`. Only the source and `trashed_files` are touched; the
-    caller drops the library rows (`delete_file_rows()`). A file already gone
-    from the source is simply not moved. Returns the new `trashed_files` row."""
+    it in that entry's `__meta.json` (the trash has no database table). Only
+    the source is touched; the caller drops the library rows
+    (`delete_file_rows()`). A file already gone from the source is simply not
+    moved. Returns the trash entry (`trash.list_trashed()` shape)."""
     path = PurePosixPath(relative_path)
     file_name = path.name
     extension = path.suffix.lstrip(".").lower()
-    trash_id = str(uuid.uuid4())
+    trash_id = new_trash_id()
     trash_dir = f"{TRASH_DIR}/{trash_id}"
     trash_rel = f"{trash_dir}/{file_name}"
 
-    access.ensure_dir(trash_dir)
+    # The record goes first: a folder whose move then fails is merely an empty
+    # entry, never a trashed file nobody can find.
+    entry = {
+        "id": trash_id,
+        "original_relative_path": relative_path,
+        "file_name": file_name,
+        "size_bytes": size_bytes,
+        "is_video": extension in SUPPORTED_VIDEO_EXTENSIONS,
+        "trashed_at": _now(),
+    }
+    write_trash_meta(access, trash_dir, {k: v for k, v in entry.items() if k != "id"})
     if access.exists(relative_path):
         access.remote_rename(relative_path, trash_rel)
     if _has_sibling_jpg_collage(extension):
@@ -153,43 +182,20 @@ def move_to_trash(conn, access, *, source_id: str, relative_path: str, size_byte
     if access.exists(gif_rel):
         access.remote_rename(gif_rel, f"{trash_dir}/{TRASH_GIF_NAME}")
 
-    entry = {
-        "id": trash_id,
-        "source_id": source_id,
-        "original_relative_path": relative_path,
-        "trash_relative_path": trash_rel,
-        "file_name": file_name,
-        "size_bytes": size_bytes,
-        "is_video": 1 if extension in SUPPORTED_VIDEO_EXTENSIONS else 0,
-        "trashed_at": _now(),
-    }
-    conn.execute(
-        text(
-            """
-            INSERT INTO trashed_files
-                (id, source_id, original_relative_path, trash_relative_path, file_name,
-                 size_bytes, is_video, trashed_at)
-            VALUES (:id, :source_id, :original_relative_path, :trash_relative_path, :file_name,
-                    :size_bytes, :is_video, :trashed_at)
-            """
-        ),
-        entry,
-    )
     return entry
 
 
 def delete_file(engine, file_id: str) -> dict:
     """The user-facing delete: moves the file (with its preview assets) to the
     source's trash instead of erasing it, then drops its DB rows via
-    `delete_file_rows()`. Returns the `trashed_files` row."""
+    `delete_file_rows()`. Returns the trash entry."""
     with engine.begin() as conn:
         row = _file_with_source_lookup(conn, file_id)
         if row is None:
             raise FileOperationError("file_not_found", f"File not found: {file_id}")
 
         entry = move_to_trash(
-            conn, get_source_access(row), source_id=row.source_id,
-            relative_path=row.relative_path, size_bytes=row.size_bytes,
+            get_source_access(row), relative_path=row.relative_path, size_bytes=row.size_bytes,
         )
         delete_file_rows(conn, file_id)
     return entry
@@ -296,19 +302,13 @@ def move_file(engine, file_id: str, target_directory: str, on_conflict: OnConfli
                 new_name = _free_indexed_name(conn, access, row, target_directory)
                 new_rel = f"{target_directory}/{new_name}" if target_directory else new_name
             elif on_conflict == "keep_existing":
-                move_to_trash(
-                    conn, access, source_id=row.source_id,
-                    relative_path=row.relative_path, size_bytes=row.size_bytes,
-                )
+                move_to_trash(access, relative_path=row.relative_path, size_bytes=row.size_bytes)
                 delete_file_rows(conn, file_id)
                 kept = _destination_row(conn, existing.id) if existing is not None else None
                 return MoveOutcome(kept, True)
             else:
                 # "replace": drop the destination file (its assets and rows) first.
-                move_to_trash(
-                    conn, access, source_id=row.source_id, relative_path=new_rel,
-                    size_bytes=_size_or_none(access, new_rel),
-                )
+                move_to_trash(access, relative_path=new_rel, size_bytes=_size_or_none(access, new_rel))
                 if existing is not None:
                     delete_file_rows(conn, existing.id)
 

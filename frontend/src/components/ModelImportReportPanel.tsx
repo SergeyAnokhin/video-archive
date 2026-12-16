@@ -1,5 +1,6 @@
 import { useTranslation } from 'react-i18next'
 import type { ModelImportReport, ModelPriceChange } from '../types/api'
+import { ModelLink } from './ModelLink'
 import './ModelImportReportPanel.css'
 
 function rate(value: number | undefined): string {
@@ -12,6 +13,7 @@ function PriceLine({ change }: { change: ModelPriceChange }) {
     <li>
       <span className="model-import-report__model">
         {change.provider_type}/{change.model_name}
+        <ModelLink providerType={change.provider_type} modelId={change.model_name} />
       </span>{' '}
       {hasOld && (
         <span className="model-import-report__old">
@@ -48,6 +50,7 @@ export function ModelImportReportPanel({ report }: { report: ModelImportReport }
               <li key={`${entry.provider_type}/${entry.vision_model}/${entry.display_name}`}>
                 <span className="model-import-report__model">
                   {entry.provider_type}/{entry.vision_model ?? '?'}
+                  <ModelLink providerType={entry.provider_type} modelId={entry.vision_model} />
                 </span>
               </li>
             ))}

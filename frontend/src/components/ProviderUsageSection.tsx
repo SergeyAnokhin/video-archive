@@ -1,5 +1,6 @@
 import { useTranslation } from 'react-i18next'
 import type { ModelPricing, ProviderType, ProviderUsageSummary } from '../types/api'
+import { ModelLink } from './ModelLink'
 
 type UsageTotals = Omit<ProviderUsageSummary, 'provider_type' | 'model_name' | 'total_items'>
 
@@ -115,7 +116,10 @@ export function ProviderUsageSection({ usage, prices }: { usage: ProviderUsageSu
                   </tr>
                   {rows.map((row) => (
                     <tr key={`${row.provider_type}-${row.model_name}`}>
-                      <td className="provider-usage-table__model">{row.model_name ?? notAvailable}</td>
+                      <td className="provider-usage-table__model">
+                        {row.model_name ?? notAvailable}
+                        <ModelLink providerType={row.provider_type} modelId={row.model_name} />
+                      </td>
                       {cells(row)}
                       <td>{priceText(row)}</td>
                       <td>{new Date(row.last_used_at).toLocaleString()}</td>

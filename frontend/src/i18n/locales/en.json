@@ -1003,6 +1003,9 @@
     "refreshNow": "Refresh catalogs now",
     "refreshing": "Refreshing catalogs…"
   },
+  "modelLink": {
+    "open": "Open the model page on the provider's site: {{model}}"
+  },
   "providers": {
     "openrouter": "OpenRouter",
     "gemini": "Google Gemini",

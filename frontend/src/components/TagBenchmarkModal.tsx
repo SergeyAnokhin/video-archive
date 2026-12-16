@@ -32,6 +32,7 @@ import {
 } from '../utils/tagBenchmark'
 import { PriceBattery, QualityBadge, StarRating } from './ModelMeters'
 import { TagBadge } from './TagBadge'
+import { ModelLink } from './ModelLink'
 import './ConvertDialog.css'
 import './TagBenchmarkModal.css'
 
@@ -390,6 +391,7 @@ export function TagBenchmarkModal({ file, onClose }: TagBenchmarkModalProps) {
               {entry.vision_model}
             </span>
           </button>
+          <ModelLink providerType={entry.provider_type} modelId={entry.vision_model} />
           <span className="tag-bench__quality">
             <QualityBadge quality={history?.quality} benchF1={history?.bench_f1} />
             {history?.quality.score != null && <span className="tag-bench__muted">{history.quality.score}</span>}

@@ -1003,6 +1003,9 @@
     "refreshNow": "Обновить каталоги сейчас",
     "refreshing": "Обновление каталогов…"
   },
+  "modelLink": {
+    "open": "Открыть страницу модели на сайте провайдера: {{model}}"
+  },
   "providers": {
     "openrouter": "OpenRouter",
     "gemini": "Google Gemini",

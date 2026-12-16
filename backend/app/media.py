@@ -52,6 +52,9 @@ TRASH_DIR = f"{TECHNICAL_FOLDER_NAME}/trash"
 # restore brings the previews back instead of regenerating them.
 TRASH_COLLAGE_NAME = "__collage.jpg"
 TRASH_GIF_NAME = "__preview.gif"
+# What the trash knows about an entry (original path, size, trashed-at): the
+# trash has no database table, the entry folder carries its own record.
+TRASH_META_NAME = "__meta.json"
 
 
 def preview_cache_headers(version: str | None) -> dict:

@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { ModelPricing, ModelStar, ModelStats, ProviderEntry } from '../types/api'
 import { blendedPrice, modelKey, priceFill, priceFor, sortByStars, starsFor } from '../utils/modelMeters'
+import { ModelLink } from './ModelLink'
 import { PriceBattery, QualityBadge, StarRating } from './ModelMeters'
 
 interface TagLabModelPickerProps {
@@ -61,6 +62,7 @@ function ModelRow({
           <span className="tag-lab-model-picker__provider">{entry.provider_type}</span>
           <span className="tag-lab-model-picker__slash">/</span>
           <span className="tag-lab-model-picker__model">{entry.vision_model ?? '?'}</span>
+          <ModelLink providerType={entry.provider_type} modelId={entry.vision_model} insideButton />
         </span>
       </span>
 

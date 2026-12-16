@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { useEscapeClose } from '../hooks/useEscapeClose'
 import { api, tryApi } from '../api/client'
 import type { BatchSubmission } from '../types/api'
+import { ModelLink } from './ModelLink'
 import './ConvertDialog.css'
 import './BatchSubmissionsModal.css'
 
@@ -75,6 +76,7 @@ export function BatchSubmissionsModal({ onClose }: BatchSubmissionsModalProps) {
               <li key={submission.id} className="batch-submissions-modal__item">
                 <span className="batch-submissions-modal__label">
                   {t(`providers.${submission.provider_type}`)} / {submission.model_name ?? t('providerUsage.notAvailable')}
+                  <ModelLink providerType={submission.provider_type} modelId={submission.model_name} />
                   {' — '}
                   {t('batchSubmissions.itemCount', { count: submission.item_count })}
                   {' — '}

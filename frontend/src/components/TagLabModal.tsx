@@ -19,6 +19,7 @@ import type {
 import { StarRating } from './ModelMeters'
 import { TagBadge } from './TagBadge'
 import { TagLabModelPicker } from './TagLabModelPicker'
+import { ModelLink } from './ModelLink'
 import './ConvertDialog.css'
 import './TagLabModal.css'
 
@@ -606,6 +607,7 @@ export function TagLabModal({ file, onClose, onApplied, hasPrev, hasNext, onPrev
             {result.model_name && (
               <p className="tag-lab__model-rating">
                 {t('modelRating.label')}
+                <ModelLink providerType={result.provider_type} modelId={result.model_name} />
                 <StarRating
                   size={16}
                   value={stars.find((row) => row.provider_type === result.provider_type && row.model_name === result.model_name)?.stars}

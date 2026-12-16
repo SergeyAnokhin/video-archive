@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { tryApi } from '../api/client'
 import type { ModelStats } from '../types/api'
+import { ModelLink } from './ModelLink'
 
 function percent(part: number, whole: number): string | null {
   return whole > 0 ? `${Math.round((part / whole) * 100)}%` : null
@@ -54,6 +55,7 @@ export function ModelStatsTable() {
                 <tr key={`${row.provider_type}-${row.model_name}`}>
                   <td className="provider-usage-table__model">
                     {t(`providers.${row.provider_type}`)} · {row.model_name ?? dash}
+                    <ModelLink providerType={row.provider_type} modelId={row.model_name} />
                   </td>
                   <td>{row.runs_total}</td>
                   <td>{percent(row.applied_unchanged_count, row.runs_total) ?? dash}</td>

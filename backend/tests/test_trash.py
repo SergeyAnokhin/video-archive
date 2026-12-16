@@ -159,7 +159,7 @@ def test_previews_travel_with_the_file_and_come_back(engine, source):
     assert not (root / "cams" / "v.jpg").exists()
     assert not (root / ".video-archive" / "previews" / "cams" / "v.gif").exists()
     folder = root / ".video-archive" / "trash" / entry["id"]
-    assert sorted(p.name for p in folder.iterdir()) == ["__collage.jpg", "__preview.gif", "v.mp4"]
+    assert sorted(p.name for p in folder.iterdir()) == ["__collage.jpg", "__meta.json", "__preview.gif", "v.mp4"]
 
     trash.restore_file(engine, entry["id"])
 
@@ -182,15 +182,61 @@ def test_expired_entries_are_purged_and_fresh_ones_kept(engine, source):
     make_image(source["root"] / "clips" / "b.jpg", color=(9, 9, 9))
     scan_source(engine, source["id"], source["root"])
     fresh = trash.trash_file(engine, _file_id(engine, "clips/b.jpg"))
-    with engine.begin() as conn:
-        conn.execute(
-            text("UPDATE trashed_files SET trashed_at = '2020-01-01T00:00:00+00:00' WHERE id = :id"),
-            {"id": old["id"]},
-        )
+    trash_root = source["root"] / ".video-archive" / "trash"
+    (trash_root / old["id"]).rename(trash_root / "20200101T000000Z-deadbeef")  # the age lives in the id
 
     assert trash.purge_expired(engine) == 1
     assert [item["id"] for item in trash.list_trashed(engine)] == [fresh["id"]]
     assert trash.purge_expired(engine) == 0
+
+
+def test_trash_needs_no_database_rows(engine, source):
+    """The trash is read from the disk: a wiped local database (source switch,
+    another machine) still lists and restores what sits on the source."""
+    entry = trash.trash_file(engine, _seed(engine, source))
+    with engine.begin() as conn:
+        conn.execute(text("DELETE FROM directories"))
+
+    assert [item["id"] for item in trash.list_trashed(engine)] == [entry["id"]]
+    trash.restore_file(engine, entry["id"])
+    assert (source["root"] / "clips" / "a.jpg").exists()
+
+
+def test_legacy_database_rows_are_adopted_onto_the_disk(engine, source):
+    root = source["root"]
+    folder = root / ".video-archive" / "trash" / "legacy-uuid"
+    folder.mkdir(parents=True)
+    (folder / "old.mp4").write_bytes(b"v")
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                "INSERT INTO trashed_files (id, source_id, original_relative_path, trash_relative_path, "
+                "file_name, size_bytes, is_video, trashed_at) VALUES ('legacy-uuid', :sid, 'cams/old.mp4', "
+                "'.video-archive/trash/legacy-uuid/old.mp4', 'old.mp4', 1, 1, '2020-01-01T00:00:00+00:00')"
+            ),
+            {"sid": source["id"]},
+        )
+
+    assert [item["original_relative_path"] for item in trash.list_trashed(engine)] == ["cams/old.mp4"]
+    with engine.connect() as conn:
+        assert conn.execute(text("SELECT COUNT(*) FROM trashed_files")).scalar() == 0
+    assert trash.purge_expired(engine) == 1  # adopted entries age by their meta
+
+
+def test_trash_ids_cannot_escape_the_trash_folder(engine, source):
+    with pytest.raises(FileOperationError) as err:
+        trash.purge(engine, "../..")
+    assert err.value.code == "trash_entry_not_found"
+
+
+def test_trash_preview_endpoint_serves_the_collage(engine, source):
+    from app.main import app
+
+    entry = trash.trash_file(engine, _video_with_previews(engine, source))
+    with TestClient(app) as client:
+        found = client.get(f"/api/trash/{entry['id']}/preview")
+        assert (found.status_code, found.content, found.headers["content-type"]) == (200, b"collage", "image/jpeg")
+        assert client.get("/api/trash/nope/preview").status_code == 404
 
 
 def test_move_replace_sends_the_overwritten_file_to_the_trash(engine, source):

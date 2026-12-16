@@ -7,6 +7,7 @@ import { ModelExportButton } from './ModelExportButton'
 import { ModelImportReportPanel } from './ModelImportReportPanel'
 import { ProviderEntryForm } from './ProviderEntryForm'
 import { ProviderKeysSection } from './ProviderKeysSection'
+import { ModelLink } from './ModelLink'
 import { ProviderUsageSection } from './ProviderUsageSection'
 
 type FormValue = ProviderEntry | 'new' | null
@@ -278,6 +279,7 @@ export function ProviderSettingsSection() {
                 <span className="settings-modal__field-label">{entry.display_name}</span>
                 <p className="settings-modal__hint">
                   {t(`providers.${entry.provider_type}`)}/{entry.vision_model ?? t('providerSettings.noModelSelected')}
+                  <ModelLink providerType={entry.provider_type} modelId={entry.vision_model} />
                   {!entry.has_api_key && ` · ${t('providerSettings.noKeyShort')}`}
                 </p>
                 {renderSummary(entry)}

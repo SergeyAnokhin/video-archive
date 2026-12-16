@@ -1,0 +1,14 @@
+.model-link {
+  display: inline-flex;
+  align-items: center;
+  vertical-align: middle;
+  margin-left: 4px;
+  color: var(--color-text-muted);
+  cursor: pointer;
+  line-height: 1;
+}
+
+.model-link:hover,
+.model-link:focus-visible {
+  color: var(--color-accent);
+}

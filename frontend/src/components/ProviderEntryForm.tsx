@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { api } from '../api/client'
 import type { CatalogModel, ModelPricing, ProviderCatalog, ProviderEntry, ProviderStatus, ProviderType } from '../types/api'
+import { ModelLink } from './ModelLink'
 import { BATCH_SUPPORTED, FAL_VISION_MODELS, PROVIDER_TYPES } from './providerCatalog'
 
 interface ProviderEntryFormProps {
@@ -166,7 +167,10 @@ export function ProviderEntryForm({ initial, providers, prices, onCancel, onSave
       )}
 
       <label className="settings-modal__label">
-        {t('providerSettings.visionModel')}
+        <span>
+          {t('providerSettings.visionModel')}
+          <ModelLink providerType={providerType} modelId={visionModel} />
+        </span>
         <input
           className="settings-modal__input"
           list={datalistId}
