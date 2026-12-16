@@ -2,6 +2,7 @@
 // "what to do on open" decision of the Duplicates screen.
 
 import type { JobStatus, JobSummary } from '../types/api'
+import { dirname } from './format'
 
 export interface DuplicateSide {
   id: string
@@ -116,9 +117,37 @@ export function orderPair(pair: DuplicatePair): DuplicatePair {
   return recommendKeep(pair) === 'b' ? { ...pair, a: pair.b, b: pair.a } : pair
 }
 
-/** Pairs at or above the similarity threshold, each ordered keep-left. */
+function pairSize(pair: Pick<DuplicatePair, 'a' | 'b'>): number {
+  return Math.max(pair.a.size_bytes ?? 0, pair.b.size_bytes ?? 0)
+}
+
+/** Pairs at or above the similarity threshold, each ordered keep-left, the
+ * biggest files first (the most space to win back), then the most alike. */
 export function visiblePairs(pairs: DuplicatePair[], minSimilarity: number): DuplicatePair[] {
-  return pairs.filter((pair) => pair.similarity >= minSimilarity).map(orderPair)
+  return pairs
+    .filter((pair) => pair.similarity >= minSimilarity)
+    .map(orderPair)
+    .sort((x, y) => pairSize(y) - pairSize(x) || y.similarity - x.similarity)
+}
+
+/** Which of the shown values differ between the two files; the rest are shown muted. */
+export interface PairDiff {
+  name: boolean
+  folder: boolean
+  size: boolean
+  resolution: boolean
+  duration: boolean
+}
+
+export function pairDiff(pair: Pick<DuplicatePair, 'a' | 'b'>): PairDiff {
+  const { a, b } = pair
+  return {
+    name: a.file_name !== b.file_name,
+    folder: dirname(a.relative_path) !== dirname(b.relative_path),
+    size: a.size_bytes !== b.size_bytes,
+    resolution: pixelCount(a) !== pixelCount(b) || a.width !== b.width,
+    duration: Math.round(a.duration_seconds ?? -1) !== Math.round(b.duration_seconds ?? -1),
+  }
 }
 
 /** Drops every pair that involves one of `fileIds` (they were just trashed). */

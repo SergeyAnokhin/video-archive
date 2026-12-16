@@ -85,7 +85,7 @@
     "tuneFile": "Compare encoding settings on a short fragment before converting",
     "similar": "Find files that look like this one",
     "duplicates": "Find exact and similar copies across the archive and sort them out side by side",
-    "largestFiles": "Show the biggest videos and photos first, to see what takes the most disk space and shrink them",
+    "largestFiles": "Browse the biggest videos and photos of the source like a folder, to see what takes the most disk space and shrink them",
     "moveFile": "Move this file to another folder"
   },
   "topBar": {
@@ -1074,6 +1074,8 @@
     "previewIncomplete": "Not all videos have previews yet ({{generated}}/{{total}})",
     "fileNotConverted": "Not converted yet",
     "fileNoPreview": "No preview yet",
+    "fileConverting": "Converting now",
+    "fileConvertQueued": "Waiting for conversion",
     "fileIsVariant": "Tuning output — compare and delete the ones you don't need",
     "fileIsOriginal": "Preserved original",
     "variantTagDimension": "Size {{value}}px",
@@ -1101,22 +1103,18 @@
   },
   "largest": {
     "title": "Largest files",
-    "close": "Close",
-    "kindGroup": "File type",
+    "type": "Show",
+    "top": "Top",
     "kind": {
       "all": "All",
       "video": "Videos only",
       "image": "Photos only"
     },
-    "summary": "Files: {{count}} · {{size}}",
-    "selected": "Selected: {{count}} · {{size}}",
-    "empty": "No videos or photos in this source.",
-    "loadFailed": "Could not load the list.",
-    "showMore": "Show {{count}} more",
-    "convertHint": "Convert the selected videos in a background job; the list updates when it finishes",
-    "tune": "Tune…",
-    "tuneHint": "Compare size and quality settings for this file, then apply them",
-    "keys": "↑/↓ move · Space select · Shift+click / Shift+↑↓ range · Ctrl+click toggle · Ctrl+A all · C convert videos · E tune · Del trash · Esc close"
+    "summary": "{{count}} files in the source · {{size}}",
+    "refresh": "Reload the list",
+    "close": "Back to folders",
+    "closeHint": "Back to the folder view",
+    "empty": "No videos or photos in this source."
   },
   "duplicates": {
     "title": "Duplicates",

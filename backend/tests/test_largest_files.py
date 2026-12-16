@@ -1,5 +1,5 @@
-"""`GET /api/largest-files`: size-descending listing of the active source's
-videos and photos with a kind filter, paging, and totals over the whole match."""
+"""`GET /api/largest-files`: the top-N videos and photos of the active source by
+size, with a kind filter and totals over the whole match."""
 
 from __future__ import annotations
 
@@ -109,13 +109,14 @@ def test_kind_filter(tmp_path, monkeypatch):
     assert bad.status_code == 422
 
 
-def test_paging_keeps_totals_of_the_whole_match(tmp_path, monkeypatch):
+def test_limit_keeps_the_biggest_and_totals_of_the_whole_match(tmp_path, monkeypatch):
     with _client(tmp_path, monkeypatch) as client:
         _seed(db_module.get_engine(), tmp_path / "source")
-        page = client.get("/api/largest-files", params={"limit": 2, "offset": 1})
+        top = client.get("/api/largest-files", params={"limit": 2})
 
-    assert _names(page) == ["photo-big.jpg", "tie-a.mp4"]
-    assert page.json()["total"] == 6
+    assert _names(top) == ["huge.mp4", "photo-big.jpg"]
+    assert top.json()["total"] == 6
+    assert top.json()["total_size_bytes"] == 14_750
 
 
 def test_no_active_source_is_404(tmp_path, monkeypatch):

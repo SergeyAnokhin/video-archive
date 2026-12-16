@@ -5,6 +5,7 @@ import {
   biggerSize,
   decideOnOpen,
   orderPair,
+  pairDiff,
   pairKey,
   recommendKeep,
   visiblePairs,
@@ -154,5 +155,40 @@ describe('decideOnOpen', () => {
     expect(decideOnOpen(run, [job('failed', '2026-12-15T09:00:00Z')])).toEqual({ kind: 'show' })
     const jobs = [job('failed', '2026-12-15T11:00:00Z'), job('completed', '2026-12-15T12:00:00Z')]
     expect(decideOnOpen(run, jobs)).toEqual({ kind: 'show' })
+  })
+})
+
+describe('visiblePairs order', () => {
+  it('lists the biggest files first, then the most alike', () => {
+    const small = pair({}, {}, 99)
+    small.a = side('s1', { size_bytes: 1_000 })
+    small.b = side('s2', { size_bytes: 2_000 })
+    const big = pair({}, {}, 80)
+    big.a = side('b1', { size_bytes: 5_000_000 })
+    big.b = side('b2', { size_bytes: 4_000_000 })
+    const bigAlike = pair({}, {}, 90)
+    bigAlike.a = side('c1', { size_bytes: 5_000_000 })
+    bigAlike.b = side('c2', { size_bytes: 1 })
+    expect(visiblePairs([small, big, bigAlike], 70).map((p) => p.a.id)).toEqual(['c1', 'b1', 's2'])
+  })
+})
+
+describe('pairDiff', () => {
+  it('flags only what differs', () => {
+    const a = side('x', { relative_path: 'one/x.jpg', file_name: 'x.jpg' })
+    const b = side('y', { relative_path: 'two/x.jpg', file_name: 'x.jpg', size_bytes: 2_000_000 })
+    expect(pairDiff({ a, b })).toEqual({
+      name: false,
+      folder: true,
+      size: true,
+      resolution: false,
+      duration: false,
+    })
+  })
+
+  it('treats the same length rounded to the second, and a missing one, as different from a known one', () => {
+    const base = { kind: 'video' as const }
+    expect(pairDiff({ a: side('a', { ...base, duration_seconds: 10.2 }), b: side('b', { ...base, duration_seconds: 9.9 }) }).duration).toBe(false)
+    expect(pairDiff({ a: side('a', { ...base, duration_seconds: 10 }), b: side('b', { ...base, duration_seconds: null }) }).duration).toBe(true)
   })
 })

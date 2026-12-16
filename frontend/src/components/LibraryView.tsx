@@ -41,6 +41,7 @@ import { OrphanedPreviewsDialog } from './OrphanedPreviewsDialog'
 import { SplitByDateDialog } from './SplitByDateDialog'
 import { PlaybackModal } from './PlaybackModal'
 import { PreviewDirectoryDialog } from './PreviewDirectoryDialog'
+import { LargestToolbar } from './LargestToolbar'
 import { SearchResults } from './SearchResults'
 import { SimilarFilesModal } from './SimilarFilesModal'
 import { TagDirectoryDialog } from './TagDirectoryDialog'
@@ -48,6 +49,7 @@ import { TagLabModal } from './TagLabModal'
 import { api, ApiError, tryApi } from '../api/client'
 import type { DirectoryChildrenResponse, DirectoryRefreshResponse, FileEntry, JobSummary } from '../types/api'
 import { formatSize } from '../utils/format'
+import { filesBeingConverted, type LargestFilesResponse, type LargestMode } from '../utils/largestFiles'
 import { hasEscapeHandlers } from '../hooks/useEscapeClose'
 import { isTypingTarget, matchesHotkey, modalCount, withHotkey } from '../utils/hotkeys'
 import { refreshPreviewCache } from '../utils/previewUrl'
@@ -64,6 +66,10 @@ interface LibraryViewProps {
   activeSearch: ActiveSearch | null
   onSearch: (search: ActiveSearch) => void
   onClearSearch: () => void
+  /** Set while the grid lists the largest files of the source instead of a folder. */
+  largest?: LargestMode | null
+  onLargestChange?: (mode: LargestMode) => void
+  onCloseLargest?: () => void
 }
 
 // Mirrors the top-bar theme cycle button (TopBar.tsx): a single icon button
@@ -85,9 +91,20 @@ const SORT_LABEL_KEY: Record<SortBy, string> = {
   tags: 'library.sortByTags',
 }
 
-export function LibraryView({ path, onNavigate, activeSearch, onSearch, onClearSearch }: LibraryViewProps) {
+export function LibraryView({
+  path,
+  onNavigate,
+  activeSearch,
+  onSearch,
+  onClearSearch,
+  largest = null,
+  onLargestChange,
+  onCloseLargest,
+}: LibraryViewProps) {
   const { t } = useTranslation()
-  const { activeJob, jobItemsById, refresh: refreshJobs } = useJobs()
+  const { jobs, activeJob, jobItemsById, refresh: refreshJobs } = useJobs()
+  const [largestTotals, setLargestTotals] = useState<{ count: number; sizeBytes: number } | null>(null)
+  const converting = largest ? filesBeingConverted(jobs, jobItemsById) : null
   const [data, setData] = useState<DirectoryChildrenResponse | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [errorCode, setErrorCode] = useState<string | undefined>(undefined)
@@ -251,9 +268,11 @@ export function LibraryView({ path, onNavigate, activeSearch, onSearch, onClearS
     // Only show the loading state when actually navigating to a different
     // folder -- a same-folder reload (job completion, move/delete, live
     // per-item update) fetches quietly and swaps the grid's data in place,
-    // so cards update without a flash back to "Loading...".
-    const isNewLocation = lastLoadedPathRef.current !== path
-    lastLoadedPathRef.current = path
+    // so cards update without a flash back to "Loading...". The largest-files
+    // list is one location whatever its filters, so changing them swaps in place too.
+    const location = largest ? '\0largest' : path
+    const isNewLocation = lastLoadedPathRef.current !== location
+    lastLoadedPathRef.current = location
     if (isNewLocation) {
       setData(null)
       setError(null)
@@ -262,6 +281,17 @@ export function LibraryView({ path, onNavigate, activeSearch, onSearch, onClearS
 
     async function load() {
       try {
+        if (largest) {
+          const params = new URLSearchParams({ kind: largest.kind, limit: String(largest.limit) })
+          const json = await api<LargestFilesResponse>(`/api/largest-files?${params.toString()}`)
+          if (!cancelled) {
+            setData({ path: '', directories: [], files: json.files })
+            setLargestTotals({ count: json.total, sizeBytes: json.total_size_bytes })
+            setError(null)
+            setErrorCode(undefined)
+          }
+          return
+        }
         const params = new URLSearchParams({ path, include_status: 'true', include_top_tags: 'true' })
         const json = await api<DirectoryChildrenResponse>(`/api/directories/children?${params.toString()}`)
         if (!cancelled) {
@@ -285,7 +315,7 @@ export function LibraryView({ path, onNavigate, activeSearch, onSearch, onClearS
     return () => {
       cancelled = true
     }
-  }, [path, activeSearch, reloadTick])
+  }, [path, activeSearch, reloadTick, largest?.kind, largest?.limit])
 
   // Quick single-folder sync against the source each time a folder is opened:
   // the grid above shows the cached listing instantly, this re-lists just this
@@ -293,7 +323,7 @@ export function LibraryView({ path, onNavigate, activeSearch, onSearch, onClearS
   // so a folder changed from another machine is current without a full rescan.
   // Failures (source busy/unreachable) are silent; the cached listing stays.
   useEffect(() => {
-    if (activeSearch) {
+    if (activeSearch || largest) {
       return
     }
     let cancelled = false
@@ -316,7 +346,7 @@ export function LibraryView({ path, onNavigate, activeSearch, onSearch, onClearS
     return () => {
       cancelled = true
     }
-  }, [path, activeSearch])
+  }, [path, activeSearch, !!largest])
 
   const segments = path ? path.split('/') : []
   const recentVisits = getRecentFolderVisits().filter((visitPath) => visitPath !== path)
@@ -383,7 +413,8 @@ export function LibraryView({ path, onNavigate, activeSearch, onSearch, onClearS
   // walks this directory's own sorted listing while browsing, or the search
   // results' own on-screen order (`searchFiles`, kept in sync by
   // SearchResults' `onFilesChanged`) while a search is active.
-  const sortedFiles = activeSearch ? searchFiles : data ? sortFiles(data.files, sortBy) : []
+  // The largest-files list arrives already in size order and keeps it.
+  const sortedFiles = activeSearch ? searchFiles : data ? (largest ? data.files : sortFiles(data.files, sortBy)) : []
   const sortedDirectories = data ? sortDirectories(data.directories, sortBy) : []
 
   // Quick filter (magnifying-glass button next to the breadcrumb) narrows the
@@ -394,12 +425,12 @@ export function LibraryView({ path, onNavigate, activeSearch, onSearch, onClearS
   const quickFilterQuery = quickFilterText.trim().toLowerCase()
 
   const visibleDirectories =
-    !activeSearch && quickFilterQuery
+    !activeSearch && !largest && quickFilterQuery
       ? sortedDirectories.filter((dir) => dir.name.toLowerCase().includes(quickFilterQuery))
       : sortedDirectories
 
   const visibleFiles =
-    !activeSearch && quickFilterQuery
+    !activeSearch && !largest && quickFilterQuery
       ? sortedFiles.filter((file) => file.file_name.toLowerCase().includes(quickFilterQuery))
       : sortedFiles
 
@@ -683,8 +714,10 @@ export function LibraryView({ path, onNavigate, activeSearch, onSearch, onClearS
     if (file.is_video_supported) {
       recordRecentlyViewed(file.id)
     }
-    recordRecentFolder(path)
-    recordFolderVisit(path)
+    if (!largest) {
+      recordRecentFolder(path)
+      recordFolderVisit(path)
+    }
     selection.setCursor(`file:${file.id}`)
     setPlayingFile(file)
   }
@@ -718,6 +751,18 @@ export function LibraryView({ path, onNavigate, activeSearch, onSearch, onClearS
   useEffect(() => {
     function handleKeyDown(event: KeyboardEvent) {
       if (event.defaultPrevented || isTypingTarget(event.target) || modalCount() > 0) {
+        return
+      }
+      if (largest) {
+        // No folder here: only reload, and Esc (with nothing else to close or
+        // clear first) goes back to the folder view.
+        if (matchesHotkey(event, 'refresh')) {
+          event.preventDefault()
+          setReloadTick((tick) => tick + 1)
+        } else if (matchesHotkey(event, 'close') && !hasSelection && !hasEscapeHandlers()) {
+          event.preventDefault()
+          onCloseLargest?.()
+        }
         return
       }
       if (matchesHotkey(event, 'createFolder')) {
@@ -871,6 +916,16 @@ export function LibraryView({ path, onNavigate, activeSearch, onSearch, onClearS
 
   return (
     <div className="library-view">
+      {largest && (
+        <LargestToolbar
+          mode={largest}
+          totals={largestTotals}
+          onChange={(mode) => onLargestChange?.(mode)}
+          onRefresh={() => setReloadTick((tick) => tick + 1)}
+          onClose={() => onCloseLargest?.()}
+        />
+      )}
+      {!largest && (
       <div className="library-view__toolbar" ref={toolbarRef}>
         <nav className="library-view__breadcrumb" aria-label={t('library.breadcrumb')} ref={breadcrumbNavRef}>
           <button
@@ -1100,6 +1155,7 @@ export function LibraryView({ path, onNavigate, activeSearch, onSearch, onClearS
           </div>
         </div>
       </div>
+      )}
 
       {activeSearch && (
         <div className="library-view__search-banner">
@@ -1151,7 +1207,7 @@ export function LibraryView({ path, onNavigate, activeSearch, onSearch, onClearS
           {!error && !data && <p className="library-view__message">{t('library.loading')}</p>}
 
           {data && data.directories.length === 0 && data.files.length === 0 && (
-            <p className="library-view__message">{t('library.empty')}</p>
+            <p className="library-view__message">{t(largest ? 'largest.empty' : 'library.empty')}</p>
           )}
 
           {data &&
@@ -1201,6 +1257,7 @@ export function LibraryView({ path, onNavigate, activeSearch, onSearch, onClearS
                   selected={selection.selected.has(file.id)}
                   selectionActive={hasSelection}
                   cursor={selection.cursorKey === `file:${file.id}`}
+                  converting={converting?.get(file.id)}
                   onToggleSelect={() => selection.toggleFile(file.id)}
                   onSelectRange={() => selection.selectRangeTo(`file:${file.id}`)}
                   onPlay={() => openPlay(file)}

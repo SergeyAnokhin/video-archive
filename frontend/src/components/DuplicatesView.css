@@ -235,7 +235,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  height: 200px;
+  height: clamp(240px, 38vh, 420px);
   padding: 0;
   background: var(--color-bg);
   border: none;
@@ -312,10 +312,34 @@
   margin: 0;
 }
 
+/* What is identical on both sides fades out; what differs is bigger and bolder. */
+.duplicates__field--same,
+.duplicates__field--same dt {
+  color: var(--color-text-muted);
+  font-weight: 400;
+  opacity: 0.6;
+}
+
+.duplicates__field--differs {
+  color: var(--color-text);
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.duplicates__field--differs dt {
+  font-weight: 400;
+}
+
 /* The larger of the two values (size / resolution) stands out. */
 .duplicates__field--better {
   color: var(--color-success);
+  font-size: 15px;
   font-weight: 700;
+}
+
+.duplicates__field--better dt {
+  color: var(--color-text-muted);
+  font-weight: 400;
 }
 
 .duplicates__trash {

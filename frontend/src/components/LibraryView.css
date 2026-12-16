@@ -364,6 +364,23 @@
   position: relative;
 }
 
+/* A convert job is working on (or has queued) this file: dim the thumbnail and show a spinner / clock over it. */
+.library-card__converting {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.55);
+  color: #fff;
+  pointer-events: none;
+}
+
+.library-card--converting .library-card__thumb-img {
+  filter: grayscale(0.6);
+}
+
 .library-card__thumb {
   display: flex;
   align-items: center;

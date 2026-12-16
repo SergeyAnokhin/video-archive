@@ -10,6 +10,7 @@ import {
   biggerResolution,
   biggerSize,
   decideOnOpen,
+  pairDiff,
   pairKey,
   recommendKeep,
   visiblePairs,
@@ -487,6 +488,9 @@ function SideCard({ pair, side, busy, onTrash, onOpen }: SideCardProps) {
   const resolutionWins = biggerResolution(pair) === side
   const na = t('library.mediaInfoUnavailable')
   const folder = dirname(file.relative_path)
+  // What is the same on both sides fades out; what differs is what to look at.
+  const diff = pairDiff(pair)
+  const tone = (differs: boolean) => (differs ? 'duplicates__field--differs' : 'duplicates__field--same')
 
   return (
     <section className={`duplicates__card${keep ? ' duplicates__card--keep' : ''}`}>
@@ -501,23 +505,23 @@ function SideCard({ pair, side, busy, onTrash, onOpen }: SideCardProps) {
           </span>
         )}
       </div>
-      <p className="duplicates__name" title={file.relative_path}>
+      <p className={`duplicates__name ${tone(diff.name)}`} title={file.relative_path}>
         {file.file_name}
       </p>
-      <p className="duplicates__folder" title={folder}>
+      <p className={`duplicates__folder ${tone(diff.folder)}`} title={folder}>
         {folder || t('library.root')}
       </p>
       <dl className="duplicates__fields">
-        <div className={sizeWins ? 'duplicates__field--better' : ''}>
+        <div className={sizeWins ? 'duplicates__field--better' : tone(diff.size)}>
           <dt>{t('library.mediaInfoSize')}</dt>
           <dd>{file.size_bytes !== null ? formatSize(file.size_bytes) : na}</dd>
         </div>
-        <div className={resolutionWins ? 'duplicates__field--better' : ''}>
+        <div className={resolutionWins ? 'duplicates__field--better' : tone(diff.resolution)}>
           <dt>{t('library.mediaInfoResolution')}</dt>
           <dd>{file.width && file.height ? `${file.width}×${file.height}` : na}</dd>
         </div>
         {file.kind === 'video' && (
-          <div>
+          <div className={tone(diff.duration)}>
             <dt>{t('library.mediaInfoDuration')}</dt>
             <dd>{file.duration_seconds ? formatDuration(file.duration_seconds) : na}</dd>
           </div>

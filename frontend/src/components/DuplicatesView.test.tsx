@@ -131,7 +131,7 @@ describe('DuplicatesView', () => {
     await renderView({
       run: RUN,
       pairs: [
-        pair(side('keep', { size_bytes: 900 }), side('loser', { size_bytes: 100 }), 95),
+        pair(side('keep', { size_bytes: 9_000_000 }), side('loser', { size_bytes: 100 }), 95),
         pair(side('x'), side('y'), 90),
       ],
     })

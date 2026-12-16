@@ -1,7 +1,8 @@
 import { useTranslation } from 'react-i18next'
-import { Archive, Check, File as FileIcon, Film, Folder, Image as ImageIcon, Info, SlidersHorizontal, Star, Trash2 } from 'lucide-react'
+import { Archive, Check, Clock, File as FileIcon, Film, Folder, Image as ImageIcon, Info, Loader2, SlidersHorizontal, Star, Trash2 } from 'lucide-react'
 import type { DirectoryEntry, FileEntry, VariantTag } from '../types/api'
 import { formatDuration, formatSize } from '../utils/format'
+import type { ConvertState } from '../utils/largestFiles'
 import { useRetryingImage } from '../hooks/useRetryingImage'
 import { withHotkey } from '../utils/hotkeys'
 import { fileCollageUrl, fileGifUrl, folderGifUrl } from '../utils/previewUrl'
@@ -207,6 +208,8 @@ interface FileCardProps {
   cursor?: boolean
   onToggleSelect?: () => void
   onSelectRange?: () => void
+  /** A convert job is encoding this file now, or still has it waiting. */
+  converting?: ConvertState
 }
 
 export function FileCard({
@@ -219,6 +222,7 @@ export function FileCard({
   cursor = false,
   onToggleSelect,
   onSelectRange,
+  converting,
 }: FileCardProps) {
   const { t } = useTranslation()
   // Each thumbnail source retries on its own before the card falls back to the
@@ -233,7 +237,7 @@ export function FileCard({
 
   return (
     <div
-      className={`library-card${selected ? ' library-card--selected' : ''}${cursor ? ' library-card--cursor' : ''}`}
+      className={`library-card${selected ? ' library-card--selected' : ''}${cursor ? ' library-card--cursor' : ''}${converting ? ' library-card--converting' : ''}`}
       data-nav-key={`file:${file.id}`}
     >
       <div className="library-card__thumb-frame">
@@ -283,6 +287,19 @@ export function FileCard({
             </span>
           )}
         </button>
+        {converting && (
+          <span
+            className="library-card__converting"
+            role="status"
+            title={t(converting === 'running' ? 'indicators.fileConverting' : 'indicators.fileConvertQueued')}
+          >
+            {converting === 'running' ? (
+              <Loader2 size={28} className="library-view__icon-spin" />
+            ) : (
+              <Clock size={28} />
+            )}
+          </span>
+        )}
         {onToggleSelect && (
           <button
             type="button"

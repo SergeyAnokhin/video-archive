@@ -1,6 +1,7 @@
-"""Largest-files screen endpoint: the active source's videos and photos, biggest
-first, with a kind filter and paging (the library may hold tens of thousands
-of files, so the screen only ever asks for a prefix)."""
+"""Largest-files listing: the top N videos and photos of the active source by
+size, as ordinary file entries (the library grid shows them like a folder's
+files). The library may hold tens of thousands of files, so only a prefix is
+ever returned."""
 
 from __future__ import annotations
 
@@ -10,8 +11,9 @@ from fastapi import APIRouter, Query
 from sqlalchemy import text
 
 from app.db import get_engine
-from app.media import TUNE_PREVIEW_PREFIX, file_row_to_dict
+from app.media import TUNE_PREVIEW_PREFIX, compute_variant_tags, file_row_to_dict, resolve_variant_preview_flags
 from app.source_access import get_active_source_or_404
+from app.tags import list_top_tags_for_files
 
 router = APIRouter()
 
@@ -25,11 +27,10 @@ _KIND_CLAUSE = {
 @router.get("/largest-files")
 def list_largest_files(
     kind: Literal["all", "video", "image"] = Query(default="all"),
-    limit: int = Query(default=100, ge=1, le=5000),
-    offset: int = Query(default=0, ge=0),
+    limit: int = Query(default=50, ge=1, le=1000),
 ):
-    """`files` are ordered by size descending (ties by path); `total` and
-    `total_size_bytes` cover every matching file, not just the returned page.
+    """`files` are the `limit` biggest, by size descending (ties by path); `total`
+    and `total_size_bytes` cover every matching file, not just the returned ones.
     Temporary tuning-preview clips are left out -- they vanish on their own."""
     engine = get_engine()
     with engine.connect() as conn:
@@ -49,24 +50,31 @@ def list_largest_files(
                 FROM files
                 WHERE {where}
                 ORDER BY COALESCE(size_bytes, 0) DESC, relative_path COLLATE NOCASE
-                LIMIT :limit OFFSET :offset
+                LIMIT :limit
                 """
             ),
-            {**params, "limit": limit, "offset": offset},
+            {**params, "limit": limit},
         ).all()
 
-    return {
-        "total": totals.total,
-        "total_size_bytes": totals.total_size,
-        "files": [
-            file_row_to_dict(
-                row,
-                relative_path=row.relative_path,
-                width=row.width,
-                height=row.height,
-                video_codec=row.video_codec,
-                duration_seconds=row.duration_seconds,
-            )
-            for row in rows
-        ],
-    }
+    files = [
+        file_row_to_dict(
+            row,
+            relative_path=row.relative_path,
+            width=row.width,
+            height=row.height,
+            video_codec=row.video_codec,
+            duration_seconds=row.duration_seconds,
+        )
+        for row in rows
+    ]
+    variant_tags = compute_variant_tags([(row.id, row.relative_path) for row in rows])
+    ai_tags = list_top_tags_for_files(engine, [row.id for row in rows])
+    preview_flags = resolve_variant_preview_flags(
+        [(row.id, row.directory_id, row.file_name, row.has_preview_asset) for row in rows]
+    )
+    for entry in files:
+        entry["variant_tags"] = variant_tags.get(entry["id"], [])
+        entry["ai_tags"] = ai_tags.get(entry["id"], [])
+        entry["has_preview_asset"] = preview_flags.get(entry["id"], entry["has_preview_asset"])
+
+    return {"total": totals.total, "total_size_bytes": totals.total_size, "files": files}

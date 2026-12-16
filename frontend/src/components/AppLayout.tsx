@@ -6,10 +6,10 @@ import { NavTools } from './NavTools'
 import { SettingsModal, type TabId } from './SettingsModal'
 import { JobsModal } from './JobsModal'
 import { DuplicatesView } from './DuplicatesView'
-import { LargestFilesView } from './LargestFilesView'
 import { DirectoryTree } from './DirectoryTree'
 import { LibraryView } from './LibraryView'
 import { BackendStatusPanel } from './BackendStatusPanel'
+import { DEFAULT_LARGEST, type LargestMode } from '../utils/largestFiles'
 import type { ActiveSearch } from '../utils/searchQuery'
 import { matchesHotkey, modalCount } from '../utils/hotkeys'
 import { useSource } from '../context/SourceContext'
@@ -23,7 +23,9 @@ export function AppLayout() {
   const [settingsTab, setSettingsTab] = useState<TabId>('source')
   const [jobsOpen, setJobsOpen] = useState(false)
   const [duplicatesOpen, setDuplicatesOpen] = useState(false)
+  // The library grid lists the largest files instead of a folder; the chosen filters outlive closing it.
   const [largestOpen, setLargestOpen] = useState(false)
+  const [largestMode, setLargestMode] = useState<LargestMode>(DEFAULT_LARGEST)
   const [selectedPath, setSelectedPath] = useState('')
   const [activeSearch, setActiveSearch] = useState<ActiveSearch | null>(null)
 
@@ -53,6 +55,7 @@ export function AppLayout() {
   }, [settingsOpen, jobsOpen])
 
   function handleSelectPath(path: string) {
+    setLargestOpen(false)
     setSelectedPath(path)
     setNavOpen(false)
   }
@@ -126,6 +129,9 @@ export function AppLayout() {
               activeSearch={activeSearch}
               onSearch={setActiveSearch}
               onClearSearch={() => setActiveSearch(null)}
+              largest={largestOpen ? largestMode : null}
+              onLargestChange={setLargestMode}
+              onCloseLargest={() => setLargestOpen(false)}
             />
           )}
         </main>
@@ -136,7 +142,6 @@ export function AppLayout() {
         <JobsModal onClose={() => setJobsOpen(false)} onNavigate={handleSelectPath} />
       )}
       {duplicatesOpen && source && <DuplicatesView path={selectedPath} onClose={() => setDuplicatesOpen(false)} />}
-      {largestOpen && source && <LargestFilesView onClose={() => setLargestOpen(false)} />}
     </div>
   )
 }
