@@ -30,7 +30,7 @@ import json
 
 import httpx
 
-from app.providers.base import _ARRAY_RE, ProviderError, UsageInfo, build_prompt, encode_image_base64, parse_scores
+from app.providers.base import _ARRAY_RE, ProviderError, UsageInfo, build_prompt, encode_image_base64, http_error, parse_scores
 
 API_URL_TEMPLATE = "https://fal.run/{model}"
 ROUTER_URL = "https://fal.run/openrouter/router/vision"
@@ -96,7 +96,7 @@ def score_tags(
         response.raise_for_status()
         data = response.json()
     except httpx.HTTPError as exc:
-        raise ProviderError(f"FAL request failed: {exc}") from exc
+        raise http_error("FAL", exc) from exc
 
     # FAL has no fixed response schema (see module docstring), so most direct
     # app endpoints (moondream2 and similar) report no usage at all. The

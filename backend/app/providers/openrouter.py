@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import httpx
 
-from app.providers.base import ProviderError, UsageInfo, build_prompt, encode_image_base64, parse_scores
+from app.providers.base import ProviderError, UsageInfo, build_prompt, encode_image_base64, http_error, parse_scores
 
 API_URL = "https://openrouter.ai/api/v1/chat/completions"
 MODELS_URL = "https://openrouter.ai/api/v1/models"
@@ -119,7 +119,7 @@ def score_tags(
         data = response.json()
         text_reply = data["choices"][0]["message"]["content"]
     except httpx.HTTPError as exc:
-        raise ProviderError(f"OpenRouter request failed: {exc}") from exc
+        raise http_error("OpenRouter", exc) from exc
     except (KeyError, IndexError, TypeError) as exc:
         raise ProviderError(f"Unexpected OpenRouter response shape: {exc}", raw_full_response=data) from exc
 

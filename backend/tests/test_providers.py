@@ -22,14 +22,15 @@ TAGS = ["cat", "beach"]
 
 
 class FakeResponse:
-    def __init__(self, json_data, status_code=200):
+    def __init__(self, json_data, status_code=200, text=""):
         self._json_data = json_data
         self.status_code = status_code
+        self._text = text
 
     def raise_for_status(self):
         if self.status_code >= 400:
             request = httpx.Request("POST", "https://example.invalid")
-            response = httpx.Response(self.status_code, request=request)
+            response = httpx.Response(self.status_code, request=request, text=self._text)
             raise httpx.HTTPStatusError("error", request=request, response=response)
 
     def json(self):
@@ -414,6 +415,26 @@ def test_fal_raises_provider_error_with_raw_body_when_no_array_found(monkeypatch
     with pytest.raises(ProviderError) as excinfo:
         fal.score_tags([FAKE_IMAGE], TAGS, None, "fal-test")
     assert excinfo.value.raw_full_response == {"result": "no scores here"}
+
+
+def test_openrouter_http_error_keeps_provider_error_body(monkeypatch):
+    body = json.dumps(
+        {"error": {"message": "Input flagged", "code": 403, "metadata": {"reasons": ["sexual"], "provider_name": "Google"}}}
+    )
+    monkeypatch.setattr(httpx, "post", lambda *a, **k: FakeResponse({}, status_code=403, text=body))
+    with pytest.raises(ProviderError) as excinfo:
+        openrouter.score_tags([FAKE_IMAGE], TAGS, None, "or-test")
+    assert "Input flagged (reasons: sexual)" in str(excinfo.value)
+    assert excinfo.value.raw_text == body
+    assert excinfo.value.raw_full_response["error"]["metadata"]["provider_name"] == "Google"
+
+
+def test_http_error_with_non_json_body_is_attached_as_text(monkeypatch):
+    monkeypatch.setattr(httpx, "post", lambda *a, **k: FakeResponse({}, status_code=502, text="<html>Bad Gateway</html>"))
+    with pytest.raises(ProviderError) as excinfo:
+        gemini.score_tags([FAKE_IMAGE], TAGS, None, "g-test")
+    assert "<html>Bad Gateway</html>" in str(excinfo.value)
+    assert excinfo.value.raw_full_response == {"body": "<html>Bad Gateway</html>"}
 
 
 def test_fal_raises_provider_error_on_http_error(monkeypatch):

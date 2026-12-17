@@ -26,7 +26,7 @@ from __future__ import annotations
 
 import httpx
 
-from app.providers.base import BatchPollResult, ProviderError, UsageInfo, build_prompt, encode_image_base64, parse_scores
+from app.providers.base import BatchPollResult, ProviderError, UsageInfo, build_prompt, encode_image_base64, http_error, parse_scores
 
 API_URL_TEMPLATE = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
 BATCH_CREATE_URL_TEMPLATE = "https://generativelanguage.googleapis.com/v1beta/models/{model}:batchGenerateContent"
@@ -86,7 +86,7 @@ def score_tags(
         data = response.json()
         text_reply = data["candidates"][0]["content"]["parts"][0]["text"]
     except httpx.HTTPError as exc:
-        raise ProviderError(f"Gemini request failed: {exc}") from exc
+        raise http_error("Gemini", exc) from exc
     except (KeyError, IndexError, TypeError) as exc:
         raise ProviderError(f"Unexpected Gemini response shape: {exc}", raw_full_response=data) from exc
 

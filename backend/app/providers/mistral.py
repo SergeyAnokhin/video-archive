@@ -29,7 +29,7 @@ import json
 
 import httpx
 
-from app.providers.base import BatchPollResult, ProviderError, UsageInfo, build_prompt, encode_image_base64, parse_scores
+from app.providers.base import BatchPollResult, ProviderError, UsageInfo, build_prompt, encode_image_base64, http_error, parse_scores
 
 API_URL = "https://api.mistral.ai/v1/chat/completions"
 FILES_URL = "https://api.mistral.ai/v1/files"
@@ -86,7 +86,7 @@ def score_tags(
         data = response.json()
         text_reply = data["choices"][0]["message"]["content"]
     except httpx.HTTPError as exc:
-        raise ProviderError(f"Mistral request failed: {exc}") from exc
+        raise http_error("Mistral", exc) from exc
     except (KeyError, IndexError, TypeError) as exc:
         raise ProviderError(f"Unexpected Mistral response shape: {exc}", raw_full_response=data) from exc
 

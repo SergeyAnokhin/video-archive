@@ -33,6 +33,50 @@ class ProviderError(Exception):
         self.raw_full_response = raw_full_response
 
 
+_ERROR_DETAIL_MAX_CHARS = 400
+
+
+def _error_detail(body: object) -> str | None:
+    """The human-readable reason inside a provider's JSON error body:
+    OpenRouter/OpenAI/Mistral `{"error": {"message": ...}}`, Gemini
+    `{"error": {"message": ...}}`, plain `{"message"|"detail": ...}`, plus
+    OpenRouter's moderation `metadata.reasons`."""
+    if not isinstance(body, dict):
+        return None
+    error = body.get("error")
+    candidates = [error.get("message") if isinstance(error, dict) else error, body.get("message"), body.get("detail")]
+    detail = next((c for c in candidates if isinstance(c, str) and c.strip()), None)
+    metadata = error.get("metadata") if isinstance(error, dict) else None
+    reasons = metadata.get("reasons") if isinstance(metadata, dict) else None
+    if isinstance(reasons, list) and reasons:
+        extra = "reasons: " + ", ".join(str(r) for r in reasons)
+        detail = f"{detail} ({extra})" if detail else extra
+    return detail[:_ERROR_DETAIL_MAX_CHARS] if detail else None
+
+
+def http_error(label: str, exc: Exception) -> ProviderError:
+    """`ProviderError` for a failed provider HTTP call. For a non-2xx reply the
+    provider's own error body is kept (user request -- a bare "403 Forbidden"
+    hid the actual reason, e.g. OpenRouter's content moderation): its reason is
+    appended to the message and the body is attached as `raw_text` /
+    `raw_full_response`, so the tuning/Tag Lab windows can show it."""
+    message = f"{label} request failed: {exc}"
+    response = getattr(exc, "response", None)
+    body_text = getattr(response, "text", None) if response is not None else None
+    if not body_text:
+        return ProviderError(message)
+    try:
+        body = json.loads(body_text)
+    except ValueError:
+        body = None
+    detail = _error_detail(body) or (body_text.strip()[:_ERROR_DETAIL_MAX_CHARS] if body is None else None)
+    if detail:
+        message = f"{message} — {detail}"
+    return ProviderError(
+        message, raw_text=body_text, raw_full_response=body if isinstance(body, dict) else {"body": body_text}
+    )
+
+
 @dataclass
 class UsageInfo:
     """Token usage for one provider call, parsed from whatever usage
