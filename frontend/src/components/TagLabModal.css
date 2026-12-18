@@ -106,18 +106,103 @@
 .tag-lab-model-picker__list {
   position: fixed;
   z-index: 50;
-  overflow-y: auto;
-  padding: var(--space-1);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
   background: var(--color-surface);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-sm);
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
 }
 
+/* Search / provider / price-limit bar pinned above the scrolling options. */
+.tag-lab-model-picker__filters {
+  display: flex;
+  flex-direction: column;
+  flex: none;
+  gap: var(--space-1);
+  padding: var(--space-1) var(--space-2);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.tag-lab-model-picker__filter-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.tag-lab-model-picker__filter-row--wrap {
+  flex-wrap: wrap;
+}
+
+.tag-lab-model-picker__filters .convert-dialog__input {
+  padding: 2px 6px;
+  font-size: 12px;
+}
+
+.tag-lab-model-picker__search {
+  flex: 1;
+  min-width: 0;
+}
+
+.tag-lab-model-picker__provider-filter {
+  flex: none;
+  width: auto;
+  max-width: 40%;
+}
+
+.tag-lab-model-picker__price-filter {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  font-size: 11px;
+  color: var(--color-text-muted);
+  white-space: nowrap;
+}
+
+.tag-lab-model-picker__price-filter input[type='range'] {
+  flex: 1;
+  min-width: 60px;
+  margin: 0;
+  accent-color: var(--color-accent);
+}
+
+.tag-lab-model-picker__price-filter output {
+  min-width: 44px;
+  color: var(--color-text);
+}
+
+.tag-lab-model-picker__count {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--color-text-muted);
+  white-space: nowrap;
+}
+
+.tag-lab-model-picker__options {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--space-1);
+}
+
+.tag-lab-model-picker__empty {
+  margin: 0;
+  padding: var(--space-2);
+  font-size: 12px;
+  color: var(--color-text-muted);
+}
+
+/* The global button min-height (touch target) would pad every one-line row to
+   40px; a mouse gets a tight row, a touch screen keeps a comfortable one. */
 .tag-lab-model-picker__option {
   display: block;
   width: 100%;
-  padding: var(--space-1) var(--space-2);
+  min-height: 26px;
+  padding: 2px var(--space-2);
   background: transparent;
   border: none;
   border-radius: var(--radius-sm);
@@ -131,6 +216,12 @@
 
 .tag-lab-model-picker__option--selected {
   background: var(--color-surface-raised);
+}
+
+@media (pointer: coarse) {
+  .tag-lab-model-picker__option {
+    min-height: 36px;
+  }
 }
 
 .tag-lab-model-picker__row {
@@ -151,33 +242,41 @@
   white-space: nowrap;
 }
 
+/* One line: custom name, then the provider/model pair beside it. */
 .tag-lab-model-picker__name {
   display: flex;
-  flex-direction: column;
+  align-items: baseline;
+  gap: var(--space-2);
   min-width: 0;
   overflow: hidden;
 }
 
 .tag-lab-model-picker__custom-name {
+  flex: 0 1 auto;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  font-size: 12px;
   color: var(--color-text);
 }
 
 .tag-lab-model-picker__pair {
+  flex: 0 1 auto;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: 12px;
 }
 
-/* Custom name present -> the provider/model pair becomes secondary detail
-   underneath it, muted so it doesn't compete with the name (user request:
-   only show the pair a second time when it's not already identical to what's
-   shown above). No custom name -> the pair IS the primary label, so provider
-   and model each keep their own color at full size instead of being muted. */
+/* Custom name present -> the provider/model pair is secondary detail beside
+   it, muted and smaller so it doesn't compete with the name (the pair is only
+   shown a second time when the name adds something -- see isRedundantName).
+   No custom name -> the pair IS the primary label, so provider and model each
+   keep their own color at full size instead of being muted. */
 .tag-lab-model-picker__custom-name + .tag-lab-model-picker__pair {
+  font-size: 11px;
   color: var(--color-text-muted);
 }
 

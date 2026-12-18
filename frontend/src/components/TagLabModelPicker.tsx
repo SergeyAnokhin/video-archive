@@ -2,9 +2,24 @@ import { ChevronDown } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { ModelPricing, ModelStar, ModelStats, ProviderEntry } from '../types/api'
-import { blendedPrice, modelKey, priceFill, priceFor, sortByStars, starsFor } from '../utils/modelMeters'
+import { hasPrimaryKeyboard } from '../utils/hotkeys'
+import {
+  blendedPrice,
+  filterPickerEntries,
+  inputPriceRange,
+  isRedundantName,
+  modelKey,
+  PRICE_SLIDER_STEPS,
+  priceFill,
+  priceFor,
+  priceFromSlider,
+  sliderPositionFor,
+  sortByStars,
+  starsFor,
+} from '../utils/modelMeters'
 import { ModelLink } from './ModelLink'
 import { PriceBattery, QualityBadge, StarRating } from './ModelMeters'
+import { PriceLimitPresets } from './PriceLimitPresets'
 
 interface TagLabModelPickerProps {
   entries: ProviderEntry[]
@@ -16,10 +31,6 @@ interface TagLabModelPickerProps {
   disabled: boolean
 }
 
-function defaultLabelFor(entry: ProviderEntry): string {
-  return `${entry.provider_type}/${entry.vision_model ?? '?'}`
-}
-
 function statsFor(entry: ProviderEntry, ratings: ModelStats[]): ModelStats | undefined {
   return entry.vision_model
     ? ratings.find((row) => modelKey(row.provider_type, row.model_name) === modelKey(entry.provider_type, entry.vision_model))
@@ -27,8 +38,10 @@ function statsFor(entry: ProviderEntry, ratings: ModelStats[]): ModelStats | und
 }
 
 // Row content shared between the closed toggle and each open-list option.
-// A fixed-column grid (user request -- everything one above the other down
-// the list): quality badge | name | personal stars | $in/$out | price battery.
+// One line per model (user request: the list outgrew the screen) on a
+// fixed-column grid (everything one above the other down the list): quality
+// badge | name (+ muted provider/model when it adds something) | personal
+// stars | $in/$out | price battery.
 // A column without data stays an empty cell so the others don't shift. A
 // native <option> can't carry this, hence a custom popover instead of
 // <select> below.
@@ -46,12 +59,12 @@ function ModelRow({
   allCosts: number[]
 }) {
   const { t } = useTranslation()
-  const hasCustomName = entry.display_name !== defaultLabelFor(entry)
+  const hasCustomName = !isRedundantName(entry)
   const price = priceFor(entry, prices)
   const stats = statsFor(entry, ratings)
   const cost = blendedPrice(price)
   return (
-    <span className="tag-lab-model-picker__row">
+    <span className="tag-lab-model-picker__row" title={`${entry.display_name} — ${entry.provider_type}/${entry.vision_model ?? '?'}`}>
       <span className="tag-lab-model-picker__cell">
         <QualityBadge quality={stats?.quality} benchF1={stats?.bench_f1} />
       </span>
@@ -102,6 +115,11 @@ export function TagLabModelPicker({ entries, prices, ratings, stars, value, onCh
   const { t } = useTranslation()
   const [open, setOpen] = useState(false)
   const [listPosition, setListPosition] = useState<ListPosition | null>(null)
+  const [query, setQuery] = useState('')
+  const [provider, setProvider] = useState('')
+  // The limit itself ($ / 1M input tokens, null = none) is the state: the
+  // preset buttons set it directly, the slider maps its position onto it.
+  const [maxInputPrice, setMaxInputPrice] = useState<number | null>(null)
   const containerRef = useRef<HTMLDivElement | null>(null)
   const toggleRef = useRef<HTMLButtonElement | null>(null)
   const selectedEntry = entries.find((entry) => entry.id === value) ?? null
@@ -112,6 +130,21 @@ export function TagLabModelPicker({ entries, prices, ratings, stars, value, onCh
     () => entries.map((entry) => blendedPrice(priceFor(entry, prices))).filter((cost): cost is number => cost != null),
     [entries, prices],
   )
+
+  const providers = useMemo(() => [...new Set(entries.map((entry) => entry.provider_type))].sort(), [entries])
+  const priceRange = useMemo(() => inputPriceRange(entries, prices), [entries, prices])
+  const visibleEntries = useMemo(
+    () => filterPickerEntries(sortedEntries, prices, { query, provider, maxInputPrice }),
+    [sortedEntries, prices, query, provider, maxInputPrice],
+  )
+
+  function handleToggle() {
+    // Every opening starts from the full list.
+    setQuery('')
+    setProvider('')
+    setMaxInputPrice(null)
+    setOpen((current) => !current)
+  }
 
   useEffect(() => {
     if (!open) return
@@ -169,7 +202,7 @@ export function TagLabModelPicker({ entries, prices, ratings, stars, value, onCh
         aria-expanded={open}
         aria-label={t('tagLab.modelLabel')}
         disabled={disabled}
-        onClick={() => setOpen((current) => !current)}
+        onClick={handleToggle}
       >
         {selectedEntry ? (
           <ModelRow entry={selectedEntry} prices={prices} ratings={ratings} stars={stars} allCosts={allCosts} />
@@ -182,7 +215,6 @@ export function TagLabModelPicker({ entries, prices, ratings, stars, value, onCh
       {open && listPosition && (
         <div
           className="tag-lab-model-picker__list"
-          role="listbox"
           style={{
             top: listPosition.top,
             left: listPosition.left,
@@ -190,21 +222,72 @@ export function TagLabModelPicker({ entries, prices, ratings, stars, value, onCh
             maxHeight: listPosition.maxHeight,
           }}
         >
-          {sortedEntries.map((entry) => (
-            <button
-              key={entry.id}
-              type="button"
-              role="option"
-              aria-selected={entry.id === value}
-              className={`tag-lab-model-picker__option${entry.id === value ? ' tag-lab-model-picker__option--selected' : ''}`}
-              onClick={() => {
-                onChange(entry.id)
-                setOpen(false)
-              }}
-            >
-              <ModelRow entry={entry} prices={prices} ratings={ratings} stars={stars} allCosts={allCosts} />
-            </button>
-          ))}
+          <div className="tag-lab-model-picker__filters">
+            <div className="tag-lab-model-picker__filter-row">
+              <input
+                type="search"
+                className="convert-dialog__input tag-lab-model-picker__search"
+                placeholder={t('tagLab.modelSearch')}
+                aria-label={t('tagLab.modelSearch')}
+                value={query}
+                autoFocus={hasPrimaryKeyboard()}
+                onChange={(event) => setQuery(event.target.value)}
+              />
+              {providers.length > 1 && (
+                <select
+                  className="convert-dialog__input tag-lab-model-picker__provider-filter"
+                  aria-label={t('tagLab.providerFilter')}
+                  value={provider}
+                  onChange={(event) => setProvider(event.target.value)}
+                >
+                  <option value="">{t('tagLab.allProviders')}</option>
+                  {providers.map((name) => (
+                    <option key={name} value={name}>
+                      {name}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </div>
+            <div className="tag-lab-model-picker__filter-row tag-lab-model-picker__filter-row--wrap">
+              <PriceLimitPresets value={maxInputPrice} onChange={setMaxInputPrice} />
+              {priceRange && (
+                <label className="tag-lab-model-picker__price-filter" title={t('tagLab.priceLimitTooltip')}>
+                  <input
+                    type="range"
+                    min={0}
+                    max={PRICE_SLIDER_STEPS}
+                    step={1}
+                    aria-label={t('tagLab.priceLimit')}
+                    value={sliderPositionFor(maxInputPrice, priceRange)}
+                    onChange={(event) => setMaxInputPrice(priceFromSlider(Number(event.target.value), priceRange))}
+                  />
+                  <output>{maxInputPrice != null ? `$${maxInputPrice}` : t('tagLab.priceLimitAny')}</output>
+                </label>
+              )}
+              <span className="tag-lab-model-picker__count">
+                {t('tagLab.modelCount', { shown: visibleEntries.length, total: entries.length })}
+              </span>
+            </div>
+          </div>
+          <div className="tag-lab-model-picker__options" role="listbox">
+            {visibleEntries.length === 0 && <p className="tag-lab-model-picker__empty">{t('tagLab.noModelsFound')}</p>}
+            {visibleEntries.map((entry) => (
+              <button
+                key={entry.id}
+                type="button"
+                role="option"
+                aria-selected={entry.id === value}
+                className={`tag-lab-model-picker__option${entry.id === value ? ' tag-lab-model-picker__option--selected' : ''}`}
+                onClick={() => {
+                  onChange(entry.id)
+                  setOpen(false)
+                }}
+              >
+                <ModelRow entry={entry} prices={prices} ratings={ratings} stars={stars} allCosts={allCosts} />
+              </button>
+            ))}
+          </div>
         </div>
       )}
     </div>

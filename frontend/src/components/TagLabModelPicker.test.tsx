@@ -3,10 +3,10 @@
 // Tag Lab model picker: options are ordered by the user's personal stars
 // (priority order inside a group); the star control toggles off on a repeat
 // click.
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import '../i18n'
-import type { ModelQuality, ModelStar, ModelStats, ProviderEntry } from '../types/api'
+import type { ModelPricing, ModelQuality, ModelStar, ModelStats, ProviderEntry } from '../types/api'
 import { QualityBadge, StarRating } from './ModelMeters'
 import { TagLabModelPicker } from './TagLabModelPicker'
 
@@ -37,6 +37,66 @@ describe('TagLabModelPicker', () => {
     fireEvent.click(screen.getAllByRole('button')[0])
     const options = screen.getAllByRole('option').map((option) => option.textContent)
     expect(options).toEqual(['gemini/m-c', 'gemini/m-a', 'gemini/m-b'])
+  })
+})
+
+describe('TagLabModelPicker search and filters', () => {
+  afterEach(cleanup)
+
+  function open(entries: ProviderEntry[]) {
+    render(
+      <TagLabModelPicker entries={entries} prices={[]} ratings={[]} stars={[]} value="a" onChange={() => {}} disabled={false} />,
+    )
+    fireEvent.click(screen.getAllByRole('button')[0])
+  }
+  // Scoped to the list: the provider <select> has <option>s of its own.
+  const options = () => within(screen.getByRole('listbox')).queryAllByRole('option').map((option) => option.textContent)
+
+  it('narrows the list as you type and says so when nothing matches', () => {
+    open([entry('a', 'flash-1'), entry('b', 'pro-2')])
+    const search = screen.getByRole('searchbox')
+    fireEvent.change(search, { target: { value: 'pro' } })
+    expect(options()).toEqual(['gemini/pro-2'])
+    fireEvent.change(search, { target: { value: 'zzz' } })
+    expect(options()).toEqual([])
+    expect(screen.getByText(/No model matches|Нет моделей/)).not.toBeNull()
+  })
+
+  it('filters by provider and starts from the full list on every opening', () => {
+    open([entry('a', 'm-a'), { ...entry('b', 'm-b'), provider_type: 'mistral', display_name: 'mistral/m-b' }])
+    fireEvent.change(screen.getByRole('combobox'), { target: { value: 'mistral' } })
+    expect(options()).toEqual(['mistral/m-b'])
+    fireEvent.click(screen.getAllByRole('button')[0])
+    fireEvent.click(screen.getAllByRole('button')[0])
+    expect(options()).toHaveLength(2)
+  })
+})
+
+describe('TagLabModelPicker price presets', () => {
+  afterEach(cleanup)
+
+  const prices = [
+    { provider_type: 'gemini', model_name: 'cheap', input_per_million: 0.1, output_per_million: 0.4 },
+    { provider_type: 'gemini', model_name: 'mid', input_per_million: 0.4, output_per_million: 2 },
+    { provider_type: 'gemini', model_name: 'smart', input_per_million: 1.25, output_per_million: 10 },
+  ] as ModelPricing[]
+  const options = () =>
+    within(screen.getByRole('listbox')).queryAllByRole('option').map((option) => option.querySelector('.tag-lab-model-picker__pair')?.textContent)
+
+  it('caps the input price with one tap and lifts the cap on a second tap', () => {
+    render(
+      <TagLabModelPicker
+        entries={[entry('a', 'cheap'), entry('b', 'mid'), entry('c', 'smart')]}
+        prices={prices} ratings={[]} stars={[]} value="a" onChange={() => {}} disabled={false}
+      />,
+    )
+    fireEvent.click(screen.getAllByRole('button')[0])
+    fireEvent.click(screen.getByRole('button', { name: '≤ $0.15' }))
+    expect(options()).toEqual(['gemini/cheap'])
+    fireEvent.click(screen.getByRole('button', { name: '≤ $0.5' }))
+    expect(options()).toEqual(['gemini/cheap', 'gemini/mid'])
+    fireEvent.click(screen.getByRole('button', { name: '≤ $0.5' }))
+    expect(options()).toHaveLength(3)
   })
 })
 

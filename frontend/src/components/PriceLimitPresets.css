@@ -1,0 +1,35 @@
+.price-presets {
+  display: inline-flex;
+  flex: none;
+  gap: 2px;
+}
+
+/* Compact for a mouse, the global touch-target size on a touch screen. */
+.price-presets__button {
+  min-width: 0;
+  min-height: 24px;
+  padding: 0 var(--space-2);
+  background: transparent;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  color: var(--color-text-muted);
+  font-size: 11px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.price-presets__button:hover {
+  color: var(--color-text);
+}
+
+.price-presets__button[aria-pressed='true'] {
+  color: var(--color-accent-contrast);
+  background: var(--color-accent);
+  border-color: var(--color-accent);
+}
+
+@media (pointer: coarse) {
+  .price-presets__button {
+    min-height: var(--touch-target-min);
+  }
+}

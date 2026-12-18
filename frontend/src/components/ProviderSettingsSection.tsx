@@ -1,5 +1,5 @@
 import { GripVertical, MessageSquare, Pencil, Plus, Trash2, Upload } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { api, rawApi, tryApi } from '../api/client'
 import type { ModelImportReport, ModelPricing, ProviderEntry, ProviderStatus, ProviderUsageSummary } from '../types/api'
@@ -8,7 +8,9 @@ import { ModelImportReportPanel } from './ModelImportReportPanel'
 import { ProviderEntryForm } from './ProviderEntryForm'
 import { ProviderKeysSection } from './ProviderKeysSection'
 import { ModelLink } from './ModelLink'
+import { PriceLimitPresets } from './PriceLimitPresets'
 import { ProviderUsageSection } from './ProviderUsageSection'
+import { filterPickerEntries } from '../utils/modelMeters'
 
 type FormValue = ProviderEntry | 'new' | null
 type ProvidersResponse = { providers: ProviderStatus[] }
@@ -32,6 +34,14 @@ export function ProviderSettingsSection() {
   const [priceImportMessage, setPriceImportMessage] = useState<string | null>(null)
   const [importReport, setImportReport] = useState<ModelImportReport | null>(null)
   const importInputRef = useRef<HTMLInputElement>(null)
+  // List filter (the list is long): word search + input-price cap. Rows keep
+  // their place in the full list, so drag-reordering still moves the real order.
+  const [filterQuery, setFilterQuery] = useState('')
+  const [maxInputPrice, setMaxInputPrice] = useState<number | null>(null)
+  const visibleIds = useMemo(
+    () => new Set(filterPickerEntries(entries, prices, { query: filterQuery, provider: '', maxInputPrice }).map((entry) => entry.id)),
+    [entries, prices, filterQuery, maxInputPrice],
+  )
 
   async function refresh() {
     const json = await tryApi<{ entries: ProviderEntry[] }>('/api/settings/provider-entries')
@@ -234,7 +244,26 @@ export function ProviderSettingsSection() {
 
         {entries.length === 0 && <p className="settings-modal__hint">{t('providerSettings.empty')}</p>}
 
-        {entries.map((entry, index) => (
+        {entries.length > 0 && (
+          <div className="provider-entry-filter">
+            <input
+              type="search"
+              className="settings-modal__input provider-entry-filter__search"
+              placeholder={t('modelFilter.search')}
+              aria-label={t('modelFilter.search')}
+              value={filterQuery}
+              onChange={(event) => setFilterQuery(event.target.value)}
+            />
+            <PriceLimitPresets value={maxInputPrice} onChange={setMaxInputPrice} />
+            <span className="provider-entry-filter__count">
+              {t('modelFilter.count', { shown: visibleIds.size, total: entries.length })}
+            </span>
+          </div>
+        )}
+        {entries.length > 0 && visibleIds.size === 0 && <p className="settings-modal__hint">{t('modelFilter.none')}</p>}
+
+        {entries.map((entry, index) =>
+          !visibleIds.has(entry.id) ? null : (
           <div
             key={entry.id}
             className={[
@@ -338,7 +367,8 @@ export function ProviderSettingsSection() {
               />
             )}
           </div>
-        ))}
+          ),
+        )}
 
         {editing === 'new' && (
           <ProviderEntryForm

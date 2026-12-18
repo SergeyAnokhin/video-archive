@@ -1,6 +1,17 @@
 import { describe, expect, it } from 'vitest'
 import type { ModelPricing, ModelStar, ProviderEntry } from '../types/api'
-import { blendedPrice, priceFill, sortByStars } from './modelMeters'
+import {
+  blendedPrice,
+  filterPickerEntries,
+  inputPriceRange,
+  isRedundantName,
+  PRICE_SLIDER_STEPS,
+  priceFill,
+  priceFromSlider,
+  sliderPositionFor,
+  sortByStars,
+  type PickerFilters,
+} from './modelMeters'
 
 function entry(id: string, model: string | null): ProviderEntry {
   return { id, provider_type: 'gemini', vision_model: model } as ProviderEntry
@@ -40,5 +51,93 @@ describe('sortByStars', () => {
       { provider_type: 'gemini', model_name: 'm-c', stars: 5 },
     ]
     expect(sortByStars(entries, stars).map((e) => e.id)).toEqual(['c', 'b', 'a', 'd'])
+  })
+})
+
+function named(id: string, provider: string, model: string, displayName = `${provider}/${model}`): ProviderEntry {
+  return { id, provider_type: provider, vision_model: model, display_name: displayName } as ProviderEntry
+}
+
+function priced(provider: string, model: string, input: number | null): ModelPricing {
+  return { provider_type: provider, model_name: model, input_per_million: input, output_per_million: 1 } as ModelPricing
+}
+
+describe('filterPickerEntries', () => {
+  const entries = [
+    named('a', 'gemini', 'gemini-2.5-flash'),
+    named('b', 'openrouter', 'google/gemini-2.5-pro'),
+    named('c', 'openrouter', 'qwen/qwen-vl', 'Cheap Qwen'),
+    named('d', 'mistral', 'pixtral'),
+  ]
+  const prices = [priced('gemini', 'gemini-2.5-flash', 0.3), priced('openrouter', 'google/gemini-2.5-pro', 1.25), priced('openrouter', 'qwen/qwen-vl', 0.05)]
+  const none: PickerFilters = { query: '', provider: '', maxInputPrice: null }
+  const ids = (filters: Partial<PickerFilters>) => filterPickerEntries(entries, prices, { ...none, ...filters }).map((e) => e.id)
+
+  it('keeps everything without filters', () => {
+    expect(ids({})).toEqual(['a', 'b', 'c', 'd'])
+  })
+
+  it('needs every typed word to match the name, provider or model id, in any order', () => {
+    expect(ids({ query: 'gemini' })).toEqual(['a', 'b'])
+    expect(ids({ query: 'FLASH gemini' })).toEqual(['a'])
+    expect(ids({ query: 'cheap' })).toEqual(['c'])
+  })
+
+  it('filters by provider', () => {
+    expect(ids({ provider: 'openrouter' })).toEqual(['b', 'c'])
+  })
+
+  it('hides models above the input-price limit but not models without a price', () => {
+    expect(ids({ maxInputPrice: 0.3 })).toEqual(['a', 'c', 'd'])
+  })
+})
+
+describe('price-limit slider', () => {
+  const entries = [named('a', 'x', 'm1'), named('b', 'x', 'm2'), named('c', 'x', 'm3'), named('d', 'x', 'free')]
+  const prices = [priced('x', 'm1', 0.1), priced('x', 'm2', 10), priced('x', 'm3', 1), priced('x', 'free', 0)]
+
+  it('spans the positive input prices of the listed models', () => {
+    expect(inputPriceRange(entries, prices)).toEqual({ min: 0.1, max: 10 })
+  })
+
+  it('has no range when there is nothing to slide over', () => {
+    expect(inputPriceRange(entries, [priced('x', 'm1', 2), priced('x', 'm2', 2)])).toBeNull()
+    expect(inputPriceRange(entries, [])).toBeNull()
+  })
+
+  it('is logarithmic, starts at the cheapest price and ends with no limit', () => {
+    const range = { min: 0.1, max: 10 }
+    expect(priceFromSlider(0, range)).toBe(0.1)
+    expect(priceFromSlider(PRICE_SLIDER_STEPS / 2, range)).toBeCloseTo(1, 1)
+    expect(priceFromSlider(PRICE_SLIDER_STEPS, range)).toBeNull()
+  })
+
+  it('maps a limit back to the nearest slider position, no limit to the far end', () => {
+    const range = { min: 0.1, max: 10 }
+    expect(sliderPositionFor(null, range)).toBe(PRICE_SLIDER_STEPS)
+    expect(sliderPositionFor(1, range)).toBe(PRICE_SLIDER_STEPS / 2)
+    expect(sliderPositionFor(0.01, range)).toBe(0)
+    expect(sliderPositionFor(500, range)).toBe(PRICE_SLIDER_STEPS - 1)
+  })
+
+  it('never reads below the price it was dragged to', () => {
+    const range = { min: 0.125, max: 7.7 }
+    for (let position = 0; position < PRICE_SLIDER_STEPS; position += 1) {
+      const limit = priceFromSlider(position, range)!
+      expect(limit).toBeGreaterThanOrEqual(range.min * (range.max / range.min) ** (position / PRICE_SLIDER_STEPS) - 1e-9)
+    }
+  })
+})
+
+describe('isRedundantName', () => {
+  it('treats a name that only restates the model as redundant', () => {
+    expect(isRedundantName(named('a', 'gemini', 'gemini-2.5-flash'))).toBe(true)
+    expect(isRedundantName(named('a', 'gemini', 'gemini-2.5-flash', 'Gemini 2.5 Flash'))).toBe(true)
+    expect(isRedundantName(named('a', 'openrouter', 'google/gemini-2.5-flash', 'Gemini 2.5 Flash'))).toBe(true)
+  })
+
+  it('keeps a name that says something else', () => {
+    expect(isRedundantName(named('a', 'openrouter', 'qwen/qwen-vl', 'Cheap bulk tagger'))).toBe(false)
+    expect(isRedundantName(named('a', 'gemini', 'gemini-2.5-pro', 'Основная'))).toBe(false)
   })
 })

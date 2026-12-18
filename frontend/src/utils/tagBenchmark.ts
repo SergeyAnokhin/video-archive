@@ -47,7 +47,7 @@ export function selectModels(
     if (removed.has(entry.id)) return false
     if ((starsFor(entry, stars) ?? 0) < filters.minStars) return false
     if (!Number.isNaN(maxPrice)) {
-      const price = blendedPrice(priceFor(entry, prices))
+      const price = priceFor(entry, prices)?.input_per_million
       if (price != null && price > maxPrice) return false
     }
     if (query) {

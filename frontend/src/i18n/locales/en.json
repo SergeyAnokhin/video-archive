@@ -712,8 +712,8 @@
     "noVocabulary": "The AI vocabulary has no active tags — add some in Settings → Tags.",
     "minStars": "Stars",
     "anyStars": "any",
-    "maxPrice": "Price up to $",
-    "maxPriceTooltip": "Upper limit of the price per 1M tokens (blended input/output). Models without a price are not hidden.",
+    "maxPrice": "Input price up to $",
+    "maxPriceTooltip": "Upper limit of the input price per 1M tokens. Models without a price are not hidden.",
     "modelSearch": "Search models",
     "restoreRemoved": "Restore removed ({{count}})",
     "hiddenModels": "Hidden by filters or by hand: {{count}}",
@@ -739,10 +739,29 @@
     "pickTagsFirst": "Mark the correct tags first",
     "run": "Run models ({{count}})"
   },
+  "priceTiers": {
+    "label": "Price limit",
+    "cheap": "Pennies: input price up to ${{limit}} per 1M tokens. Tap again to lift the limit.",
+    "middle": "Middle: input price up to ${{limit}} per 1M tokens. Tap again to lift the limit.",
+    "smart": "Properly smart: input price up to ${{limit}} per 1M tokens. Tap again to lift the limit."
+  },
+  "modelFilter": {
+    "search": "Filter models…",
+    "count": "{{shown}} of {{total}}",
+    "none": "No model matches the filter."
+  },
   "tagLab": {
     "title": "Tag Lab",
     "modelLabel": "Model",
     "modelEmptyHint": "No enabled AI provider entries yet. Configure one in Settings → AI providers first.",
+    "modelSearch": "Search models…",
+    "providerFilter": "Provider",
+    "allProviders": "All providers",
+    "priceLimit": "Input price limit",
+    "priceLimitAny": "any",
+    "priceLimitTooltip": "Show only models whose input price is up to this many $ per 1M tokens (logarithmic scale; the far right is no limit). Models without a price stay in the list.",
+    "modelCount": "{{shown}} of {{total}}",
+    "noModelsFound": "No model matches the search and filters.",
     "run": "Run",
     "running": "Waiting for the model's response…",
     "runTimedOut": "The request took too long and was cancelled client-side. The backend may still be processing it — try again in a moment.",

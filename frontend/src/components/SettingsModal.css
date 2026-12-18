@@ -584,6 +584,26 @@
   border-radius: var(--radius-sm);
 }
 
+/* Search + price presets above the (long) model list. */
+.provider-entry-filter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin-bottom: var(--space-2);
+}
+
+.provider-entry-filter__search {
+  flex: 1;
+  min-width: 160px;
+}
+
+.provider-entry-filter__count {
+  font-size: 12px;
+  color: var(--color-text-muted);
+  white-space: nowrap;
+}
+
 .provider-entry-row {
   padding: var(--space-3) 0;
   border-top: 2px solid transparent;

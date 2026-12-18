@@ -33,6 +33,7 @@ import {
 import { PriceBattery, QualityBadge, StarRating } from './ModelMeters'
 import { TagBadge } from './TagBadge'
 import { ModelLink } from './ModelLink'
+import { PriceLimitPresets } from './PriceLimitPresets'
 import './ConvertDialog.css'
 import './TagBenchmarkModal.css'
 
@@ -609,6 +610,10 @@ export function TagBenchmarkModal({ file, onClose }: TagBenchmarkModalProps) {
                   onChange={(event) => setFilters({ ...filters, maxPrice: event.target.value })}
                 />
               </label>
+              <PriceLimitPresets
+                value={Number.isNaN(Number.parseFloat(filters.maxPrice)) ? null : Number.parseFloat(filters.maxPrice)}
+                onChange={(limit) => setFilters({ ...filters, maxPrice: limit == null ? '' : String(limit) })}
+              />
               <input
                 className="tag-bench__input tag-bench__input--grow"
                 type="search"
