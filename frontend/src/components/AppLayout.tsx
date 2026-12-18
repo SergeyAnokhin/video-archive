@@ -11,7 +11,7 @@ import { LibraryView } from './LibraryView'
 import { BackendStatusPanel } from './BackendStatusPanel'
 import { DEFAULT_LARGEST, type LargestMode } from '../utils/largestFiles'
 import type { ActiveSearch } from '../utils/searchQuery'
-import { matchesHotkey, modalCount } from '../utils/hotkeys'
+import { isTypingTarget, matchesHotkey, modalCount } from '../utils/hotkeys'
 import { useSource } from '../context/SourceContext'
 import './AppLayout.css'
 
@@ -28,6 +28,18 @@ export function AppLayout() {
   const [largestMode, setLargestMode] = useState<LargestMode>(DEFAULT_LARGEST)
   const [selectedPath, setSelectedPath] = useState('')
   const [activeSearch, setActiveSearch] = useState<ActiveSearch | null>(null)
+  // Bumped by "Home" so the library also drops what lives inside it (quick filter, selection).
+  const [homeTick, setHomeTick] = useState(0)
+
+  // "Home": leave every special mode (largest files, duplicates, search) and show the source root.
+  function goHome() {
+    setLargestOpen(false)
+    setDuplicatesOpen(false)
+    setActiveSearch(null)
+    setSelectedPath('')
+    setNavOpen(false)
+    setHomeTick((tick) => tick + 1)
+  }
 
   // App-wide shortcuts (see utils/hotkeys.ts). Settings/Jobs are modals
   // themselves, so their own shortcut still toggles them closed; any *other*
@@ -48,6 +60,9 @@ export function AppLayout() {
       } else if (matchesHotkey(event, 'toggleTree') && !settingsOpen && !jobsOpen) {
         event.preventDefault()
         setNavOpen((open) => !open)
+      } else if (matchesHotkey(event, 'rootFolder') && !settingsOpen && !jobsOpen && !isTypingTarget(event.target)) {
+        event.preventDefault()
+        goHome()
       }
     }
     document.addEventListener('keydown', handleKeyDown)
@@ -64,6 +79,7 @@ export function AppLayout() {
     <div className="app-shell">
       <TopBar
         onMenuToggle={() => setNavOpen((open) => !open)}
+        onHome={goHome}
         onSettingsToggle={() => {
           setSettingsTab('source')
           setSettingsOpen((open) => !open)
@@ -132,6 +148,7 @@ export function AppLayout() {
               largest={largestOpen ? largestMode : null}
               onLargestChange={setLargestMode}
               onCloseLargest={() => setLargestOpen(false)}
+              homeTick={homeTick}
             />
           )}
         </main>
@@ -141,7 +158,7 @@ export function AppLayout() {
       {jobsOpen && (
         <JobsModal onClose={() => setJobsOpen(false)} onNavigate={handleSelectPath} />
       )}
-      {duplicatesOpen && source && <DuplicatesView path={selectedPath} onClose={() => setDuplicatesOpen(false)} />}
+      {duplicatesOpen && source && <DuplicatesView path={selectedPath} onClose={() => setDuplicatesOpen(false)} onHome={goHome} />}
     </div>
   )
 }

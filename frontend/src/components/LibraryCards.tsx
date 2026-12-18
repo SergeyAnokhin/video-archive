@@ -105,7 +105,11 @@ export function FolderCard({
             title={withHotkey(t('hint.selectFolder'), 'selectToggle')}
             onClick={(event) => {
               event.stopPropagation()
-              onToggleSelect()
+              if (onSelectRange && event.shiftKey) {
+                onSelectRange()
+              } else {
+                onToggleSelect()
+              }
             }}
           >
             {selected && <Check size={14} />}
@@ -316,7 +320,14 @@ export function FileCard({
             aria-checked={selected}
             aria-label={t('selection.select')}
             title={withHotkey(t('hint.selectFile'), 'selectToggle')}
-            onClick={onToggleSelect}
+            onClick={(event) => {
+              // Shift+click on the checkbox selects a range too, like on the thumbnail.
+              if (onSelectRange && event.shiftKey) {
+                onSelectRange()
+              } else {
+                onToggleSelect()
+              }
+            }}
           >
             {selected && <Check size={14} />}
           </button>

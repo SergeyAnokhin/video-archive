@@ -74,6 +74,8 @@ interface LibraryViewProps {
   largest?: LargestMode | null
   onLargestChange?: (mode: LargestMode) => void
   onCloseLargest?: () => void
+  /** Bumped by the top bar's Home: drop the quick filter and the selection even when already at the root. */
+  homeTick?: number
 }
 
 // Mirrors the top-bar theme cycle button (TopBar.tsx): a single icon button
@@ -106,6 +108,7 @@ export function LibraryView({
   largest = null,
   onLargestChange,
   onCloseLargest,
+  homeTick = 0,
 }: LibraryViewProps) {
   const { t } = useTranslation()
   const { jobs, activeJob, jobItemsById, refresh: refreshJobs } = useJobs()
@@ -274,7 +277,7 @@ export function LibraryView({
   useEffect(() => {
     setQuickFilterOpen(false)
     setQuickFilterText('')
-  }, [path, activeSearch])
+  }, [path, activeSearch, homeTick])
 
   useEffect(() => {
     if (activeSearch) {
@@ -454,6 +457,10 @@ export function LibraryView({
   const selectedFiles = visibleFiles.filter((file) => selection.selected.has(file.id))
   const hasSelection = selection.selectedFileIds.length + selection.selectedDirPaths.length > 0
   const canBulkConvert = selection.selectedDirPaths.length > 0 || selectedFiles.some((file) => file.is_video_supported)
+  const clearSelection = selection.clear
+  useEffect(() => {
+    if (homeTick) clearSelection()
+  }, [homeTick, clearSelection])
 
   const playingIndex = playingFile ? visibleFiles.findIndex((f) => f.id === playingFile.id) : -1
   const infoIndex = infoFile ? visibleFiles.findIndex((f) => f.id === infoFile.id) : -1

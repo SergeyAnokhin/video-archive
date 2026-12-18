@@ -33,6 +33,12 @@ from app.providers.base import prompt_labels
 from app.sources import SourceAccess, get_source_access
 
 
+# A run with at least this many files to tag goes through the provider's batch
+# API (about half the price, results arrive later) even when the entry's
+# `batch_enabled` flag is off -- user request: group processing should be cheap.
+AUTO_BATCH_MIN_FILES = 10
+
+
 def _try_store_similarity_signature_for_image(engine, job_id: str | None, file_id: str, image_path) -> None:
     """Similarity detection for a standalone image piggybacks on the tag job
     (post-V1, user request -- "similar images", image-vs-image only), the
@@ -240,9 +246,14 @@ def _run_directory_scope(
     # the *full* fallback chain over every enabled entry, so a wrong
     # assumption about the batch API never loses a file's tags -- it just
     # costs what a non-batch run would have cost anyway.
+    #
+    # A big run (>= AUTO_BATCH_MIN_FILES files still to tag) qualifies any
+    # batch-capable entry, not only those with `batch_enabled` set.
     remaining: list[tuple] | None = None
+    to_tag = sum(1 for row in candidates if not (skip_processed and row.tagged_at))
+    auto_batch = to_tag >= AUTO_BATCH_MIN_FILES
     batch_entry = next(
-        (e for e in entries if e["batch_enabled"] and registry.entry_supports_batch(e)), None
+        (e for e in entries if registry.entry_supports_batch(e) and (e["batch_enabled"] or auto_batch)), None
     )
     if batch_entry is not None:
         pending: list[tuple] = []

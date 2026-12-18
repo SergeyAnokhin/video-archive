@@ -66,7 +66,7 @@ function mockBackend(response: DuplicatesResponse, jobs: unknown[] = []) {
 
 async function renderView(response: DuplicatesResponse, jobs: unknown[] = []) {
   mockBackend(response, jobs)
-  render(<DuplicatesView path="" onClose={() => undefined} />)
+  render(<DuplicatesView path="" onClose={() => undefined} onHome={() => undefined} />)
   await screen.findAllByText(/\.jpg$/)
 }
 
@@ -152,7 +152,7 @@ describe('DuplicatesView', () => {
 
   it('starts a whole-source search on its own when nothing was ever searched, and says to wait', async () => {
     mockBackend({ run: null, pairs: [] })
-    render(<DuplicatesView path="some/folder" onClose={() => undefined} />)
+    render(<DuplicatesView path="some/folder" onClose={() => undefined} onHome={() => undefined} />)
 
     await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.url === '/api/jobs/duplicates')).toBe(true))
     expect(calls.find((c) => c.url === '/api/jobs/duplicates')?.body).toEqual({ path: '', kinds: ['video', 'image'] })
@@ -172,7 +172,7 @@ describe('DuplicatesView', () => {
     mockBackend({ run: null, pairs: [] }, [
       { id: 'running-1', job_type: 'duplicates', status: 'running', created_at: '2026-12-15T11:00:00Z', parameters: {} },
     ])
-    render(<DuplicatesView path="" onClose={() => undefined} />)
+    render(<DuplicatesView path="" onClose={() => undefined} onHome={() => undefined} />)
 
     await waitFor(() => expect(calls.some((c) => c.url === '/api/duplicates')).toBe(true))
     await new Promise((resolve) => setTimeout(resolve, 50))
@@ -190,7 +190,7 @@ describe('DuplicatesView', () => {
         parameters: { path: 'x', kinds: ['image'] },
       },
     ])
-    render(<DuplicatesView path="" onClose={() => undefined} />)
+    render(<DuplicatesView path="" onClose={() => undefined} onHome={() => undefined} />)
 
     const button = await screen.findByRole('button', { name: /^Continue$|^Продолжить$/ })
     expect(calls.some((c) => c.method === 'POST')).toBe(false) // no silent restart loop

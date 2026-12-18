@@ -1,4 +1,4 @@
-import { Eraser, Eye, EyeOff, ListChecks, Menu, Settings } from 'lucide-react'
+import { Eraser, Eye, EyeOff, Home, ListChecks, Menu, Settings } from 'lucide-react'
 import { useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
 import { usePreviewVisibility } from '../context/PreviewVisibilityContext'
@@ -16,6 +16,8 @@ import './TopBar.css'
 
 interface TopBarProps {
   onMenuToggle: () => void
+  /** Leaves every special mode (largest files, duplicates, search) and opens the source root. */
+  onHome: () => void
   onSettingsToggle: () => void
   onLeftoversClick: () => void
   onJobsToggle: () => void
@@ -29,6 +31,7 @@ interface TopBarProps {
 
 export function TopBar({
   onMenuToggle,
+  onHome,
   onSettingsToggle,
   onLeftoversClick,
   onJobsToggle,
@@ -148,6 +151,16 @@ export function TopBar({
         onClick={onMenuToggle}
       >
         <Menu size={20} />
+      </button>
+
+      <button
+        type="button"
+        className="top-bar__icon-btn"
+        aria-label={t('topBar.home')}
+        title={withHotkey(t('hint.home'), 'rootFolder')}
+        onClick={onHome}
+      >
+        <Home size={20} />
       </button>
 
       <span className="top-bar__title">{t('app.title')}</span>

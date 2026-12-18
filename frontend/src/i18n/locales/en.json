@@ -90,11 +90,13 @@
     "tuneFile": "Compare encoding settings on a short fragment before converting",
     "similar": "Find files that look like this one",
     "duplicates": "Find exact and similar copies across the archive and sort them out side by side",
+    "home": "Leave every mode (largest files, duplicates, search, filter) and show the source root",
     "largestFiles": "Browse the biggest videos and photos of the source like a folder, to see what takes the most disk space and shrink them",
     "moveFile": "Move this file to another folder"
   },
   "topBar": {
     "menuToggle": "Toggle navigation",
+    "home": "Home: source root",
     "showPreviews": "Show previews",
     "hidePreviews": "Hide previews",
     "settingsToggle": "Settings",

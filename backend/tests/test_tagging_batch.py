@@ -270,6 +270,70 @@ def test_directory_batch_tagging_all_succeed(engine, source, two_files, stub_bui
     assert batch_submissions.list_active(engine) == []  # resolved submissions aren't "active" anymore
 
 
+def _setup_many_files(engine, source, file_count: int, batch_enabled: bool):
+    """`file_count` files under the root, one batch-capable entry whose own
+    `batch_enabled` flag is `batch_enabled`."""
+    now = datetime.now(timezone.utc).isoformat()
+    two_files_dir = str(uuid.uuid4())
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                "INSERT INTO directories (id, source_id, relative_path, name, parent_relative_path, "
+                "has_folder_preview, last_scanned_at, created_at, updated_at) "
+                "VALUES (:id, :sid, '', 'root', NULL, 0, :now, :now, :now)"
+            ),
+            {"id": two_files_dir, "sid": source["id"], "now": now},
+        )
+    ids = [_make_file_row(engine, source["id"], two_files_dir, source["root"], f"f{i}.mp4") for i in range(file_count)]
+    tags_service.create_tag(engine, {"display_name": "Beach"})
+    tags_service.create_tag(engine, {"display_name": "Snow"})
+    provider_entries.create_entry(
+        engine,
+        {"provider_type": "gemini", "display_name": "gemini", "enabled": True, "api_key": "gm-test", "batch_enabled": batch_enabled},
+    )
+    tagging_settings.update_settings(engine, {"top_tag_count": 2})
+    return ids
+
+
+def _stub_batch(monkeypatch, file_ids):
+    submitted = []
+    monkeypatch.setattr(
+        registry, "create_batch_with_entry",
+        lambda engine_, entry, items, tags: (submitted.append(len(items)), "ext-batch-auto")[1],
+    )
+    monkeypatch.setattr(
+        registry, "poll_batch_with_entry",
+        lambda engine_, entry, external_id, ordered_keys, tags, **_kwargs: BatchPollResult(
+            done=True, results={fid: [90, 10] for fid in file_ids}, usage=UsageInfo()
+        ),
+    )
+    return submitted
+
+
+def test_large_run_uses_batch_even_when_entry_flag_is_off(engine, source, stub_build_images, monkeypatch):
+    ids = _setup_many_files(engine, source, tag_job.AUTO_BATCH_MIN_FILES, batch_enabled=False)
+    submitted = _stub_batch(monkeypatch, ids)
+
+    status, _message = _run_directory_tag_job(engine)
+
+    assert status == "completed"
+    assert submitted == [tag_job.AUTO_BATCH_MIN_FILES]
+
+
+def test_small_run_stays_synchronous_when_entry_flag_is_off(engine, source, stub_build_images, monkeypatch):
+    ids = _setup_many_files(engine, source, tag_job.AUTO_BATCH_MIN_FILES - 1, batch_enabled=False)
+    submitted = _stub_batch(monkeypatch, ids)
+    monkeypatch.setattr(
+        registry, "score_tags_with_fallback",
+        lambda engine_, entries, images, tags, dead, **_kwargs: ([90, 10], entries[0]),
+    )
+
+    status, _message = _run_directory_tag_job(engine)
+
+    assert status == "completed"
+    assert submitted == []  # below the threshold: per-file synchronous path
+
+
 def test_directory_batch_tagging_applies_the_minimum_score_snapshot(engine, source, two_files, stub_build_images, monkeypatch):
     """The minimum is snapshotted with the submission (like top-N) and applied
     when the batch resolves: file A's weak 25% second tag is dropped."""

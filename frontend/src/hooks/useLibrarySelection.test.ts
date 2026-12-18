@@ -43,8 +43,25 @@ describe('useLibrarySelection', () => {
 
     act(() => result.current.moveCursor('right', 3, true))
     act(() => result.current.moveCursor('right', 3, true))
-    // anchor is where the plain move left it (file 2), so the range is 2..4
-    expect(result.current.selectedFileIds).toEqual(['2', '3', '4'])
+    // anchor is where the plain move left it (file 2): the range 2..4 is added
+    // to what was already picked (file 1)
+    expect(result.current.selectedFileIds).toEqual(['1', '2', '3', '4'])
+    // shrinking the range drops only the range's own cards, never file 1
+    act(() => result.current.moveCursor('left', 3, true))
+    expect(result.current.selectedFileIds).toEqual(['1', '2', '3'])
+  })
+
+  it('Shift+click after Ctrl-picks keeps the earlier picks and fills the gap', () => {
+    const items: NavItem[] = Array.from({ length: 10 }, (_, i) => ({ key: `file:${i}`, kind: 'file', id: `${i}` }))
+    const { result } = setup(items)
+    act(() => result.current.toggleFile('0'))
+    act(() => result.current.toggleFile('1'))
+    act(() => result.current.toggleFile('2'))
+    act(() => result.current.selectRangeTo('file:7'))
+    expect(result.current.selectedFileIds).toEqual(['0', '1', '2', '3', '4', '5', '6', '7'])
+    // a second Shift+click re-aims the same range instead of stacking ranges
+    act(() => result.current.selectRangeTo('file:4'))
+    expect(result.current.selectedFileIds).toEqual(['0', '1', '2', '3', '4'])
   })
 
   it('Space toggles whatever card is under the cursor, folder or file', () => {

@@ -1,4 +1,4 @@
-import { Check, Columns2, Film, Loader2, Pause, Play, RefreshCw, ScanSearch, Star, Trash2, X } from 'lucide-react'
+import { Check, Columns2, Film, Home, Loader2, Pause, Play, RefreshCw, ScanSearch, Star, Trash2, X } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
@@ -34,9 +34,11 @@ interface DuplicatesViewProps {
   /** The folder open in the library (the "this folder" search scope). */
   path: string
   onClose: () => void
+  /** Closes this screen and every other mode, landing on the source root (the top bar's Home). */
+  onHome: () => void
 }
 
-export function DuplicatesView({ path, onClose }: DuplicatesViewProps) {
+export function DuplicatesView({ path, onClose, onHome }: DuplicatesViewProps) {
   const { t } = useTranslation()
   const { jobs, jobItemsById, refresh } = useJobs()
   const [data, setData] = useState<DuplicatesResponse | null>(null)
@@ -241,6 +243,15 @@ export function DuplicatesView({ path, onClose }: DuplicatesViewProps) {
       <div className="duplicates">
         <header className="duplicates__header">
           <h2 className="duplicates__title">{t('duplicates.title')}</h2>
+          <button
+            type="button"
+            className="duplicates__icon-btn"
+            aria-label={t('topBar.home')}
+            title={t('hint.home')}
+            onClick={onHome}
+          >
+            <Home size={18} />
+          </button>
           <button
             type="button"
             className="duplicates__icon-btn"
