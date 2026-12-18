@@ -363,12 +363,18 @@ export function ProviderSettingsSection() {
               </div>
 
               <div className="provider-entry-row__info">
-                <span className="settings-modal__field-label">{entry.display_name}</span>
-                <p className="settings-modal__hint">
-                  {t(`providers.${entry.provider_type}`)}/{entry.vision_model ?? t('providerSettings.noModelSelected')}
-                  <ModelLink providerType={entry.provider_type} modelId={entry.vision_model} />
-                  {!entry.has_api_key && ` · ${t('providerSettings.noKeyShort')}`}
-                </p>
+                <div className="provider-entry-row__title">
+                  <span className="settings-modal__field-label provider-entry-row__name">{entry.display_name}</span>
+                  <span className="settings-modal__hint provider-entry-row__model">
+                    {t(`providers.${entry.provider_type}`)}
+                    {/* The name usually already holds the model id -- repeat it only when it doesn't. */}
+                    {!entry.vision_model
+                      ? `/${t('providerSettings.noModelSelected')}`
+                      : !entry.display_name.includes(entry.vision_model) && `/${entry.vision_model}`}
+                    <ModelLink providerType={entry.provider_type} modelId={entry.vision_model} />
+                    {!entry.has_api_key && ` · ${t('providerSettings.noKeyShort')}`}
+                  </span>
+                </div>
                 {renderSummary(entry)}
                 {entry.notes && (
                   <p className="settings-modal__hint provider-entry-row__notes" title={entry.notes}>
@@ -377,7 +383,7 @@ export function ProviderSettingsSection() {
                 )}
               </div>
 
-              <label className="provider-card__toggle">
+              <label className="provider-card__toggle" title={t('providerSettings.enabled')}>
                 {t('providerSettings.enabled')}
                 <input
                   type="checkbox"
@@ -387,7 +393,7 @@ export function ProviderSettingsSection() {
                 />
               </label>
 
-              <div className="settings-modal__actions">
+              <div className="settings-modal__actions provider-entry-row__actions">
                 <button
                   type="button"
                   className="settings-modal__option settings-modal__option--icon"
