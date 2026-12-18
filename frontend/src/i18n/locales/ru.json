@@ -869,6 +869,7 @@
     "delete": "Удалить",
     "pickColor": "Выбрать цвет для «{{name}}»",
     "newTagPlaceholder": "Название нового тега",
+    "newTagDescriptionPlaceholder": "Описание для ИИ (необязательно)",
     "add": "Добавить тег",
     "copyAll": "Скопировать все теги",
     "sampleFrameCount": "Число сэмплируемых кадров",

@@ -479,6 +479,13 @@
   margin-top: var(--space-3);
 }
 
+/* Description field of the AI-vocabulary add form: takes its own full row
+   between the name field and the "+" button on narrow screens. */
+.tag-chip-add__description {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+
 .network-access__header {
   display: flex;
   align-items: center;

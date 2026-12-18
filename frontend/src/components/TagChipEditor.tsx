@@ -17,6 +17,10 @@ interface TagChipEditorProps {
   hintText: string
   emptyText: string
   placeholderText: string
+  // When set, the add form gets a second field for the tag's description (sent
+  // to the model with the name, see `tag_catalog.description`) and this is its
+  // placeholder. Only the AI vocabulary editor uses it.
+  descriptionPlaceholderText?: string
   // Pool the "move" button on each chip sends the tag to (the other list);
   // the caller's `onChanged` must refresh both lists.
   moveTo: 'ai' | 'user'
@@ -29,10 +33,12 @@ export function TagChipEditor({
   hintText,
   emptyText,
   placeholderText,
+  descriptionPlaceholderText,
   moveTo,
 }: TagChipEditorProps) {
   const { t } = useTranslation()
   const [newTagName, setNewTagName] = useState('')
+  const [newTagDescription, setNewTagDescription] = useState('')
   const [tagError, setTagError] = useState<string | null>(null)
   const [editingTagId, setEditingTagId] = useState<string | null>(null)
   const [editValue, setEditValue] = useState('')
@@ -46,9 +52,16 @@ export function TagChipEditor({
     try {
       await api('/api/tags', {
         method: 'POST',
-        body: { display_name: newTagName.trim(), ...createDefaults },
+        body: {
+          display_name: newTagName.trim(),
+          ...(descriptionPlaceholderText !== undefined && newTagDescription.trim()
+            ? { description: newTagDescription.trim() }
+            : {}),
+          ...createDefaults,
+        },
       })
       setNewTagName('')
+      setNewTagDescription('')
       await onChanged()
     } catch (err) {
       setTagError(err instanceof Error ? err.message : String(err))
@@ -179,6 +192,19 @@ export function TagChipEditor({
             }
           }}
         />
+        {descriptionPlaceholderText !== undefined && (
+          <input
+            className="settings-modal__input tag-chip-add__description"
+            placeholder={descriptionPlaceholderText}
+            value={newTagDescription}
+            onChange={(event) => setNewTagDescription(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter') {
+                void handleAddTag()
+              }
+            }}
+          />
+        )}
         <button
           type="button"
           className="settings-modal__option settings-modal__option--icon"

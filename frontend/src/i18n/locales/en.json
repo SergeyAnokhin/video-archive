@@ -869,6 +869,7 @@
     "delete": "Delete",
     "pickColor": "Pick a color for \"{{name}}\"",
     "newTagPlaceholder": "New tag name",
+    "newTagDescriptionPlaceholder": "Description for the AI (optional)",
     "add": "Add tag",
     "copyAll": "Copy all tags",
     "sampleFrameCount": "Sampled frame count",

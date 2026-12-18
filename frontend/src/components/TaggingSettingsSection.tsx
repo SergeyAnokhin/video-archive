@@ -154,6 +154,7 @@ export function TaggingSettingsSection() {
         hintText={t('tagging.vocabularyHint')}
         emptyText={t('tagging.vocabularyEmpty')}
         placeholderText={t('tagging.newTagPlaceholder')}
+        descriptionPlaceholderText={t('tagging.newTagDescriptionPlaceholder')}
       />
 
       <div className="settings-modal__actions">
