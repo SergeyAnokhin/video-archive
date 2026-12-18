@@ -304,18 +304,23 @@ def force_release_lock() -> None:
         _extra_lanes[:] = [_Lane(extra=True) for _ in _extra_lanes]
 
 
-def _copy_and_count(src, dst) -> None:
+def _copy_and_count(src, dst, on_progress: Callable[[int], None] | None = None) -> None:
     """`shutil.copyfileobj()` with each chunk also fed to `smb_stats` -- used
     by `local_copy()`/`commit_new_file()` so the conversion/preview/tagging
     download-and-upload round trip shows up in the network gauge too, not
     just `read_bytes()`/`open_range()` (those alone left a whole conversion
-    job -- the most network-heavy job type -- invisible to it)."""
+    job -- the most network-heavy job type -- invisible to it).
+    `on_progress(total_bytes_copied_so_far)` fires after each chunk."""
+    copied = 0
     while True:
         chunk = src.read(_CHUNK_SIZE)
         if not chunk:
             break
         dst.write(chunk)
         smb_stats.add_bytes_transferred(len(chunk))
+        copied += len(chunk)
+        if on_progress is not None:
+            on_progress(copied)
 
 
 def _unc_readable(unc_path: Path) -> bool:
@@ -471,7 +476,13 @@ class SMBBackend:
         return False
 
     @contextmanager
-    def local_copy(self, rel_path: str, *, on_copy_start: Callable[[], None] | None = None) -> Iterator[Path]:
+    def local_copy(
+        self,
+        rel_path: str,
+        *,
+        on_copy_start: Callable[[], None] | None = None,
+        on_copy_progress: Callable[[int, int | None], None] | None = None,
+    ) -> Iterator[Path]:
         if self._direct_available():
             unc_path = Path(self._unc(rel_path))
             if _unc_readable(unc_path):
@@ -482,6 +493,17 @@ class SMBBackend:
         if on_copy_start is not None:
             on_copy_start()
 
+        total: int | None = None
+        progress: Callable[[int], None] | None = None
+        if on_copy_progress is not None:
+            try:
+                total = self.stat_rel(rel_path).size
+            except Exception:  # noqa: BLE001 - the size only feeds the percentage; log bytes without it
+                total = None
+
+            def progress(copied: int) -> None:
+                on_copy_progress(copied, total)
+
         tmp_dir = Path(tempfile.mkdtemp(prefix="va_smb_"))
         local_path = tmp_dir / PureWindowsPath(rel_path).name
         try:
@@ -489,7 +511,7 @@ class SMBBackend:
                 with smbclient.open_file(
                     self._unc(rel_path), mode="rb", share_access="rwd", **kw
                 ) as remote_f, open(local_path, "wb") as local_f:
-                    _copy_and_count(remote_f, local_f)
+                    _copy_and_count(remote_f, local_f, progress)
 
             self._with_retry(_download)
             yield local_path

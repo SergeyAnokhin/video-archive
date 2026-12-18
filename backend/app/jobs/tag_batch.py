@@ -29,6 +29,7 @@ from sqlalchemy import text
 
 from app import batch_submissions, provider_entries, provider_usage, tagging, tagging_settings, tags as tags_service
 from app.jobs import service
+from app.jobs.copy_progress import make_copy_progress_reporter
 from app.jobs.tag import _log_tag_scores, _process_pending_file
 from app.providers import registry
 from app.providers.base import BatchPollResult, ProviderError, build_prompt, prompt_labels
@@ -65,16 +66,33 @@ def run_batch(
     # is the single place that ever "loses track" of a pending row.
     unresolved: list[tuple] = []
 
-    for row, item_id in pending:
+    total_pending = len(pending)
+    service.log_event(
+        engine, job["id"], None, "info", "batch_prepare_started",
+        f"Preparing {total_pending} file(s) for batch tagging...",
+    )
+
+    for index, (row, item_id) in enumerate(pending, start=1):
         if service.check_stop_requested(job["id"]):
             unresolved.append((row, item_id))
             continue
 
         service.start_job_item(engine, item_id)
+        service.log_event(
+            engine, job["id"], row.id, "info", "job_item_progress",
+            f"Preparing file {index} of {total_pending} ({(index - 1) * 100 // total_pending}% done): {row.relative_path}",
+        )
         try:
             if not access.exists(row.relative_path):
                 raise RuntimeError("Source file no longer exists on the source.")
-            with access.local_copy(row.relative_path) as local_path:
+            with access.local_copy(
+                row.relative_path,
+                on_copy_progress=make_copy_progress_reporter(
+                    lambda message, _row_id=row.id: service.log_event(
+                        engine, job["id"], _row_id, "info", "job_item_progress", message
+                    )
+                ),
+            ) as local_path:
                 images = tagging.build_tagging_images_for_file(
                     local_path, bool(row.is_video_supported),
                     settings["sample_frame_count"], settings["combine_into_collage"], settings["image_resolution"],

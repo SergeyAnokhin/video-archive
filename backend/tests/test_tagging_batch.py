@@ -683,3 +683,28 @@ def test_forgotten_submission_falls_back_to_per_file_tagging(
     assert status == "completed"
     assert len(fallback_calls) == 2
     assert "2 of 2" in message
+
+
+def test_batch_preparation_logs_per_file_progress(engine, source, two_files, stub_build_images, monkeypatch):
+    """User request: a long batch preparation must not be silent -- one
+    "Preparing file i of N (P% done)" line per file before the submission."""
+    file_a, file_b = two_files
+    monkeypatch.setattr(registry, "create_batch_with_entry", lambda engine_, entry, items, tags: "ext-batch-1")
+    monkeypatch.setattr(
+        registry, "poll_batch_with_entry",
+        lambda engine_, entry, external_id, ordered_keys, tags, **_kwargs: BatchPollResult(
+            done=True, results={file_a: [90, 10], file_b: [10, 90]}, usage=UsageInfo()
+        ),
+    )
+
+    status, _message = _run_directory_tag_job(engine)
+    assert status == "completed"
+
+    with engine.connect() as conn:
+        messages = [
+            r.message for r in conn.execute(text("SELECT message FROM app_events ORDER BY rowid")).all()
+        ]
+    prep = [m for m in messages if "Preparing file " in m]
+    assert ["Preparing file 1 of 2" in prep[0], "Preparing file 2 of 2" in prep[1]] == [True, True]
+    assert len(prep) == 2
+    assert "(0% done)" in prep[0] and "(50% done)" in prep[1]

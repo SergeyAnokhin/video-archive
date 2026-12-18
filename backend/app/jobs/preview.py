@@ -47,6 +47,7 @@ from app import (
     similarity,
 )
 from app.jobs import service
+from app.jobs.copy_progress import make_copy_progress_reporter
 from app.media import folder_gif_relative_path, is_test_artifact, preview_gif_relative_path, sibling_relative_path
 from app.sources import SourceAccess, get_source_access
 
@@ -153,7 +154,10 @@ def _generate_one_file(
         copy_state["t0"] = time.monotonic()
         on_stage("Copying source file locally (no direct/UNC access)…")
 
-    with access.local_copy(file_row.relative_path, on_copy_start=_on_copy_start) as video_path:
+    with access.local_copy(
+        file_row.relative_path, on_copy_start=_on_copy_start,
+        on_copy_progress=make_copy_progress_reporter(on_stage),
+    ) as video_path:
         if copy_state["t0"] is not None:
             on_stage(f"Copy finished in {time.monotonic() - copy_state['t0']:.2f}s")
         # The JPEG collage is written next to the video itself (via
@@ -490,7 +494,17 @@ def _generate_folder_previews(
                         f"Copying '{rel}' locally (no direct/UNC access)…",
                     )
 
-                path = job_stack.enter_context(access.local_copy(rel, on_copy_start=_on_copy_start))
+                path = job_stack.enter_context(
+                    access.local_copy(
+                        rel, on_copy_start=_on_copy_start,
+                        on_copy_progress=make_copy_progress_reporter(
+                            lambda message: service.log_event(
+                                engine, job["id"], None, "info", "job_item_progress", message
+                            ),
+                            label=f"Copying '{rel}'",
+                        ),
+                    )
+                )
                 if copy_state["t0"] is not None:
                     service.log_event(
                         engine, job["id"], None, "info", "job_item_progress",

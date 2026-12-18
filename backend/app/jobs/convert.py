@@ -58,6 +58,7 @@ from app import (
     performance_settings,
 )
 from app.jobs import service
+from app.jobs.copy_progress import format_size as _format_size, make_copy_progress_reporter
 from app.media import is_test_artifact, sibling_relative_path
 from app.sources import SourceAccess, get_source_access
 
@@ -75,22 +76,6 @@ class ConversionSkipped(Exception):
 
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
-
-
-def _format_size(num_bytes: int) -> str:
-    """Human-readable size (user request -- a raw byte count "is very hard
-    to read" in the job log); mirrors the frontend's own `formatSize()`
-    (`frontend/src/utils/format.ts`) unit-for-unit so the two stay visually
-    consistent."""
-    if num_bytes < 1024:
-        return f"{num_bytes} B"
-    units = ["KB", "MB", "GB", "TB"]
-    value = num_bytes / 1024
-    unit_index = 0
-    while value >= 1024 and unit_index < len(units) - 1:
-        value /= 1024
-        unit_index += 1
-    return f"{value:.1f} {units[unit_index]}"
 
 
 def _format_resolution(info: dict | None) -> str:
@@ -737,7 +722,13 @@ def _convert_one_file(
             "Copying source file locally (no direct/UNC access)…",
         )
 
-    with access.local_copy(file_row.relative_path, on_copy_start=_on_copy_start) as old_path:
+    on_copy_progress = make_copy_progress_reporter(
+        lambda message: service.log_event(engine, job_id, file_row.id, "info", "job_item_progress", message)
+    )
+
+    with access.local_copy(
+        file_row.relative_path, on_copy_start=_on_copy_start, on_copy_progress=on_copy_progress
+    ) as old_path:
         if copy_state["t0"] is not None:
             service.log_event(
                 engine, job_id, file_row.id, "info", "job_item_progress",
@@ -1074,7 +1065,13 @@ def _run_variant_sweep(
             "Copying source file locally (no direct/UNC access)…",
         )
 
-    with access.local_copy(row.relative_path, on_copy_start=_on_copy_start) as old_path:
+    on_copy_progress = make_copy_progress_reporter(
+        lambda message: service.log_event(engine, job["id"], row.id, "info", "job_item_progress", message)
+    )
+
+    with access.local_copy(
+        row.relative_path, on_copy_start=_on_copy_start, on_copy_progress=on_copy_progress
+    ) as old_path:
         if copy_state["t0"] is not None:
             service.log_event(
                 engine, job["id"], row.id, "info", "job_item_progress",

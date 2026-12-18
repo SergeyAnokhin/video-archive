@@ -71,8 +71,18 @@ class SourceAccess:
     # -- processing (convert/preview/tag) --
 
     @contextmanager
-    def local_copy(self, rel_path: str, *, on_copy_start: Callable[[], None] | None = None) -> Iterator[Path]:
-        with self._backend.local_copy(rel_path, on_copy_start=on_copy_start) as path:
+    def local_copy(
+        self,
+        rel_path: str,
+        *,
+        on_copy_start: Callable[[], None] | None = None,
+        on_copy_progress: Callable[[int, int | None], None] | None = None,
+    ) -> Iterator[Path]:
+        """`on_copy_progress(bytes_copied, total_bytes_or_None)` fires after
+        each downloaded chunk, only on a real download (like `on_copy_start`)."""
+        with self._backend.local_copy(
+            rel_path, on_copy_start=on_copy_start, on_copy_progress=on_copy_progress
+        ) as path:
             yield path
 
     @contextmanager

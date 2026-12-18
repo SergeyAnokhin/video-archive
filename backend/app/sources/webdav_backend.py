@@ -231,7 +231,13 @@ class WebDAVBackend:
         return stat
 
     @contextmanager
-    def local_copy(self, rel_path: str, *, on_copy_start: Callable[[], None] | None = None) -> Iterator[Path]:
+    def local_copy(
+        self,
+        rel_path: str,
+        *,
+        on_copy_start: Callable[[], None] | None = None,
+        on_copy_progress: Callable[[int, int | None], None] | None = None,
+    ) -> Iterator[Path]:
         if on_copy_start is not None:
             on_copy_start()
         tmp_dir = Path(tempfile.mkdtemp(prefix="va_webdav_"))
@@ -239,9 +245,14 @@ class WebDAVBackend:
         try:
             with self._client.stream("GET", self._url(rel_path)) as resp:
                 resp.raise_for_status()
+                total = int(resp.headers["content-length"]) if resp.headers.get("content-length", "").isdigit() else None
+                copied = 0
                 with open(local_path, "wb") as f:
                     for chunk in resp.iter_bytes(_CHUNK_SIZE):
                         f.write(chunk)
+                        copied += len(chunk)
+                        if on_copy_progress is not None:
+                            on_copy_progress(copied, total)
             yield local_path
         finally:
             shutil.rmtree(tmp_dir, ignore_errors=True)

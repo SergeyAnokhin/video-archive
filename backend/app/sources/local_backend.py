@@ -61,8 +61,14 @@ class LocalBackend:
         return EntryStat(size=st.st_size, modified_at=datetime.fromtimestamp(st.st_mtime, tz=timezone.utc).isoformat())
 
     @contextmanager
-    def local_copy(self, rel_path: str, *, on_copy_start: Callable[[], None] | None = None) -> Iterator[Path]:
-        # Already a real local path: no download/cleanup needed, callback never fires.
+    def local_copy(
+        self,
+        rel_path: str,
+        *,
+        on_copy_start: Callable[[], None] | None = None,
+        on_copy_progress: Callable[[int, int | None], None] | None = None,
+    ) -> Iterator[Path]:
+        # Already a real local path: no download/cleanup needed, callbacks never fire.
         yield self._abs(rel_path)
 
     @contextmanager
