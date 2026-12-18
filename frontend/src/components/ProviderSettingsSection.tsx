@@ -2,15 +2,24 @@ import { GripVertical, MessageSquare, Pencil, Plus, Trash2, Upload } from 'lucid
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { api, rawApi, tryApi } from '../api/client'
-import type { ModelImportReport, ModelPricing, ProviderEntry, ProviderStatus, ProviderUsageSummary } from '../types/api'
+import type {
+  ModelImportReport,
+  ModelPricing,
+  ModelStar,
+  ModelStats,
+  ProviderEntry,
+  ProviderStatus,
+  ProviderUsageSummary,
+} from '../types/api'
 import { ModelExportButton } from './ModelExportButton'
 import { ModelImportReportPanel } from './ModelImportReportPanel'
+import { QualityBadge, StarRating } from './ModelMeters'
 import { ProviderEntryForm } from './ProviderEntryForm'
 import { ProviderKeysSection } from './ProviderKeysSection'
 import { ModelLink } from './ModelLink'
 import { PriceLimitPresets } from './PriceLimitPresets'
 import { ProviderUsageSection } from './ProviderUsageSection'
-import { countDuplicateEntries, filterPickerEntries } from '../utils/modelMeters'
+import { countDuplicateEntries, filterPickerEntries, modelKey, starsFor } from '../utils/modelMeters'
 
 type FormValue = ProviderEntry | 'new' | null
 type ProvidersResponse = { providers: ProviderStatus[] }
@@ -31,6 +40,10 @@ export function ProviderSettingsSection() {
   const [dragOverIndex, setDragOverIndex] = useState<number | null>(null)
   const [prices, setPrices] = useState<ModelPricing[]>([])
   const [usage, setUsage] = useState<ProviderUsageSummary[]>([])
+  // Read-only here: the personal stars and the measured quality score, shown so
+  // keep / disable / delete can be decided from the list.
+  const [stars, setStars] = useState<ModelStar[]>([])
+  const [ratings, setRatings] = useState<ModelStats[]>([])
   const [priceImportMessage, setPriceImportMessage] = useState<string | null>(null)
   const [importReport, setImportReport] = useState<ModelImportReport | null>(null)
   const importInputRef = useRef<HTMLInputElement>(null)
@@ -83,6 +96,12 @@ export function ProviderSettingsSection() {
     })
     void tryApi<{ usage: ProviderUsageSummary[] }>('/api/settings/provider-usage').then((json) => {
       if (json) setUsage(json.usage)
+    })
+    void tryApi<{ stars: ModelStar[] }>('/api/settings/model-stars').then((json) => {
+      if (json) setStars(json.stars)
+    })
+    void tryApi<{ ratings: ModelStats[] }>('/api/settings/model-ratings').then((json) => {
+      if (json) setRatings(json.ratings)
     })
     void tryApi<{ report: ModelImportReport | null }>('/api/settings/provider-entries/last-import').then((json) => {
       if (json) setImportReport(json.report)
@@ -225,9 +244,21 @@ export function ProviderSettingsSection() {
   function renderSummary(entry: ProviderEntry) {
     const price = priceFor(entry)
     const stats = usageFor(entry)
+    const quality = entry.vision_model
+      ? ratings.find(
+          (row) => modelKey(row.provider_type, row.model_name) === modelKey(entry.provider_type, entry.vision_model),
+        )
+      : undefined
     const hasPrice = price?.input_per_million != null && price.output_per_million != null
     return (
       <p className="settings-modal__hint provider-entry-row__summary">
+        {entry.vision_model && (
+          <span className="provider-entry-row__rating">
+            <StarRating value={starsFor(entry, stars)} size={12} />
+            <QualityBadge quality={quality?.quality} benchF1={quality?.bench_f1} />
+            {quality?.quality.score != null && <span>{quality.quality.score}/100</span>}
+          </span>
+        )}
         {hasPrice ? (
           <span>{t('providerSettings.priceShort', { input: price.input_per_million, output: price.output_per_million })}</span>
         ) : (
