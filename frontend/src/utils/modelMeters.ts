@@ -38,11 +38,40 @@ export function starsFor(entry: ProviderEntry, stars: ModelStar[]): number | und
     : undefined
 }
 
+// How many entries are surplus because their provider + model is listed more
+// than once (0 = no duplicates, so Settings shows no clean-up button).
+export function countDuplicateEntries(entries: Pick<ProviderEntry, 'provider_type' | 'vision_model'>[]): number {
+  const seen = new Set<string>()
+  let extra = 0
+  for (const entry of entries) {
+    if (!entry.vision_model) continue
+    const key = modelKey(entry.provider_type, entry.vision_model)
+    if (seen.has(key)) extra += 1
+    else seen.add(key)
+  }
+  return extra
+}
+
 // Model-picker search & filters (user request: the list outgrew a plain scroll).
 export interface PickerFilters {
   query: string
   provider: string // '' = every provider
   maxInputPrice: number | null // $ per 1M input tokens; null = no limit
+}
+
+export const EMPTY_PICKER_FILTERS: PickerFilters = { query: '', provider: '', maxInputPrice: null }
+
+// Whatever came back from localStorage -> a valid filter set.
+export function sanitizePickerFilters(raw: unknown): PickerFilters {
+  const value = (raw ?? {}) as Partial<Record<keyof PickerFilters, unknown>>
+  return {
+    query: typeof value.query === 'string' ? value.query : '',
+    provider: typeof value.provider === 'string' ? value.provider : '',
+    maxInputPrice:
+      typeof value.maxInputPrice === 'number' && Number.isFinite(value.maxInputPrice) && value.maxInputPrice > 0
+        ? value.maxInputPrice
+        : null,
+  }
 }
 
 // Every whitespace-separated word must appear in the name, provider or model id,

@@ -3,9 +3,12 @@ meant to be handed to an AI chat that adds missing models and refreshes
 prices, then loaded back -- so importing must *merge*, never duplicate or
 wipe local state.
 
-* Entries match on `(provider_type, vision_model, text_model)`; an existing
-  match is left untouched (its enabled flag, order, name and notes are the
-  user's), only unknown ones are created.
+* Entries match on `(provider_type, vision_model)` -- the text model is not
+  part of the identity (a file edited elsewhere that only differs in it once
+  produced a duplicate of every model); an entry with no vision model falls
+  back to `(provider_type, text_model)`. An existing match is left untouched
+  (its enabled flag, order, name and notes are the user's), only unknown ones
+  are created.
 * Prices are upserted; the report lists new and changed rates with old/new.
 * Personal star ratings from the file only fill models that have none
   locally -- a rating already given here is never overwritten.
@@ -25,7 +28,9 @@ _PRICE_SOURCES = ("manual", "openrouter_api", "catalog_import")
 
 
 def _entry_key(provider_type: str, vision_model: str | None, text_model: str | None) -> tuple:
-    return (provider_type, vision_model or None, text_model or None)
+    if vision_model:
+        return (provider_type, vision_model)
+    return (provider_type, None, text_model or None)
 
 
 def import_models(engine, payload: dict) -> dict:
@@ -57,6 +62,9 @@ def import_models(engine, payload: dict) -> dict:
             created = provider_entries.create_entry(engine, data)
         except provider_entries.UnknownProviderTypeError:
             skipped += 1
+            continue
+        except provider_entries.DuplicateEntryError:
+            existing_count += 1
             continue
         existing.add(key)
         added_entries.append(

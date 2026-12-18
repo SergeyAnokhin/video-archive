@@ -36,7 +36,7 @@ from datetime import datetime, timezone
 from sqlalchemy import text
 
 from app import backup_settings as backup_settings_service
-from app import machine_id, secrets_store
+from app import machine_id, provider_entries, secrets_store
 from app.config import APP_VERSION
 
 BACKUP_DIR = ".video-archive/backups"
@@ -325,6 +325,12 @@ def restore_backup(
                 for row in data.get(table, []):
                     if table == "conversion_profiles" and not restore_machine:
                         row = {**row, "hardware_accel": local_hardware_accel.get(row["id"], "off")}
+                    # A backup from another machine holds the same models under other
+                    # ids; restoring them by id would duplicate every model.
+                    if table == "provider_entries" and provider_entries.model_taken(
+                        conn, row["provider_type"], row.get("vision_model"), exclude_id=row["id"]
+                    ):
+                        continue
                     _insert_or_replace(conn, table, row)
             if restore_machine:
                 for table in _MACHINE_SPECIFIC_TABLES:

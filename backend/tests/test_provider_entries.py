@@ -135,3 +135,117 @@ def test_reorder_entries_rejects_mismatched_id_set(engine):
 
     with pytest.raises(ValueError):
         provider_entries.reorder_entries(engine, [a["id"], "not-a-real-id"])
+
+
+# --- Unique (provider_type, vision_model) and merging of existing duplicates ---
+
+
+def _insert_duplicate(engine, template: dict, **overrides) -> str:
+    """Bypasses the uniqueness check, like rows created before it existed."""
+    import uuid
+
+    from sqlalchemy import text
+
+    row = {**template, "id": str(uuid.uuid4()), **overrides}
+    with engine.begin() as conn:
+        order = conn.execute(text("SELECT COALESCE(MAX(sort_order), -1) + 1 FROM provider_entries")).scalar()
+        conn.execute(
+            text(
+                "INSERT INTO provider_entries (id, provider_type, display_name, enabled, vision_model, text_model,"
+                " batch_enabled, notes, sort_order, created_at, updated_at)"
+                " VALUES (:id, :provider_type, :display_name, :enabled, :vision_model, :text_model,"
+                " :batch_enabled, :notes, :order, '2026-01-01', '2026-01-01')"
+            ),
+            {**row, "order": order},
+        )
+    return row["id"]
+
+
+def _entry_row(**fields) -> dict:
+    base = {
+        "provider_type": "openrouter", "display_name": "openrouter/m", "enabled": True, "vision_model": "m",
+        "text_model": None, "batch_enabled": False, "notes": None,
+    }
+    return {**base, **fields}
+
+
+def test_create_entry_rejects_a_model_already_in_the_list(engine):
+    provider_entries.create_entry(engine, {"provider_type": "openrouter", "vision_model": "openai/gpt-4o-mini"})
+    with pytest.raises(provider_entries.DuplicateEntryError):
+        provider_entries.create_entry(
+            engine, {"provider_type": "openrouter", "vision_model": "openai/gpt-4o-mini", "text_model": "other"}
+        )
+    # The same model name under another provider, or entries without a model, are fine.
+    provider_entries.create_entry(engine, {"provider_type": "mistral", "vision_model": "openai/gpt-4o-mini"})
+    provider_entries.create_entry(engine, {"provider_type": "openrouter"})
+    provider_entries.create_entry(engine, {"provider_type": "openrouter"})
+    assert len(provider_entries.list_entries(engine)) == 4
+
+
+def test_update_entry_rejects_switching_onto_a_taken_model_but_allows_other_edits(engine):
+    a = provider_entries.create_entry(engine, {"provider_type": "gemini", "vision_model": "m-a"})
+    b = provider_entries.create_entry(engine, {"provider_type": "gemini", "vision_model": "m-b"})
+    with pytest.raises(provider_entries.DuplicateEntryError):
+        provider_entries.update_entry(engine, b["id"], {"vision_model": "m-a"})
+    assert provider_entries.update_entry(engine, a["id"], {"notes": "same model, new note"})["notes"] == "same model, new note"
+
+    dup = _insert_duplicate(engine, _entry_row(provider_type="gemini", vision_model="m-a"))
+    # A row that already clashes stays editable (toggling enabled etc.).
+    assert provider_entries.update_entry(engine, dup, {"enabled": False})["enabled"] is False
+
+
+def test_duplicate_groups_finds_only_clashing_models(engine):
+    a = provider_entries.create_entry(engine, {"provider_type": "openrouter", "vision_model": "m"})
+    provider_entries.create_entry(engine, {"provider_type": "gemini", "vision_model": "m"})
+    provider_entries.create_entry(engine, {"provider_type": "openrouter"})
+    assert provider_entries.duplicate_groups(engine) == []
+
+    dup = _insert_duplicate(engine, _entry_row())
+    groups = provider_entries.duplicate_groups(engine)
+    assert [[e["id"] for e in group] for group in groups] == [[a["id"], dup]]
+
+
+def test_merge_duplicates_keeps_the_top_entry_and_folds_settings_into_it(engine):
+    from sqlalchemy import text
+
+    first = provider_entries.create_entry(
+        engine, {"provider_type": "openrouter", "vision_model": "m", "enabled": False, "notes": "fast"}
+    )
+    other = provider_entries.create_entry(engine, {"provider_type": "mistral", "vision_model": "keep-me"})
+    dup1 = _insert_duplicate(
+        engine,
+        _entry_row(display_name="My cheap one", batch_enabled=True, text_model="t-model", notes="fast"),
+    )
+    dup2 = _insert_duplicate(engine, _entry_row(notes="second note"))
+    with engine.begin() as conn:
+        conn.execute(text("UPDATE tagging_settings SET quick_tag_provider_entry_id = :id"), {"id": dup2})
+
+    assert provider_entries.merge_duplicates(engine) == {"groups": 1, "removed": 2}
+
+    entries = provider_entries.list_entries(engine)
+    assert [e["id"] for e in entries] == [first["id"], other["id"]]
+    merged = entries[0]
+    assert merged["enabled"] is True  # one member was enabled
+    assert merged["batch_enabled"] is True
+    assert merged["text_model"] == "t-model"
+    assert merged["display_name"] == "My cheap one"  # custom name beats the default
+    assert merged["notes"] == "fast\nsecond note"  # distinct notes, not repeated
+    with engine.connect() as conn:
+        quick = conn.execute(text("SELECT quick_tag_provider_entry_id FROM tagging_settings")).scalar()
+    assert quick == first["id"]  # re-pointed, not left dangling
+    assert dup1 not in {e["id"] for e in entries}
+    assert provider_entries.merge_duplicates(engine) == {"groups": 0, "removed": 0}
+
+
+def test_merge_duplicates_leaves_per_model_stars_prices_and_stats_alone(engine):
+    from app import model_pricing, model_ratings
+
+    provider_entries.create_entry(engine, {"provider_type": "openrouter", "vision_model": "m"})
+    _insert_duplicate(engine, _entry_row())
+    model_ratings.set_stars(engine, "openrouter", "m", 4)
+    model_pricing.upsert_price(engine, "openrouter", "m", 0.1, 0.4, "manual")
+
+    provider_entries.merge_duplicates(engine)
+
+    assert model_ratings.get_stars(engine, "openrouter", "m") == 4
+    assert model_pricing.get_price(engine, "openrouter", "m") == (0.1, 0.4)

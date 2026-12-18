@@ -2,13 +2,16 @@ import { describe, expect, it } from 'vitest'
 import type { ModelPricing, ModelStar, ProviderEntry, TagBenchmarkResult } from '../types/api'
 import {
   estimateCost,
+  hasActiveModelFilters,
   nextSort,
   orderByMatch,
+  sanitizeModelFilters,
   selectModels,
   sortModels,
   summarizeCost,
   uniqueModels,
   type BenchmarkRow,
+  type ModelFilters,
   type SortContext,
 } from './tagBenchmark'
 
@@ -24,7 +27,17 @@ function price(model: string, input: number, output: number): ModelPricing {
   return { provider_type: 'openrouter', model_name: model, input_per_million: input, output_per_million: output, source: 'manual' } as ModelPricing
 }
 
-const none = { minStars: 0, maxPrice: '', query: '' }
+const none: ModelFilters = { minStars: 0, maxPrice: '', query: '', provider: '' }
+
+describe('remembered model filters', () => {
+  it('repairs a stored value of the wrong shape and tells when any filter is on', () => {
+    expect(sanitizeModelFilters({ minStars: 9, maxPrice: 3, query: 'x' })).toEqual({ minStars: 0, maxPrice: '', query: 'x', provider: '' })
+    expect(sanitizeModelFilters(undefined)).toEqual(none)
+    expect(hasActiveModelFilters(none)).toBe(false)
+    expect(hasActiveModelFilters({ ...none, maxPrice: '0.5' })).toBe(true)
+    expect(hasActiveModelFilters({ ...none, provider: 'gemini' })).toBe(true)
+  })
+})
 
 describe('tag benchmark helpers', () => {
   it('lists each model once and skips entries without a model', () => {
@@ -46,6 +59,8 @@ describe('tag benchmark helpers', () => {
     expect(ids({ ...none, maxPrice: '5' }, ['d'])).toEqual(['a', 'c'])
     expect(ids({ ...none, minStars: 3 }, ['d'])).toEqual(['a'])
     expect(ids({ ...none, query: 'PRICEY' }, ['d'])).toEqual(['b'])
+    expect(ids({ ...none, query: 'openrouter unpriced' }, ['d'])).toEqual(['c'])
+    expect(ids({ ...none, provider: 'gemini' }, ['d'])).toEqual([])
   })
 
   it('prices a call from the estimate and counts unpriced models separately', () => {

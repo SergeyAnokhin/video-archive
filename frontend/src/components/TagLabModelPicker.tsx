@@ -2,9 +2,11 @@ import { ChevronDown } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { ModelPricing, ModelStar, ModelStats, ProviderEntry } from '../types/api'
+import { usePersistedState } from '../hooks/usePersistedState'
 import { hasPrimaryKeyboard } from '../utils/hotkeys'
 import {
   blendedPrice,
+  EMPTY_PICKER_FILTERS,
   filterPickerEntries,
   inputPriceRange,
   isRedundantName,
@@ -13,6 +15,7 @@ import {
   priceFill,
   priceFor,
   priceFromSlider,
+  sanitizePickerFilters,
   sliderPositionFor,
   sortByStars,
   starsFor,
@@ -20,6 +23,8 @@ import {
 import { ModelLink } from './ModelLink'
 import { PriceBattery, QualityBadge, StarRating } from './ModelMeters'
 import { PriceLimitPresets } from './PriceLimitPresets'
+
+const FILTERS_STORAGE_KEY = 'video-archive.tagLabModelFilters'
 
 interface TagLabModelPickerProps {
   entries: ProviderEntry[]
@@ -115,11 +120,15 @@ export function TagLabModelPicker({ entries, prices, ratings, stars, value, onCh
   const { t } = useTranslation()
   const [open, setOpen] = useState(false)
   const [listPosition, setListPosition] = useState<ListPosition | null>(null)
-  const [query, setQuery] = useState('')
-  const [provider, setProvider] = useState('')
-  // The limit itself ($ / 1M input tokens, null = none) is the state: the
-  // preset buttons set it directly, the slider maps its position onto it.
-  const [maxInputPrice, setMaxInputPrice] = useState<number | null>(null)
+  // Remembered between openings and visits (user request: re-running the same
+  // shortlist of models should not mean re-entering the filters). The price
+  // limit ($ / 1M input tokens, null = none) is stored as the number itself:
+  // the preset buttons set it directly, the slider maps its position onto it.
+  const [filters, setFilters] = usePersistedState(FILTERS_STORAGE_KEY, EMPTY_PICKER_FILTERS, sanitizePickerFilters)
+  const { query, maxInputPrice } = filters
+  const setQuery = (next: string) => setFilters((current) => ({ ...current, query: next }))
+  const setProvider = (next: string) => setFilters((current) => ({ ...current, provider: next }))
+  const setMaxInputPrice = (next: number | null) => setFilters((current) => ({ ...current, maxInputPrice: next }))
   const containerRef = useRef<HTMLDivElement | null>(null)
   const toggleRef = useRef<HTMLButtonElement | null>(null)
   const selectedEntry = entries.find((entry) => entry.id === value) ?? null
@@ -131,18 +140,17 @@ export function TagLabModelPicker({ entries, prices, ratings, stars, value, onCh
     [entries, prices],
   )
 
-  const providers = useMemo(() => [...new Set(entries.map((entry) => entry.provider_type))].sort(), [entries])
+  const providers = useMemo<string[]>(() => [...new Set(entries.map((entry) => entry.provider_type))].sort(), [entries])
   const priceRange = useMemo(() => inputPriceRange(entries, prices), [entries, prices])
+  // A remembered provider that is no longer configured must not hide everything.
+  const provider = providers.includes(filters.provider) ? filters.provider : ''
   const visibleEntries = useMemo(
     () => filterPickerEntries(sortedEntries, prices, { query, provider, maxInputPrice }),
     [sortedEntries, prices, query, provider, maxInputPrice],
   )
+  const filtersActive = query.trim() !== '' || provider !== '' || maxInputPrice != null
 
   function handleToggle() {
-    // Every opening starts from the full list.
-    setQuery('')
-    setProvider('')
-    setMaxInputPrice(null)
     setOpen((current) => !current)
   }
 
@@ -266,6 +274,16 @@ export function TagLabModelPicker({ entries, prices, ratings, stars, value, onCh
                 </label>
               )}
               <span className="tag-lab-model-picker__count">
+                {filtersActive && (
+                  <button
+                    type="button"
+                    className="tag-lab-model-picker__reset"
+                    title={t('modelFilter.resetTooltip')}
+                    onClick={() => setFilters(EMPTY_PICKER_FILTERS)}
+                  >
+                    {t('modelFilter.reset')}
+                  </button>
+                )}
                 {t('tagLab.modelCount', { shown: visibleEntries.length, total: entries.length })}
               </span>
             </div>

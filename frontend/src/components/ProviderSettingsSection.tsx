@@ -10,7 +10,7 @@ import { ProviderKeysSection } from './ProviderKeysSection'
 import { ModelLink } from './ModelLink'
 import { PriceLimitPresets } from './PriceLimitPresets'
 import { ProviderUsageSection } from './ProviderUsageSection'
-import { filterPickerEntries } from '../utils/modelMeters'
+import { countDuplicateEntries, filterPickerEntries } from '../utils/modelMeters'
 
 type FormValue = ProviderEntry | 'new' | null
 type ProvidersResponse = { providers: ProviderStatus[] }
@@ -38,6 +38,7 @@ export function ProviderSettingsSection() {
   // their place in the full list, so drag-reordering still moves the real order.
   const [filterQuery, setFilterQuery] = useState('')
   const [maxInputPrice, setMaxInputPrice] = useState<number | null>(null)
+  const duplicateCount = useMemo(() => countDuplicateEntries(entries), [entries])
   const visibleIds = useMemo(
     () => new Set(filterPickerEntries(entries, prices, { query: filterQuery, provider: '', maxInputPrice }).map((entry) => entry.id)),
     [entries, prices, filterQuery, maxInputPrice],
@@ -103,6 +104,23 @@ export function ProviderSettingsSection() {
       if (saved !== null) await refresh()
     } finally {
       setBusyId(null)
+    }
+  }
+
+  // Entries that list one provider + model twice (an import once did that).
+  // Stars, prices and stats belong to the model, so the server only has to fold
+  // the entries' own settings together -- see `provider_entries.merge_duplicates`.
+  async function handleMergeDuplicates() {
+    if (!window.confirm(t('providerSettings.mergeConfirm'))) return
+    try {
+      const json = await api<{ removed_entries: number; entries: ProviderEntry[] }>(
+        '/api/settings/provider-entries/merge-duplicates',
+        { method: 'POST' },
+      )
+      setEntries(json.entries)
+      setPriceImportMessage(t('providerSettings.mergeDone', { removed: json.removed_entries }))
+    } catch {
+      window.alert(t('providerSettings.mergeError'))
     }
   }
 
@@ -243,6 +261,15 @@ export function ProviderSettingsSection() {
         <p className="settings-modal__hint">{t('providerSettings.hint')}</p>
 
         {entries.length === 0 && <p className="settings-modal__hint">{t('providerSettings.empty')}</p>}
+
+        {duplicateCount > 0 && (
+          <div className="provider-entry-duplicates" role="alert">
+            <span>{t('providerSettings.duplicatesFound', { count: duplicateCount })}</span>
+            <button type="button" className="settings-modal__option" onClick={() => void handleMergeDuplicates()}>
+              <Trash2 size={14} /> {t('providerSettings.mergeDuplicates')}
+            </button>
+          </div>
+        )}
 
         {entries.length > 0 && (
           <div className="provider-entry-filter">

@@ -6,7 +6,7 @@ import type {
   TagBenchmarkEstimate,
   TagBenchmarkResult,
 } from '../types/api'
-import { blendedPrice, modelKey, priceFor, sortByStars, starsFor } from './modelMeters'
+import { blendedPrice, filterPickerEntries, modelKey, priceFor, sortByStars, starsFor } from './modelMeters'
 
 // Tag tuning (user request): pure helpers behind `TagBenchmarkModal` -- which
 // models are listed, what the run is expected to cost, and how the results
@@ -14,9 +14,33 @@ import { blendedPrice, modelKey, priceFor, sortByStars, starsFor } from './model
 
 export interface ModelFilters {
   minStars: number
-  // Blended $/1M-token price ceiling as typed; '' = no limit.
+  // Input $/1M-token price ceiling as typed; '' = no limit.
   maxPrice: string
   query: string
+  provider: string // '' = every provider
+}
+
+export const EMPTY_MODEL_FILTERS: ModelFilters = { minStars: 0, maxPrice: '', query: '', provider: '' }
+
+// Whatever came back from localStorage -> a valid filter set.
+export function sanitizeModelFilters(raw: unknown): ModelFilters {
+  const value = (raw ?? {}) as Partial<Record<keyof ModelFilters, unknown>>
+  const minStars = typeof value.minStars === 'number' ? Math.round(value.minStars) : 0
+  return {
+    minStars: minStars >= 0 && minStars <= 5 ? minStars : 0,
+    maxPrice: typeof value.maxPrice === 'string' ? value.maxPrice : '',
+    query: typeof value.query === 'string' ? value.query : '',
+    provider: typeof value.provider === 'string' ? value.provider : '',
+  }
+}
+
+export function hasActiveModelFilters(filters: ModelFilters): boolean {
+  return (
+    filters.minStars > 0 ||
+    !Number.isNaN(Number.parseFloat(filters.maxPrice)) ||
+    filters.query.trim() !== '' ||
+    filters.provider !== ''
+  )
 }
 
 // One entry per model: several provider entries can share a model (they share
@@ -42,19 +66,14 @@ export function selectModels(
   filters: ModelFilters,
 ): ProviderEntry[] {
   const maxPrice = Number.parseFloat(filters.maxPrice)
-  const query = filters.query.trim().toLowerCase()
-  const kept = uniqueModels(entries).filter((entry) => {
-    if (removed.has(entry.id)) return false
-    if ((starsFor(entry, stars) ?? 0) < filters.minStars) return false
-    if (!Number.isNaN(maxPrice)) {
-      const price = priceFor(entry, prices)?.input_per_million
-      if (price != null && price > maxPrice) return false
-    }
-    if (query) {
-      const haystack = `${entry.display_name} ${entry.provider_type} ${entry.vision_model ?? ''}`.toLowerCase()
-      if (!haystack.includes(query)) return false
-    }
-    return true
+  const candidates = uniqueModels(entries).filter(
+    (entry) => !removed.has(entry.id) && (starsFor(entry, stars) ?? 0) >= filters.minStars,
+  )
+  // Same search / provider / price rules as the Tag Lab picker.
+  const kept = filterPickerEntries(candidates, prices, {
+    query: filters.query,
+    provider: filters.provider,
+    maxInputPrice: Number.isNaN(maxPrice) ? null : maxPrice,
   })
   return sortByStars(kept, stars)
 }

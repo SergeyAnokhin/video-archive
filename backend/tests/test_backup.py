@@ -244,6 +244,24 @@ def test_backup_and_restore_provider_entries(engine, source):
     assert restored[0]["provider_type"] == "gemini"
 
 
+def test_restore_does_not_duplicate_a_model_held_under_another_id(engine, source):
+    """A backup from another machine has the same models under other ids."""
+    provider_entries.create_entry(engine, {"provider_type": "gemini", "vision_model": "gemini-2.5-flash"})
+    row = _source_row(engine, source["id"])
+    access = get_source_access(row)
+    backup.create_backup(engine, access, row)
+    backup_id = backup.list_backups(access)[0]["id"]
+
+    # This machine knows the same model under a different entry id.
+    with engine.begin() as conn:
+        conn.execute(text("DELETE FROM provider_entries"))
+    local = provider_entries.create_entry(engine, {"provider_type": "gemini", "vision_model": "gemini-2.5-flash"})
+
+    backup.restore_backup(engine, access, row, backup_id)
+
+    assert [e["id"] for e in provider_entries.list_entries(engine)] == [local["id"]]
+
+
 def test_backup_roundtrips_portable_and_same_machine_settings(engine, source):
     now = datetime.now(timezone.utc).isoformat()
     interface_settings.get_settings(engine)  # singleton rows are created lazily

@@ -748,7 +748,9 @@
   "modelFilter": {
     "search": "Filter models…",
     "count": "{{shown}} of {{total}}",
-    "none": "No model matches the filter."
+    "none": "No model matches the filter.",
+    "reset": "Reset filters",
+    "resetTooltip": "Clear the search, provider and price filters (they are remembered between visits)"
   },
   "tagLab": {
     "title": "Tag Lab",
@@ -994,6 +996,11 @@
     "priceBothOrNone": "Fill in both prices or leave both empty.",
     "priceShort": "${{input}} / ${{output}} per 1M",
     "noPrice": "⚠ no price",
+    "duplicatesFound": "⚠️ Duplicates: {{count}} — the same provider + model is listed more than once.",
+    "mergeDuplicates": "Remove duplicates",
+    "mergeConfirm": "Merge the duplicates into one entry per model? The entry highest in the list stays; its settings absorb the others (enabled if any was, notes combined). Stars, prices and statistics belong to the model, so nothing is lost.",
+    "mergeDone": "Merged: removed {{removed}} duplicate entries.",
+    "mergeError": "Could not remove the duplicates.",
     "usageShort": "{{calls}} calls",
     "usageShortWithCost": "{{calls}} calls · ${{cost}}",
     "notes": "Comment",

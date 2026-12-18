@@ -400,6 +400,30 @@ def test_tagging_preview_over_http(tmp_path, monkeypatch):
         assert r.status_code == 404
 
 
+def test_duplicate_model_is_rejected_over_http_and_existing_duplicates_can_be_merged(tmp_path, monkeypatch):
+    with _fresh_client(tmp_path, monkeypatch) as client:
+        body = {"provider_type": "openrouter", "vision_model": "openai/gpt-4o-mini"}
+        assert client.post("/api/settings/provider-entries", json=body).status_code == 200
+        r = client.post("/api/settings/provider-entries", json=body)
+        assert r.status_code == 409
+        assert r.json()["detail"]["error"]["code"] == "duplicate_entry"
+
+        engine = db_module.get_engine()
+        with engine.begin() as conn:
+            conn.execute(
+                text(
+                    "INSERT INTO provider_entries (id, provider_type, display_name, enabled, vision_model, batch_enabled,"
+                    " sort_order, created_at, updated_at) VALUES ('dup', 'openrouter', 'x', 1, 'openai/gpt-4o-mini', 0, 9,"
+                    " '2026-01-01', '2026-01-01')"
+                )
+            )
+        r = client.post("/api/settings/provider-entries/merge-duplicates")
+        assert r.status_code == 200
+        assert (r.json()["merged_groups"], r.json()["removed_entries"]) == (1, 1)
+        assert len(r.json()["entries"]) == 1
+        assert client.post("/api/settings/provider-entries/merge-duplicates").json()["removed_entries"] == 0
+
+
 def test_provider_entries_crud_and_key_masking_over_http(tmp_path, monkeypatch):
     with _fresh_client(tmp_path, monkeypatch) as client:
         r = client.get("/api/settings/provider-entries")

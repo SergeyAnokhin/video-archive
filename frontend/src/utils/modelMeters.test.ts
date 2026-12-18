@@ -3,8 +3,10 @@ import type { ModelPricing, ModelStar, ProviderEntry } from '../types/api'
 import {
   blendedPrice,
   filterPickerEntries,
+  countDuplicateEntries,
   inputPriceRange,
   isRedundantName,
+  sanitizePickerFilters,
   PRICE_SLIDER_STEPS,
   priceFill,
   priceFromSlider,
@@ -126,6 +128,25 @@ describe('price-limit slider', () => {
       const limit = priceFromSlider(position, range)!
       expect(limit).toBeGreaterThanOrEqual(range.min * (range.max / range.min) ** (position / PRICE_SLIDER_STEPS) - 1e-9)
     }
+  })
+})
+
+describe('countDuplicateEntries', () => {
+  it('counts surplus entries per provider + model and ignores entries without a model', () => {
+    const a = named('1', 'openrouter', 'm')
+    expect(countDuplicateEntries([a, named('2', 'gemini', 'm'), named('3', 'openrouter', 'n')])).toBe(0)
+    expect(countDuplicateEntries([a, named('2', 'openrouter', 'm'), named('3', 'openrouter', 'm')])).toBe(2)
+    expect(countDuplicateEntries([{ provider_type: 'gemini', vision_model: null }, { provider_type: 'gemini', vision_model: null }])).toBe(0)
+  })
+})
+
+describe('sanitizePickerFilters', () => {
+  it('keeps valid stored filters and repairs anything else', () => {
+    expect(sanitizePickerFilters({ query: 'flash', provider: 'gemini', maxInputPrice: 0.5 })).toEqual({
+      query: 'flash', provider: 'gemini', maxInputPrice: 0.5,
+    })
+    expect(sanitizePickerFilters({ query: 3, provider: null, maxInputPrice: -1 })).toEqual({ query: '', provider: '', maxInputPrice: null })
+    expect(sanitizePickerFilters(null)).toEqual({ query: '', provider: '', maxInputPrice: null })
   })
 })
 

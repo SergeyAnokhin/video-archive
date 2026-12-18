@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { api, ApiError, tryApi } from '../api/client'
 import { useEscapeClose } from '../hooks/useEscapeClose'
+import { usePersistedState } from '../hooks/usePersistedState'
 import type {
   FileEntry,
   ModelPricing,
@@ -18,15 +19,17 @@ import type {
 import { blendedPrice, modelKey, priceFill, priceFor, starsFor } from '../utils/modelMeters'
 import { fileCollageUrl } from '../utils/previewUrl'
 import {
+  EMPTY_MODEL_FILTERS,
   estimateCost,
+  hasActiveModelFilters,
   nextSort,
   orderByMatch,
+  sanitizeModelFilters,
   selectModels,
   sortModels,
   summarizeCost,
   uniqueModels,
   type BenchmarkRow,
-  type ModelFilters,
   type SortKey,
   type SortState,
 } from '../utils/tagBenchmark'
@@ -42,6 +45,9 @@ interface TagBenchmarkModalProps {
   onClose: () => void
 }
 
+// The model filters are remembered in this browser (user request: re-running the
+// same shortlist of models should not mean re-entering them every time).
+const FILTERS_STORAGE_KEY = 'video-archive.tagBenchFilters'
 const DEFAULT_THRESHOLD = 50
 const DEFAULT_REQUEST_TIMEOUT_SECONDS = 30
 const CLIENT_TIMEOUT_MARGIN_SECONDS = 15
@@ -148,7 +154,7 @@ export function TagBenchmarkModal({ file, onClose }: TagBenchmarkModalProps) {
   const [stars, setStars] = useState<ModelStar[]>([])
   const [ratings, setRatings] = useState<ModelStats[]>([])
   const [removed, setRemoved] = useState<Set<string>>(new Set())
-  const [filters, setFilters] = useState<ModelFilters>({ minStars: 0, maxPrice: '', query: '' })
+  const [storedFilters, setFilters] = usePersistedState(FILTERS_STORAGE_KEY, EMPTY_MODEL_FILTERS, sanitizeModelFilters)
   // null = the default order: finished models by match, then by stars.
   const [sort, setSort] = useState<SortState | null>(null)
   const [threshold, setThreshold] = useState(DEFAULT_THRESHOLD)
@@ -212,6 +218,12 @@ export function TagBenchmarkModal({ file, onClose }: TagBenchmarkModalProps) {
     }
   }, [file.id, t])
 
+  const providers = useMemo<string[]>(() => [...new Set(uniqueModels(entries).map((entry) => entry.provider_type))].sort(), [entries])
+  // A remembered provider that is no longer configured must not hide everything.
+  const filters = useMemo(
+    () => ({ ...storedFilters, provider: providers.includes(storedFilters.provider) ? storedFilters.provider : '' }),
+    [storedFilters, providers],
+  )
   const models = useMemo(
     () => selectModels(entries, prices, stars, removed, filters),
     [entries, prices, stars, removed, filters],
@@ -614,6 +626,21 @@ export function TagBenchmarkModal({ file, onClose }: TagBenchmarkModalProps) {
                 value={Number.isNaN(Number.parseFloat(filters.maxPrice)) ? null : Number.parseFloat(filters.maxPrice)}
                 onChange={(limit) => setFilters({ ...filters, maxPrice: limit == null ? '' : String(limit) })}
               />
+              {providers.length > 1 && (
+                <select
+                  className="tag-bench__input"
+                  aria-label={t('tagLab.providerFilter')}
+                  value={filters.provider}
+                  onChange={(event) => setFilters({ ...filters, provider: event.target.value })}
+                >
+                  <option value="">{t('tagLab.allProviders')}</option>
+                  {providers.map((name) => (
+                    <option key={name} value={name}>
+                      {name}
+                    </option>
+                  ))}
+                </select>
+              )}
               <input
                 className="tag-bench__input tag-bench__input--grow"
                 type="search"
@@ -621,6 +648,16 @@ export function TagBenchmarkModal({ file, onClose }: TagBenchmarkModalProps) {
                 value={filters.query}
                 onChange={(event) => setFilters({ ...filters, query: event.target.value })}
               />
+              {hasActiveModelFilters(filters) && (
+                <button
+                  type="button"
+                  className="tag-bench__link"
+                  title={t('modelFilter.resetTooltip')}
+                  onClick={() => setFilters(EMPTY_MODEL_FILTERS)}
+                >
+                  {t('modelFilter.reset')}
+                </button>
+              )}
               {removed.size > 0 && (
                 <button type="button" className="tag-bench__link" disabled={running} onClick={() => setRemoved(new Set())}>
                   {t('tagBench.restoreRemoved', { count: removed.size })}

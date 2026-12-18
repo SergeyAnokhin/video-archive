@@ -126,6 +126,10 @@ class ModelPricingUpsertRequest(BaseModel):
     output_per_million: float
 
 
+def _duplicate_entry_error(exc: Exception) -> HTTPException:
+    return HTTPException(status_code=409, detail={"error": {"code": "duplicate_entry", "message": str(exc)}})
+
+
 def _not_found_error(entry_id: str) -> HTTPException:
     return HTTPException(
         status_code=404,
@@ -298,6 +302,8 @@ def create_provider_entry(body: ProviderEntryCreateRequest):
         entry = service.create_entry(engine, body.model_dump())
     except service.UnknownProviderTypeError as exc:
         raise HTTPException(status_code=400, detail={"error": {"code": "unknown_provider_type", "message": str(exc)}})
+    except service.DuplicateEntryError as exc:
+        raise _duplicate_entry_error(exc)
     provider_catalog.fill_missing_prices(engine, entry["provider_type"], [entry["vision_model"], entry["text_model"]])
     return entry
 
@@ -308,7 +314,10 @@ def update_provider_entry(entry_id: str, body: ProviderEntryUpdateRequest):
     data = body.model_dump()
     if "notes" not in body.model_fields_set:
         del data["notes"]
-    entry = service.update_entry(engine, entry_id, data)
+    try:
+        entry = service.update_entry(engine, entry_id, data)
+    except service.DuplicateEntryError as exc:
+        raise _duplicate_entry_error(exc)
     if entry is None:
         raise _not_found_error(entry_id)
     provider_catalog.fill_missing_prices(engine, entry["provider_type"], [entry["vision_model"], entry["text_model"]])
@@ -320,6 +329,16 @@ def delete_provider_entry(entry_id: str):
     if not service.delete_entry(get_engine(), entry_id):
         raise _not_found_error(entry_id)
     return {"deleted": True}
+
+
+@router.post("/settings/provider-entries/merge-duplicates")
+def merge_duplicate_provider_entries():
+    """Folds entries that share one provider + model into one (settings merged,
+    references re-pointed); per-model stars, prices and stats are shared by
+    construction and untouched. See `provider_entries.merge_duplicates()`."""
+    engine = get_engine()
+    result = service.merge_duplicates(engine)
+    return {"merged_groups": result["groups"], "removed_entries": result["removed"], "entries": service.list_entries(engine)}
 
 
 @router.post("/settings/provider-entries/reorder")

@@ -41,7 +41,10 @@ describe('TagLabModelPicker', () => {
 })
 
 describe('TagLabModelPicker search and filters', () => {
-  afterEach(cleanup)
+  afterEach(() => {
+    cleanup()
+    window.localStorage.clear()
+  })
 
   function open(entries: ProviderEntry[]) {
     render(
@@ -62,18 +65,43 @@ describe('TagLabModelPicker search and filters', () => {
     expect(screen.getByText(/No model matches|Нет моделей/)).not.toBeNull()
   })
 
-  it('filters by provider and starts from the full list on every opening', () => {
-    open([entry('a', 'm-a'), { ...entry('b', 'm-b'), provider_type: 'mistral', display_name: 'mistral/m-b' }])
+  const mixed: ProviderEntry[] = [entry('a', 'm-a'), { ...entry('b', 'm-b'), provider_type: 'mistral', display_name: 'mistral/m-b' }]
+
+  it('filters by provider', () => {
+    open(mixed)
     fireEvent.change(screen.getByRole('combobox'), { target: { value: 'mistral' } })
     expect(options()).toEqual(['mistral/m-b'])
-    fireEvent.click(screen.getAllByRole('button')[0])
-    fireEvent.click(screen.getAllByRole('button')[0])
+  })
+
+  it('remembers the filters between openings and visits until they are reset', () => {
+    open(mixed)
+    fireEvent.change(screen.getByRole('combobox'), { target: { value: 'mistral' } })
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'm-b' } })
+    fireEvent.click(screen.getAllByRole('button')[0]) // close
+    fireEvent.click(screen.getAllByRole('button')[0]) // open again
+    expect(options()).toEqual(['mistral/m-b'])
+    expect((screen.getByRole('searchbox') as HTMLInputElement).value).toBe('m-b')
+
+    cleanup() // a later visit: a fresh mount reads the stored filters
+    open(mixed)
+    expect(options()).toEqual(['mistral/m-b'])
+
+    fireEvent.click(screen.getByRole('button', { name: /Reset filters|Сбросить фильтры/ }))
+    expect(options()).toHaveLength(2)
+  })
+
+  it('ignores a remembered provider that is no longer configured', () => {
+    window.localStorage.setItem('video-archive.tagLabModelFilters', JSON.stringify({ query: '', provider: 'gone', maxInputPrice: null }))
+    open(mixed)
     expect(options()).toHaveLength(2)
   })
 })
 
 describe('TagLabModelPicker price presets', () => {
-  afterEach(cleanup)
+  afterEach(() => {
+    cleanup()
+    window.localStorage.clear()
+  })
 
   const prices = [
     { provider_type: 'gemini', model_name: 'cheap', input_per_million: 0.1, output_per_million: 0.4 },
