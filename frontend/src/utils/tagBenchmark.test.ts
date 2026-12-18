@@ -51,6 +51,7 @@ describe('tag benchmark helpers', () => {
     const stars: ModelStar[] = [
       { provider_type: 'openrouter', model_name: 'cheap', stars: 4 },
       { provider_type: 'openrouter', model_name: 'pricey', stars: 2 },
+      { provider_type: 'openrouter', model_name: 'unpriced', stars: -1 }, // marked bad
     ]
     const ids = (filters: typeof none, removed: string[] = []) =>
       selectModels(entries, prices, stars, new Set(removed), filters).map((m) => m.id)
@@ -58,6 +59,7 @@ describe('tag benchmark helpers', () => {
     expect(ids(none, ['d'])).toEqual(['a', 'b', 'c'])
     expect(ids({ ...none, maxPrice: '5' }, ['d'])).toEqual(['a', 'c'])
     expect(ids({ ...none, minStars: 3 }, ['d'])).toEqual(['a'])
+    expect(ids({ ...none, minStars: 1 }, ['d'])).toEqual(['a', 'b']) // "any" keeps the bad one, 1+ drops it
     expect(ids({ ...none, query: 'PRICEY' }, ['d'])).toEqual(['b'])
     expect(ids({ ...none, query: 'openrouter unpriced' }, ['d'])).toEqual(['c'])
     expect(ids({ ...none, provider: 'gemini' }, ['d'])).toEqual([])

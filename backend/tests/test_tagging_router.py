@@ -622,6 +622,10 @@ def test_last_import_report_is_none_before_any_import_and_stars_validate(tmp_pat
         body = {"provider_type": "gemini", "model_name": "m", "stars": 3}
         assert client.put("/api/settings/model-stars", json=body).json()["stars"][0]["stars"] == 3
         assert client.put("/api/settings/model-stars", json={**body, "stars": 6}).status_code == 400
+        # -1 is the manual "bad model" mark; 0 and -2 are not ratings.
+        assert client.put("/api/settings/model-stars", json={**body, "stars": -1}).json()["stars"][0]["stars"] == -1
+        assert client.put("/api/settings/model-stars", json={**body, "stars": 0}).status_code == 400
+        assert client.put("/api/settings/model-stars", json={**body, "stars": -2}).status_code == 400
         assert client.put("/api/settings/model-stars", json={**body, "provider_type": "nope"}).status_code == 404
         assert client.put("/api/settings/model-stars", json={**body, "stars": None}).json()["stars"] == []
 

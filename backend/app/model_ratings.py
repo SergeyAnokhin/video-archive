@@ -17,6 +17,13 @@ from sqlalchemy import text
 
 MIN_STARS = 1
 MAX_STARS = 5
+# The "bad model" mark (user request): a manual negative verdict, worse than no
+# rating at all. Stored as -1 in the same column, so it sorts below unrated (0).
+BAD_RATING = -1
+
+
+def is_valid_stars(value: int) -> bool:
+    return value == BAD_RATING or MIN_STARS <= value <= MAX_STARS
 
 
 def _now() -> str:
@@ -41,7 +48,7 @@ def get_stars(engine, provider_type: str, model_name: str) -> int | None:
 
 
 def set_stars(engine, provider_type: str, model_name: str, stars: int | None) -> None:
-    """`stars=None` clears the rating. Raises ValueError outside 1..5."""
+    """`stars=None` clears the rating. Raises ValueError unless 1..5 or `BAD_RATING`."""
     with engine.begin() as conn:
         if stars is None:
             conn.execute(
@@ -49,8 +56,8 @@ def set_stars(engine, provider_type: str, model_name: str, stars: int | None) ->
                 {"p": provider_type, "m": model_name},
             )
             return
-        if not MIN_STARS <= stars <= MAX_STARS:
-            raise ValueError(f"stars must be between {MIN_STARS} and {MAX_STARS}")
+        if not is_valid_stars(stars):
+            raise ValueError(f"stars must be between {MIN_STARS} and {MAX_STARS}, or {BAD_RATING} (bad model)")
         conn.execute(
             text(
                 """

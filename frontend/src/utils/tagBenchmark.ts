@@ -67,7 +67,8 @@ export function selectModels(
 ): ProviderEntry[] {
   const maxPrice = Number.parseFloat(filters.maxPrice)
   const candidates = uniqueModels(entries).filter(
-    (entry) => !removed.has(entry.id) && (starsFor(entry, stars) ?? 0) >= filters.minStars,
+    // "Any" (0) keeps even the models marked bad (-1); a minimum of 1+ drops them.
+    (entry) => !removed.has(entry.id) && (filters.minStars === 0 || (starsFor(entry, stars) ?? 0) >= filters.minStars),
   )
   // Same search / provider / price rules as the Tag Lab picker.
   const kept = filterPickerEntries(candidates, prices, {

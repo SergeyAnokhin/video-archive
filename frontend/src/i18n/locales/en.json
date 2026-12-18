@@ -1287,6 +1287,7 @@
   "modelRating": {
     "label": "Your rating of this model",
     "stars": "{{count}} stars",
+    "bad": "Bad model: misbehaves, ignore it",
     "unrated": "Not rated yet"
   },
   "modelImport": {

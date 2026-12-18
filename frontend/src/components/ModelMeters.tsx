@@ -1,6 +1,7 @@
-import { Star } from 'lucide-react'
+import { Ban, Star } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import type { ModelQuality } from '../types/api'
+import { BAD_RATING } from '../utils/modelMeters'
 import './ModelMeters.css'
 
 interface StarRatingProps {
@@ -10,17 +11,40 @@ interface StarRatingProps {
   size?: number
 }
 
-// Five stars. Clicking the star that is already the current value clears the
-// rating, same toggle-off behaviour as the tag like/dislike buttons.
+// A red "no entry" sign left of five stars. Clicking the star (or the sign) that
+// is already the current value clears the rating, same toggle-off behaviour as
+// the tag like/dislike buttons. The sign is a manual negative verdict: worse
+// than no rating at all.
 export function StarRating({ value, onChange, size = 12 }: StarRatingProps) {
   const { t } = useTranslation()
   const stars = [1, 2, 3, 4, 5]
+  const bad = value === BAD_RATING
+  const badIcon = <Ban size={size} className={bad ? 'star-rating__bad--on' : 'star-rating__bad'} />
+  let title = t('modelRating.unrated')
+  if (bad) title = t('modelRating.bad')
+  else if (value) title = t('modelRating.stars', { count: value })
   return (
     <span
       className={`star-rating${onChange ? ' star-rating--editable' : ''}`}
-      title={value ? t('modelRating.stars', { count: value }) : t('modelRating.unrated')}
+      title={title}
       role={onChange ? 'radiogroup' : undefined}
     >
+      {onChange ? (
+        <button
+          type="button"
+          role="radio"
+          aria-checked={bad}
+          aria-label={t('modelRating.bad')}
+          title={t('modelRating.bad')}
+          className="star-rating__btn star-rating__btn--bad"
+          onClick={() => onChange(bad ? null : BAD_RATING)}
+        >
+          {badIcon}
+        </button>
+      ) : (
+        // Read-only rows always reserve the slot so the stars stay aligned.
+        <span className="star-rating__bad-slot">{badIcon}</span>
+      )}
       {stars.map((star) => {
         const icon = <Star size={size} className={star <= (value ?? 0) ? 'star-rating__star--on' : 'star-rating__star'} />
         return onChange ? (

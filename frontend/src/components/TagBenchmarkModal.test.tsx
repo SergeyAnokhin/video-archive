@@ -135,7 +135,7 @@ describe('TagBenchmarkModal', () => {
 
     // Four stars on the second (best-model) row: it jumps to the top.
     const bestRow = screen.getAllByRole('listitem')[1]
-    fireEvent.click(within(bestRow).getAllByRole('radio')[3])
+    fireEvent.click(within(bestRow).getAllByRole('radio')[4])
     await waitFor(() => expect(names()[0]).toContain('best-model'))
     expect(saved).toEqual([{ provider_type: 'openrouter', model_name: 'best-model', stars: 4 }])
   })

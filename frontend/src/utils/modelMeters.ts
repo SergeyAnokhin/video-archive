@@ -32,6 +32,10 @@ export function priceFor(entry: ProviderEntry, prices: ModelPricing[]): ModelPri
     : undefined
 }
 
+// The stored value of the manual "bad model" mark (backend `BAD_RATING`); sorts
+// below unrated (0).
+export const BAD_RATING = -1
+
 export function starsFor(entry: ProviderEntry, stars: ModelStar[]): number | undefined {
   return entry.vision_model
     ? stars.find((row) => row.provider_type === entry.provider_type && row.model_name === entry.vision_model)?.stars

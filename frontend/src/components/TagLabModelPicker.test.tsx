@@ -134,11 +134,25 @@ describe('StarRating', () => {
   it('sets a rating on click and clears it when the current star is clicked again', () => {
     const onChange = vi.fn()
     const { rerender } = render(<StarRating value={undefined} onChange={onChange} />)
-    fireEvent.click(screen.getAllByRole('radio')[2])
+    fireEvent.click(screen.getAllByRole('radio')[3])
     expect(onChange).toHaveBeenLastCalledWith(3)
 
     rerender(<StarRating value={3} onChange={onChange} />)
-    fireEvent.click(screen.getAllByRole('radio')[2])
+    fireEvent.click(screen.getAllByRole('radio')[3])
+    expect(onChange).toHaveBeenLastCalledWith(null)
+  })
+
+  it('marks a bad model with the sign left of the stars, and clears it on a second click', () => {
+    const onChange = vi.fn()
+    const { rerender } = render(<StarRating value={undefined} onChange={onChange} />)
+    const radios = screen.getAllByRole('radio')
+    expect(radios).toHaveLength(6) // the sign + five stars
+    fireEvent.click(radios[0])
+    expect(onChange).toHaveBeenLastCalledWith(-1)
+
+    rerender(<StarRating value={-1} onChange={onChange} />)
+    expect(screen.getAllByRole('radio')[0].getAttribute('aria-checked')).toBe('true')
+    fireEvent.click(screen.getAllByRole('radio')[0])
     expect(onChange).toHaveBeenLastCalledWith(null)
   })
 })

@@ -28,6 +28,31 @@
   opacity: 0.8;
 }
 
+/* The "bad model" sign: faint when unset, solid red when set. */
+.star-rating__bad {
+  color: var(--color-text-muted);
+  opacity: 0.35;
+}
+
+.star-rating__bad--on {
+  color: #ff5c5c;
+}
+
+.star-rating__btn--bad {
+  margin-right: 3px;
+}
+
+.star-rating__bad-slot {
+  display: inline-flex;
+  margin-right: 4px;
+  padding: 1px;
+}
+
+.star-rating__btn:hover .star-rating__bad {
+  color: #ff5c5c;
+  opacity: 0.8;
+}
+
 .quality-badge {
   display: inline-flex;
   align-items: center;

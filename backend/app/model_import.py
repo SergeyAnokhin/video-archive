@@ -105,7 +105,7 @@ def import_models(engine, payload: dict) -> dict:
         provider_type, model_name, value = item.get("provider_type"), item.get("model_name"), item.get("stars")
         if not provider_type or not model_name or not isinstance(value, int):
             continue
-        if not model_ratings.MIN_STARS <= value <= model_ratings.MAX_STARS:
+        if not model_ratings.is_valid_stars(value):
             continue
         if model_ratings.get_stars(engine, provider_type, model_name) is not None:
             stars_kept_local += 1
