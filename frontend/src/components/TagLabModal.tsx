@@ -291,16 +291,19 @@ export function TagLabModal({ file, onClose, onApplied, hasPrev, hasNext, onPrev
   // Suggestion ordering (user request, shared with QuickTagAdd/
   // FileInfoPanel): recently manually-added tags first, then the rest of
   // `tagOptions` (already usage-ordered, fetched once at up to 500 entries)
-  // filtered to what's typed so far.
+  // filtered to what's typed so far. Tags already picked above are left out
+  // (user request) so the list shrinks as you pick and can't be clicked twice.
   const tagSuggestions = useMemo(() => {
     const query = tagInput.trim().toLowerCase()
+    const chosen = new Set(selectedTags.map((tag) => normalizeName(tag.display_name)))
+    const available = tagOptions.filter((tag) => !chosen.has(normalizeName(tag.display_name)))
     const filtered = query
-      ? tagOptions.filter(
+      ? available.filter(
           (tag) => tag.tag_key.includes(query) || tag.display_name.toLowerCase().includes(query),
         )
-      : tagOptions
+      : available
     return buildTagSuggestions(getRecentTags(), filtered, query ? 50 : 10)
-  }, [tagInput, tagOptions])
+  }, [tagInput, tagOptions, selectedTags])
 
   async function handleVote(tag: SelectedTag, vote: 1 | -1) {
     if (!result || !tag.tag_id) {

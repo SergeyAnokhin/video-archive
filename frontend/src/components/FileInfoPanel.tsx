@@ -292,16 +292,19 @@ export function FileInfoPanel({
   // rest of `tagOptions` (already usage-ordered) filtered to what's typed so
   // far -- `tagOptions` covers every pool and is fetched once at up to 500
   // entries, plenty to filter client-side rather than re-querying per
-  // keystroke.
+  // keystroke. Tags already on the file are left out (user request) so the
+  // list shrinks as you pick and can't be clicked twice.
   const tagSuggestions = useMemo(() => {
     const query = tagInput.trim().toLowerCase()
+    const chosen = new Set(tags.map((tag) => tag.tag_id))
+    const available = tagOptions.filter((tag) => !chosen.has(tag.id))
     const filtered = query
-      ? tagOptions.filter(
+      ? available.filter(
           (tag) => tag.tag_key.includes(query) || tag.display_name.toLowerCase().includes(query),
         )
-      : tagOptions
+      : available
     return buildTagSuggestions(getRecentTags(), filtered, query ? 50 : 10)
-  }, [tagInput, tagOptions])
+  }, [tagInput, tagOptions, tags])
 
   async function handleRemoveTag(tagId: string) {
     setTagError(null)
