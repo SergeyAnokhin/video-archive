@@ -21,8 +21,10 @@ import { fileCollageUrl } from '../utils/previewUrl'
 import {
   EMPTY_MODEL_FILTERS,
   estimateCost,
+  failedModels,
   hasActiveModelFilters,
   nextSort,
+  notRunModels,
   orderByMatch,
   sanitizeModelFilters,
   selectModels,
@@ -301,15 +303,24 @@ export function TagBenchmarkModal({ file, onClose }: TagBenchmarkModalProps) {
 
   // Every model is asked at once and each row updates the moment its own
   // answer (or error) arrives.
-  async function handleRun() {
-    const queue = [...models]
+  async function runBatch(queue: ProviderEntry[]) {
     setRunning(true)
     setExpanded(null)
-    setRows(Object.fromEntries(queue.map((entry) => [entry.id, { status: 'running' } as BenchmarkRow])))
     await Promise.all(queue.map((entry) => runOne(entry)))
     setRunning(false)
     void refreshRatings()
   }
+
+  function handleRun() {
+    const queue = [...models]
+    setRows(Object.fromEntries(queue.map((entry) => [entry.id, { status: 'running' } as BenchmarkRow])))
+    return runBatch(queue)
+  }
+
+  // Partial runs keep every other row as it is: only the models that errored,
+  // or only those not asked yet (e.g. after loosening the price filter).
+  const retryQueue = failedModels(models, rows)
+  const remainingQueue = rowList.length > 0 ? notRunModels(models, rows) : []
 
   // Re-asks one model (after an error, or to repeat it) without touching the others.
   async function handleRetry(entry: ProviderEntry) {
@@ -727,6 +738,28 @@ export function TagBenchmarkModal({ file, onClose }: TagBenchmarkModalProps) {
                   onChange={(event) => setThreshold(Math.min(100, Math.max(1, Number(event.target.value) || 1)))}
                 />
               </label>
+              {retryQueue.length > 0 && (
+                <button
+                  type="button"
+                  className="convert-dialog__button"
+                  disabled={running || truth.size === 0}
+                  title={t('tagBench.retryFailedTooltip')}
+                  onClick={() => void runBatch(retryQueue)}
+                >
+                  <RefreshCw size={14} /> {t('tagBench.retryFailed', { count: retryQueue.length })}
+                </button>
+              )}
+              {remainingQueue.length > 0 && (
+                <button
+                  type="button"
+                  className="convert-dialog__button"
+                  disabled={running || truth.size === 0}
+                  title={t('tagBench.runRemainingTooltip')}
+                  onClick={() => void runBatch(remainingQueue)}
+                >
+                  <Play size={14} /> {t('tagBench.runRemaining', { count: remainingQueue.length })}
+                </button>
+              )}
               <button
                 type="button"
                 className="convert-dialog__button convert-dialog__button--primary"

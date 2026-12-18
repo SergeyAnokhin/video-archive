@@ -2,8 +2,10 @@ import { describe, expect, it } from 'vitest'
 import type { ModelPricing, ModelStar, ProviderEntry, TagBenchmarkResult } from '../types/api'
 import {
   estimateCost,
+  failedModels,
   hasActiveModelFilters,
   nextSort,
+  notRunModels,
   orderByMatch,
   sanitizeModelFilters,
   selectModels,
@@ -138,5 +140,22 @@ describe('tag benchmark helpers', () => {
       expect(sortModels(entries, { key: 'cost', dir: 'asc' }, withRun).map((m) => m.id)).toEqual(['c', 'a', 'b'])
       expect(sortModels(entries, { key: 'match', dir: 'desc' }, withRun).map((m) => m.id)).toEqual(['c', 'a', 'b'])
     })
+  })
+})
+
+describe('partial runs', () => {
+  const models = [entry('a', 'm-a'), entry('b', 'm-b'), entry('c', 'm-c'), entry('d', 'm-d')]
+  const rows: Record<string, BenchmarkRow> = {
+    a: { status: 'error', message: 'timeout', raw_response: null, raw_full_response: null } as BenchmarkRow,
+    b: { status: 'running' },
+    // c was never asked; d errored but is outside the current list below.
+    d: { status: 'error', message: 'x', raw_response: null, raw_full_response: null } as BenchmarkRow,
+  }
+
+  it('picks the models of the current list that were never asked, or whose answer was an error', () => {
+    const current = models.slice(0, 3)
+    expect(notRunModels(current, rows).map((m) => m.id)).toEqual(['c'])
+    expect(failedModels(current, rows).map((m) => m.id)).toEqual(['a'])
+    expect(notRunModels(current, {}).map((m) => m.id)).toEqual(['a', 'b', 'c'])
   })
 })

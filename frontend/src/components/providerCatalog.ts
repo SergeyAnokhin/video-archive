@@ -14,9 +14,12 @@ export const BATCH_SUPPORTED: ProviderType[] = ['gemini', 'mistral']
 //   instead (`{image_urls, model, prompt}` shape) -- general-purpose vision
 //   LLMs with real reasoning ability, one per major vendor. `fal.py` picks
 //   the request shape by checking for the "fal-ai/" prefix.
-// Last verified 2026-10-22 against fal.ai/models/openrouter/router/vision's
-// own model picker (its quick-pick list, which fal.ai keeps current as
-// vendors release new models) -- request/response shape there is unchanged.
+// Last verified 2026-12-18 by live calls through FAL with a real key (not just
+// fal.ai's quick-pick list, which still advertised the removed
+// `google/gemini-2.5-flash`): every model below answers except
+// `qwen/qwen3.8-max-0902`, which depends on the account's ZDR/data-policy
+// settings on openrouter.ai. Reasoning-only models are retried with
+// `reasoning: true` by `fal.py`.
 export const FAL_VISION_MODELS = [
   'fal-ai/moondream2/visual-query',
   'fal-ai/moondream3-preview/query',
@@ -24,7 +27,8 @@ export const FAL_VISION_MODELS = [
   'anthropic/claude-opus-5.5',
   'anthropic/claude-sonnet-5',
   'google/gemini-3.8-flash',
-  'google/gemini-2.5-flash',
+  'google/gemini-3.1-flash-lite',
+  'google/gemini-2.5-flash-lite',
   'x-ai/grok-4.7',
   'deepseek/deepseek-v4.1-flash',
   'qwen/qwen3.8-max-0902',

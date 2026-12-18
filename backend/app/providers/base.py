@@ -40,11 +40,15 @@ def _error_detail(body: object) -> str | None:
     """The human-readable reason inside a provider's JSON error body:
     OpenRouter/OpenAI/Mistral `{"error": {"message": ...}}`, Gemini
     `{"error": {"message": ...}}`, plain `{"message"|"detail": ...}`, plus
-    OpenRouter's moderation `metadata.reasons`."""
+    OpenRouter's moderation `metadata.reasons`, and FAL's validation errors
+    `{"detail": [{"msg": ...}]}`."""
     if not isinstance(body, dict):
         return None
     error = body.get("error")
-    candidates = [error.get("message") if isinstance(error, dict) else error, body.get("message"), body.get("detail")]
+    detail_field = body.get("detail")
+    if isinstance(detail_field, list):
+        detail_field = "; ".join(str(d["msg"]) for d in detail_field if isinstance(d, dict) and d.get("msg"))
+    candidates = [error.get("message") if isinstance(error, dict) else error, body.get("message"), detail_field]
     detail = next((c for c in candidates if isinstance(c, str) and c.strip()), None)
     metadata = error.get("metadata") if isinstance(error, dict) else None
     reasons = metadata.get("reasons") if isinstance(metadata, dict) else None

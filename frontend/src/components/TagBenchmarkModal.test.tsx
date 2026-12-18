@@ -221,6 +221,34 @@ describe('TagBenchmarkModal', () => {
     expect(bestCalls).toBe(1) // the healthy model was not asked again
   })
 
+  it('retries only the failed models, and runs only the ones not asked yet, keeping the other results', async () => {
+    const calls: Record<string, number> = { 'e-slow': 0, 'e-best': 0 }
+    mockBackend((body) => {
+      calls[body.provider_entry_id] += 1
+      if (body.provider_entry_id === 'e-slow') return new Error('Blocked by the safety filter')
+      return result('best-model', 0.9)
+    })
+    render(<TagBenchmarkModal file={FILE} onClose={() => {}} />)
+    const runButton = await screen.findByRole('button', { name: /(Прогнать модели|Run models)/ })
+    await waitFor(() => expect((runButton as HTMLButtonElement).disabled).toBe(false))
+    // Run with only the best model: the slow one is taken out by hand.
+    fireEvent.click(screen.getAllByRole('button', { name: /(Убрать модель|Remove this model)/ })[0])
+    fireEvent.click(await screen.findByRole('button', { name: /(Прогнать модели|Run models) \(1\)/ }))
+    await waitFor(() => expect(calls).toEqual({ 'e-slow': 0, 'e-best': 1 }))
+    await screen.findAllByText(/90%/)
+
+    // The slow model comes back into the list: only it is run, the best one stays.
+    fireEvent.click(screen.getByRole('button', { name: /(Вернуть|Restore)/ }))
+    fireEvent.click(await screen.findByRole('button', { name: /(Прогнать остальные|Run the rest) \(1\)/ }))
+    await waitFor(() => expect(calls).toEqual({ 'e-slow': 1, 'e-best': 1 }))
+    await screen.findAllByText(/Blocked by the safety filter/)
+
+    // It failed: the retry-failed button asks it again and nobody else.
+    fireEvent.click(screen.getByRole('button', { name: /(Повторить с ошибками|Retry failed) \(1\)/ }))
+    await waitFor(() => expect(calls).toEqual({ 'e-slow': 2, 'e-best': 1 }))
+    expect(screen.queryByRole('button', { name: /(Прогнать остальные|Run the rest)/ })).toBeNull()
+  })
+
   it('shows the model reply and the full API reply of a finished model', async () => {
     mockBackend((body) => result(body.provider_entry_id === 'e-best' ? 'best-model' : 'slow-model', 0.9))
     render(<TagBenchmarkModal file={FILE} onClose={() => {}} />)

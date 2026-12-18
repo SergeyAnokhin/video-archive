@@ -17,6 +17,10 @@ not just the one small default):
   Pixtral...) behind one endpoint — its request shape is `image_urls` (a
   list, plural) + `model` + `prompt`, unlike the direct-endpoint shape above.
 
+The gateway rejects models OpenRouter no longer serves with 422 ("no longer
+available on OpenRouter"), and reasoning-only models with 422 "Reasoning is
+mandatory" -- the latter is retried once with `reasoning: true`.
+
 Either way, the response has no fixed schema, so this client searches the
 *entire* JSON response body for the expected score array rather than
 assuming one specific field name. Only the first sampled/collage image is
@@ -70,6 +74,20 @@ def _find_score_text(data: object) -> str | None:
     return None
 
 
+def _post(url: str, payload: dict, api_key: str, timeout: float | None) -> object:
+    try:
+        response = httpx.post(
+            url,
+            headers={"Authorization": f"Key {api_key}", "Content-Type": "application/json"},
+            json=payload,
+            timeout=timeout or TIMEOUT_SECONDS,
+        )
+        response.raise_for_status()
+        return response.json()
+    except httpx.HTTPError as exc:
+        raise http_error("FAL", exc) from exc
+
+
 def score_tags(
     images: list[bytes], tags: list[str], model: str | None, api_key: str, *, timeout: float | None = None
 ) -> tuple[list[int], UsageInfo]:
@@ -87,16 +105,15 @@ def score_tags(
         payload = {"prompt": prompt, "image_urls": [image_data_uri], "model": selected_model}
 
     try:
-        response = httpx.post(
-            url,
-            headers={"Authorization": f"Key {api_key}", "Content-Type": "application/json"},
-            json=payload,
-            timeout=timeout or TIMEOUT_SECONDS,
-        )
-        response.raise_for_status()
-        data = response.json()
-    except httpx.HTTPError as exc:
-        raise http_error("FAL", exc) from exc
+        data = _post(url, payload, api_key, timeout)
+    except ProviderError as exc:
+        # Some gateway models (Claude Opus, Grok, GLM, Gemini 3.x Flash...) are
+        # reasoning-only and answer 422 "Reasoning is mandatory" unless the
+        # request sets `reasoning: true` -- retry once with it instead of
+        # failing every call for those models.
+        if url != ROUTER_URL or "Reasoning is mandatory" not in (exc.raw_text or str(exc)):
+            raise
+        data = _post(url, {**payload, "reasoning": True}, api_key, timeout)
 
     # FAL has no fixed response schema (see module docstring), so most direct
     # app endpoints (moondream2 and similar) report no usage at all. The

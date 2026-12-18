@@ -737,7 +737,11 @@
     "viewApi": "API reply (JSON)",
     "nothingReceived": "Nothing was received — the request never got a reply.",
     "pickTagsFirst": "Mark the correct tags first",
-    "run": "Run models ({{count}})"
+    "run": "Run models ({{count}})",
+    "retryFailed": "Retry failed ({{count}})",
+    "retryFailedTooltip": "Ask again only the listed models whose last answer was an error; the other results stay",
+    "runRemaining": "Run the rest ({{count}})",
+    "runRemainingTooltip": "Run only the listed models that have not been asked yet (e.g. after loosening a filter); finished results stay"
   },
   "priceTiers": {
     "label": "Price limit",

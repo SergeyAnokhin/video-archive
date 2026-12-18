@@ -205,6 +205,17 @@ export function sortValue(entry: ProviderEntry, key: SortKey, ctx: SortContext):
   }
 }
 
+// Models of the current list that have no row yet -- never asked in this window
+// (e.g. they joined the list when a filter was loosened after a run).
+export function notRunModels(models: ProviderEntry[], rows: Record<string, BenchmarkRow>): ProviderEntry[] {
+  return models.filter((entry) => !rows[entry.id])
+}
+
+// Models of the current list whose last answer was an error.
+export function failedModels(models: ProviderEntry[], rows: Record<string, BenchmarkRow>): ProviderEntry[] {
+  return models.filter((entry) => rows[entry.id]?.status === 'error')
+}
+
 export function sortModels(models: ProviderEntry[], sort: SortState, ctx: SortContext): ProviderEntry[] {
   const sign = sort.dir === 'asc' ? 1 : -1
   return models

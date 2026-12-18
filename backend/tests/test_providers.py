@@ -381,6 +381,38 @@ def test_fal_router_gateway_parses_usage_and_cost(monkeypatch):
     assert usage.cost_usd == 0.0003832
 
 
+def test_fal_retries_with_reasoning_when_gateway_says_it_is_mandatory(monkeypatch):
+    # Observed live (2026-12): reasoning-only models (Claude Opus, Grok, GLM,
+    # Gemini 3.x Flash) answer 422 unless the request sets `reasoning: true`.
+    sent = []
+    body = json.dumps({"detail": [{"loc": ["body"], "msg": "Reasoning is mandatory for this endpoint and cannot be disabled."}]})
+
+    def fake_post(url, *, headers, json, timeout):
+        sent.append(json)
+        if not json.get("reasoning"):
+            return FakeResponse({}, status_code=422, text=body)
+        return FakeResponse({"output": "[10, 90]"})
+
+    monkeypatch.setattr(httpx, "post", fake_post)
+
+    scores, _usage = fal.score_tags([FAKE_IMAGE], TAGS, "google/gemini-3.8-flash", "fal-test")
+
+    assert scores == [10, 90]
+    assert len(sent) == 2 and "reasoning" not in sent[0] and sent[1]["reasoning"] is True
+
+
+def test_fal_422_detail_list_message_is_surfaced(monkeypatch):
+    # The removed-model case: FAL's `{"detail": [{"msg": ...}]}` reason used to be dropped,
+    # leaving only a bare "422 Unprocessable Entity".
+    body = json.dumps({"detail": [{"loc": ["body"], "msg": "google/gemini-2.5-flash is no longer available on OpenRouter"}]})
+    calls = []
+    monkeypatch.setattr(httpx, "post", lambda *a, **k: calls.append(1) or FakeResponse({}, status_code=422, text=body))
+    with pytest.raises(ProviderError) as excinfo:
+        fal.score_tags([FAKE_IMAGE], TAGS, "google/gemini-2.5-flash", "fal-test")
+    assert "no longer available on OpenRouter" in str(excinfo.value)
+    assert len(calls) == 1  # only the "Reasoning is mandatory" 422 is retried
+
+
 def test_fal_parses_pretty_printed_output_string_with_real_newlines(monkeypatch):
     # Regression: observed live from fal-ai/moondream2/visual-query -- the
     # "output" string can be pretty-printed with real newlines. The old
