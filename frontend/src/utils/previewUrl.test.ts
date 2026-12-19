@@ -43,6 +43,11 @@ describe('preview URLs', () => {
     )
   })
 
+  it('versions an image thumbnail by modified time and size', async () => {
+    const { fileThumbUrl } = await load()
+    expect(fileThumbUrl({ id: 'a', modified_at: 't1', size_bytes: 5 })).toBe('/api/files/a/thumb.jpg?v=t1%7C5')
+  })
+
   it('adds a refresh token only to the refreshed files and folders, and keeps it across reloads', async () => {
     vi.spyOn(Date, 'now').mockReturnValue(36 ** 3)
     const first = await load()

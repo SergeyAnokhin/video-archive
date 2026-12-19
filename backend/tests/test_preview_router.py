@@ -280,3 +280,64 @@ def test_directory_preview_image_serving(tmp_path, monkeypatch):
         assert r.status_code == 200
         assert r.headers["content-type"] == "image/gif"
         assert r.headers["cache-control"] == "no-cache"
+
+
+def _insert_image_file(engine, root, name="pic.png"):
+    from PIL import Image
+
+    root.mkdir(parents=True, exist_ok=True)
+    Image.new("RGBA", (1200, 800), (255, 0, 0, 128)).save(root / name)
+    source_id, _ = _insert_source_and_folder(engine, root)
+    file_id = str(uuid.uuid4())
+    now = datetime.now(timezone.utc).isoformat()
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                "INSERT INTO files (id, source_id, directory_id, relative_path, file_name, extension, "
+                "size_bytes, discovered_at, last_scanned_at, is_video_supported, is_image_supported, created_at, updated_at) "
+                "SELECT :fid, :sid, d.id, :name, :name, 'png', 1, :now, :now, 0, 1, :now, :now "
+                "FROM directories d WHERE d.source_id = :sid AND d.relative_path = ''"
+            ),
+            {"fid": file_id, "sid": source_id, "name": name, "now": now},
+        )
+    return file_id
+
+
+def test_image_thumbnail_is_small_jpeg_and_cached(tmp_path, monkeypatch):
+    import io
+
+    from PIL import Image
+
+    from app import config, preview_cache
+
+    monkeypatch.setattr(db_module, "DATABASE_PATH", tmp_path / "test.db")
+    monkeypatch.setattr(db_module, "_engine", None)
+    monkeypatch.setattr(config, "PREVIEW_CACHE_DIR", tmp_path / "pcache")
+
+    with TestClient(app) as client:
+        file_id = _insert_image_file(db_module.get_engine(), tmp_path / "root")
+
+        r = client.get(f"/api/files/{file_id}/thumb.jpg?v=1")
+        assert r.status_code == 200
+        assert r.headers["content-type"] == "image/jpeg"
+        assert "immutable" in r.headers["cache-control"]
+        assert max(Image.open(io.BytesIO(r.content)).size) == 480
+        assert preview_cache.stats()["entries"] == 1
+
+        # Second request is a cache hit even if the original is gone.
+        (tmp_path / "root" / "pic.png").unlink()
+        assert client.get(f"/api/files/{file_id}/thumb.jpg?v=1").content == r.content
+
+
+
+def test_image_thumbnail_undecodable_file_is_422(tmp_path, monkeypatch):
+    from app import config
+
+    monkeypatch.setattr(db_module, "DATABASE_PATH", tmp_path / "test.db")
+    monkeypatch.setattr(db_module, "_engine", None)
+    monkeypatch.setattr(config, "PREVIEW_CACHE_DIR", tmp_path / "pcache")
+
+    with TestClient(app) as client:
+        file_id = _insert_image_file(db_module.get_engine(), tmp_path / "root")
+        (tmp_path / "root" / "pic.png").write_bytes(b"not an image")
+        assert client.get(f"/api/files/{file_id}/thumb.jpg?v=2").status_code == 422

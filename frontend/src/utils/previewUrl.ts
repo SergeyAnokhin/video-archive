@@ -74,6 +74,16 @@ export function fileCollageUrl(file: { id: string; preview_generated_at?: string
   return withVersion(`/api/files/${file.id}/preview.jpg`, file.preview_generated_at, fileKey(file.id))
 }
 
+// Small cached JPEG of a standalone image for grid tiles. Versioned by the
+// image's own modified time + size (images have no `preview_generated_at`).
+export function fileThumbUrl(file: { id: string; modified_at?: string | null; size_bytes?: number }): string {
+  return withVersion(
+    `/api/files/${file.id}/thumb.jpg`,
+    `${file.modified_at ?? ''}|${file.size_bytes ?? ''}`,
+    fileKey(file.id),
+  )
+}
+
 export function fileGifUrl(file: { id: string; preview_generated_at?: string | null }): string {
   return withVersion(`/api/files/${file.id}/preview.gif`, file.preview_generated_at, fileKey(file.id))
 }

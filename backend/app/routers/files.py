@@ -13,7 +13,7 @@ from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
 from sqlalchemy import text
 
-from app import file_ops, media_probe, preview_cache, quick_tag, similarity
+from app import file_ops, image_thumbs, media_probe, preview_cache, quick_tag, similarity
 from app.conversion_profiles import get_profile
 from app.db import get_engine
 from app.media import (
@@ -459,6 +459,18 @@ def get_file_preview_image(file_id: str, v: str | None = Query(default=None), r:
         refresh=r,
         not_found_message="No preview asset for this file.",
     )
+
+
+@router.get("/files/{file_id}/thumb.jpg")
+def get_image_thumbnail(file_id: str, v: str | None = Query(default=None), r: str | None = Query(default=None)):
+    """Small JPEG of a standalone image for grid tiles (instead of streaming
+    the whole original into each tile). Built on first request, then served
+    from the local preview cache; `v` should change with the image's content."""
+    with get_engine().connect() as conn:
+        row = _preview_lookup(conn, file_id)
+        if row is None:
+            raise _file_not_found_error(file_id)
+    return image_thumbs.serve_image_thumbnail(get_engine(), row, version=v, refresh=r)
 
 
 @router.get("/files/{file_id}/preview.gif")

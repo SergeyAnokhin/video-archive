@@ -5,7 +5,7 @@ import { formatDuration, formatSize } from '../utils/format'
 import type { ConvertState } from '../utils/largestFiles'
 import { useRetryingImage } from '../hooks/useRetryingImage'
 import { withHotkey } from '../utils/hotkeys'
-import { fileCollageUrl, fileGifUrl, folderGifUrl } from '../utils/previewUrl'
+import { fileCollageUrl, fileGifUrl, fileThumbUrl, folderGifUrl } from '../utils/previewUrl'
 import { TagBadge } from './TagBadge'
 import './LibraryView.css'
 
@@ -236,6 +236,8 @@ export function FileCard({
   // next one (GIF -> static collage -> icon); see `useRetryingImage`.
   const gif = useRetryingImage(fileGifUrl(file))
   const collage = useRetryingImage(fileCollageUrl(file))
+  // Small cached thumbnail first; the whole original only if that fails.
+  const imageThumb = useRetryingImage(fileThumbUrl(file))
   const image = useRetryingImage(`/api/files/${file.id}/stream`)
   const thumb = gif.failed ? collage : gif
   const showConversionDot = file.is_video_supported && !file.converted_at
@@ -265,7 +267,15 @@ export function FileCard({
             }
           }}
         >
-          {file.is_image_supported && !image.failed ? (
+          {file.is_image_supported && !imageThumb.failed ? (
+            <img
+              src={imageThumb.src}
+              alt=""
+              className="library-card__thumb-img"
+              loading="lazy"
+              onError={imageThumb.onError}
+            />
+          ) : file.is_image_supported && !image.failed ? (
             <img
               src={image.src}
               alt=""
