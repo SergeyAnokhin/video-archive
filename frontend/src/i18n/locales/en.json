@@ -60,7 +60,7 @@
     "settings": "Settings: sources, conversion, previews, AI tagging, interface",
     "showPreviews": "Show the preview pictures in the grid again",
     "mediaFitLabel": "Fit or fill pictures",
-    "mediaFit": "Switch every picture and video between whole frame with black bars and filled frame with cropped edges",
+    "mediaFit": "Switch between whole frame with black bars and filled frame with cropped edges: for previews in the list, or for the video while it plays (separate settings)",
     "hidePreviews": "Hide the preview pictures in the grid",
     "search": "Search tags, file names and folders; prefixes tag:, file:, path:",
     "quickFilter": "Filter this folder's files and subfolders by name",

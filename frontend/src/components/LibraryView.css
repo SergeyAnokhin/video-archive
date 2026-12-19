@@ -497,10 +497,15 @@
   filter: var(--preview-filter-a, none);
 }
 
-/* "Fit / fill" switch (MediaFitContext.tsx, key F): one mode for grid
-   thumbnails, viewers, the player and the info card. */
+/* "Fit / fill" switches (MediaFitContext.tsx, key F): `--media-fit` for grid
+   thumbnails, image viewers and the info card; `--player-fit` separately for
+   the full-screen video player. */
 [data-media-fit='fill'] {
   --media-fit: cover;
+}
+
+[data-player-fit='fill'] {
+  --player-fit: cover;
 }
 
 /* Set by PreviewVisibilityContext.tsx's toggle (the top-bar "hide previews"

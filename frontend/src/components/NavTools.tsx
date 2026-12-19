@@ -14,7 +14,8 @@ interface NavToolsProps {
 // filled-frame pictures. The hide/show-previews eye stays in the top bar.
 export function NavTools({ onOpenDuplicates, onOpenLargestFiles }: NavToolsProps) {
   const { t } = useTranslation()
-  const { fill, toggle: toggleMediaFit } = useMediaFit()
+  const { previewFill, playerFill, playerActive, toggle: toggleMediaFit } = useMediaFit()
+  const fill = playerActive ? playerFill : previewFill
 
   return (
     <div className="app-nav__tools">

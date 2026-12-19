@@ -22,6 +22,7 @@ import { UserDefinedTagButton } from './UserDefinedTagButton'
 import { isCloseSwipe } from '../utils/swipeToClose'
 import { isTypingTarget, matchesHotkey, modalCount, withHotkey } from '../utils/hotkeys'
 import { hasEscapeHandlers } from '../hooks/useEscapeClose'
+import { usePlayerFitScope } from '../context/MediaFitContext'
 import './PlaybackModal.css'
 
 // Native <video controls> bar height: a swipe starting this close to the
@@ -58,6 +59,8 @@ export function PlaybackModal({
   onNext,
 }: PlaybackModalProps) {
   const { t } = useTranslation()
+  // While the player is open, key F switches the player's fit, not the previews'.
+  usePlayerFitScope()
   const [info, setInfo] = useState<PlaybackInfo | null>(null)
   const [mode, setMode] = useState<PlaybackMode | null>(null)
   const [error, setError] = useState<string | null>(null)
