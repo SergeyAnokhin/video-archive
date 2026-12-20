@@ -1,5 +1,5 @@
 import { useTranslation } from 'react-i18next'
-import { Archive, Check, CheckCircle2, Clock, File as FileIcon, Film, Folder, Image as ImageIcon, Info, Loader2, SlidersHorizontal, Star, Trash2 } from 'lucide-react'
+import { Archive, Check, CheckCircle2, Clock, File as FileIcon, Film, Folder, Image as ImageIcon, Info, Loader2, SlidersHorizontal, Star, Trash2, Wand2 } from 'lucide-react'
 import type { DirectoryEntry, FileEntry, VariantTag } from '../types/api'
 import { formatDuration, formatSize } from '../utils/format'
 import type { ConvertState } from '../utils/largestFiles'
@@ -204,6 +204,8 @@ interface FileCardProps {
   onPlay: () => void
   onInfo: () => void
   onDelete: () => void
+  /** Offered only where passed (largest-files list): opens this file's own convert dialog. */
+  onConvert?: () => void
   /** Multi-select (library grid only): omitted where selection is not offered. */
   selected?: boolean
   /** Something is selected, so the checkbox stays visible on every card. */
@@ -223,6 +225,7 @@ export function FileCard({
   onPlay,
   onInfo,
   onDelete,
+  onConvert,
   selected = false,
   selectionActive = false,
   cursor = false,
@@ -394,6 +397,20 @@ export function FileCard({
         <div className="library-card__meta">
           <span className="library-card__meta-size">
             {formatSize(file.size_bytes)}
+            {onConvert && file.is_video_supported && !converting && (
+              <button
+                type="button"
+                className="library-card__convert-btn"
+                aria-label={t('library.convertFile')}
+                title={t('library.convertFile')}
+                onClick={(event) => {
+                  event.stopPropagation()
+                  onConvert()
+                }}
+              >
+                <Wand2 size={14} />
+              </button>
+            )}
             <button
               type="button"
               className="library-card__delete-btn"

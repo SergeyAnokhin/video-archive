@@ -460,6 +460,7 @@
     "mediaInfoRefresh": "Обновить информацию и превью файла",
     "mediaInfoRefreshError": "Не удалось обновить информацию о файле. Попробуйте ещё раз.",
     "mediaInfoFileMissing": "Файла с таким именем больше нет в источнике. Пересканируйте папку, чтобы подхватить изменения.",
+    "mediaInfoLocation": "Папка",
     "mediaInfoSize": "Размер",
     "mediaInfoResolution": "Разрешение",
     "mediaInfoAspectRatio": "Соотношение сторон",

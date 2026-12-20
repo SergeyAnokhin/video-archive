@@ -653,6 +653,7 @@
   gap: var(--space-1);
 }
 
+.library-card__convert-btn,
 .library-card__delete-btn {
   display: inline-flex;
   align-items: center;
@@ -669,6 +670,14 @@
 
 .library-card__delete-btn:hover {
   background: color-mix(in srgb, var(--color-danger) 20%, transparent);
+}
+
+.library-card__convert-btn {
+  color: var(--color-accent);
+}
+
+.library-card__convert-btn:hover {
+  background: color-mix(in srgb, var(--color-accent) 20%, transparent);
 }
 
 /* Keyboard cursor and multi-select (see hooks/useLibrarySelection.ts). */

@@ -460,6 +460,7 @@
     "mediaInfoRefresh": "Refresh file info and preview",
     "mediaInfoRefreshError": "Couldn't refresh the file info. Try again.",
     "mediaInfoFileMissing": "This file no longer exists on the source under this name. Rescan the folder to pick up the change.",
+    "mediaInfoLocation": "Folder",
     "mediaInfoSize": "Size",
     "mediaInfoResolution": "Resolution",
     "mediaInfoAspectRatio": "Aspect ratio",

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen } from '@testing-library/react'
-import { afterEach, describe, expect, it } from 'vitest'
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import '../i18n'
 import type { FileEntry } from '../types/api'
 import { FileCard } from './LibraryCards'
@@ -34,5 +34,32 @@ describe('FileCard conversion marker', () => {
     cleanup()
     card('queued')
     expect(screen.getByRole('status').getAttribute('title')).toMatch(/Waiting for conversion|Ждёт конвертации/)
+  })
+})
+
+describe('FileCard convert button', () => {
+  function withConvert(file: FileEntry, converting?: 'running' | 'queued') {
+    const onConvert = vi.fn()
+    render(<FileCard file={file} converting={converting} onConvert={onConvert} onPlay={() => undefined} onInfo={() => undefined} onDelete={() => undefined} />)
+    return onConvert
+  }
+
+  it('is absent unless the parent offers it', () => {
+    card()
+    expect(screen.queryByRole('button', { name: /Convert file|Конвертировать файл/ })).toBeNull()
+  })
+
+  it('starts this file\'s own conversion on click', () => {
+    const onConvert = withConvert(FILE)
+    fireEvent.click(screen.getByRole('button', { name: /Convert file|Конвертировать файл/ }))
+    expect(onConvert).toHaveBeenCalledTimes(1)
+  })
+
+  it('is hidden for a photo and while the file is already being converted', () => {
+    withConvert({ ...FILE, is_video_supported: false, is_image_supported: true })
+    expect(screen.queryByRole('button', { name: /Convert file|Конвертировать файл/ })).toBeNull()
+    cleanup()
+    withConvert(FILE, 'running')
+    expect(screen.queryByRole('button', { name: /Convert file|Конвертировать файл/ })).toBeNull()
   })
 })

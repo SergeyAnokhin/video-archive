@@ -379,6 +379,11 @@
   transition: opacity 0.15s ease;
 }
 
+/* Full-width row above the tile grid: a folder path is long and would be cut in a tile. */
+.file-info-panel__location {
+  margin: 0 0 var(--space-1);
+}
+
 .file-info-panel__media-grid--loading {
   opacity: 0.5;
 }

@@ -1301,6 +1301,7 @@ export function LibraryView({
                     setInfoFile(file)
                   }}
                   onDelete={() => void handleDeleteFile(file.id)}
+                  onConvert={largest ? () => setConvertFile(file) : undefined}
                 />
               ))}
             </div>

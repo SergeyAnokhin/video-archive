@@ -185,6 +185,23 @@ export function FileInfoPanel({
     void refreshTagOptions()
   }, [refreshTagOptions])
 
+  // The folder the file lives in (the largest-files list shows files from all
+  // over the source). Fetched on its own so it appears at once, not after a
+  // possibly slow media probe.
+  const [directoryPath, setDirectoryPath] = useState<string | null>(null)
+  useEffect(() => {
+    let cancelled = false
+    setDirectoryPath(null)
+    tryApi<{ directory_path: string }>(`/api/files/${file.id}`).then((data) => {
+      if (!cancelled && data) {
+        setDirectoryPath(data.directory_path)
+      }
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [file.id])
+
   useEffect(() => {
     let cancelled = false
     setMediaInfo(null)
@@ -629,6 +646,14 @@ export function FileInfoPanel({
               <p className="file-info-panel__media-warning">{t('library.mediaInfoProbeFailed')}</p>
             )}
             {refreshError && !mediaInfoLoading && <p className="file-info-panel__media-warning">{refreshError}</p>}
+            {directoryPath !== null && (
+              <dl className="file-info-panel__location">
+                <div className="file-info-panel__media-field">
+                  <dt>{t('library.mediaInfoLocation')}</dt>
+                  <dd title={directoryPath}>/{directoryPath}</dd>
+                </div>
+              </dl>
+            )}
             <dl className={`file-info-panel__media-grid ${mediaInfoLoading ? 'file-info-panel__media-grid--loading' : ''}`}>
               {mediaFields.map((field) => (
                 <div key={field.label} className="file-info-panel__media-field">
