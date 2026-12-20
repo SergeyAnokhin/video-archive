@@ -30,15 +30,19 @@ export interface ApiInit {
   method?: string
   /** JSON-serialized into the request body with `Content-Type: application/json`. */
   body?: unknown
+  /** Sent as-is (file upload) instead of `body`'s JSON; the Blob's own type is the Content-Type. */
+  rawBody?: Blob
   /** Client-side ceiling on the whole request (aborts via AbortController). */
   timeoutMs?: number
   signal?: AbortSignal
 }
 
 function toRequestInit(init: ApiInit): RequestInit {
-  const { method, body, signal } = init
+  const { method, body, rawBody, signal } = init
   const requestInit: RequestInit = { method, signal }
-  if (body !== undefined) {
+  if (rawBody !== undefined) {
+    requestInit.body = rawBody
+  } else if (body !== undefined) {
     requestInit.headers = { 'Content-Type': 'application/json' }
     requestInit.body = JSON.stringify(body)
   }

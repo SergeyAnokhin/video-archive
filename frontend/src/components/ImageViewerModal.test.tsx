@@ -52,6 +52,11 @@ describe('ImageViewerModal keyboard', () => {
     expect(p.onClose).toHaveBeenCalledTimes(1)
   })
 
+  it('Esc that closes the viewer is marked handled, so the library does not also go up a folder', () => {
+    setup()
+    expect(fireEvent.keyDown(document, { code: 'Escape', key: 'Escape' })).toBe(false)
+  })
+
   it('Del deletes at once, without asking (the file goes to the trash)', () => {
     const p = setup()
     const confirm = vi.spyOn(window, 'confirm')

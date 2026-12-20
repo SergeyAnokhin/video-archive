@@ -50,6 +50,10 @@ export function ImageViewerModal({
         if (openTagPicker !== null) {
           setOpenTagPicker(null)
         } else if (!hasEscapeHandlers()) {
+          // preventDefault: this listener runs first, and by the time the
+          // library's own Esc handler (folder up) sees the same keypress the
+          // viewer is already unmounted. LibraryView ignores a handled key.
+          event.preventDefault()
           onClose()
         }
         return

@@ -118,6 +118,9 @@ export function PlaybackModal({
         if (openTagPicker !== null) {
           setOpenTagPicker(null)
         } else if (!hasEscapeHandlers()) {
+          // preventDefault: see ImageViewerModal.tsx -- keeps the library's
+          // Esc (folder up) from also firing once the player has unmounted.
+          event.preventDefault()
           onClose()
         }
         return

@@ -1,5 +1,5 @@
-import { Database, Eraser, FolderTree, RefreshCw, RotateCcw, Save, ScanLine, Trash2 } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { Database, Download, Eraser, FolderTree, RefreshCw, RotateCcw, Save, ScanLine, Trash2, Upload } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useJobs } from '../context/JobsContext'
 import { api, tryApi } from '../api/client'
@@ -19,6 +19,8 @@ export function BackupMaintenanceSection() {
   const [settings, setSettings] = useState<BackupSettings | null>(null)
   const [includeSecrets, setIncludeSecrets] = useState(false)
   const [creating, setCreating] = useState(false)
+  const [uploading, setUploading] = useState(false)
+  const uploadInputRef = useRef<HTMLInputElement>(null)
   const [busyId, setBusyId] = useState<string | null>(null)
   const [pendingJobId, setPendingJobId] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -108,6 +110,22 @@ export function BackupMaintenanceSection() {
     }
   }
 
+  async function handleUpload(file: File) {
+    setUploading(true)
+    setError(null)
+    try {
+      await api('/api/backups/upload', {
+        method: 'POST',
+        rawBody: new Blob([file], { type: 'application/zip' }),
+      })
+      await loadBackups()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setUploading(false)
+    }
+  }
+
   async function handleDelete(backupId: string) {
     setBusyId(backupId)
     try {
@@ -181,6 +199,15 @@ export function BackupMaintenanceSection() {
             >
               <RotateCcw size={14} />
             </button>
+            <a
+              className="settings-modal__option settings-modal__option--icon"
+              href={`/api/backups/${encodeURIComponent(entry.id)}/download`}
+              download={entry.filename}
+              aria-label={t('backupMaintenance.download')}
+              title={t('backupMaintenance.download')}
+            >
+              <Download size={14} />
+            </a>
             <button
               type="button"
               className="settings-modal__option settings-modal__option--icon"
@@ -228,6 +255,26 @@ export function BackupMaintenanceSection() {
         >
           <Save size={14} /> {t('backupMaintenance.createBackup')}
         </button>
+        <button
+          type="button"
+          className="settings-modal__option"
+          onClick={() => uploadInputRef.current?.click()}
+          disabled={uploading}
+          title={t('backupMaintenance.uploadHint')}
+        >
+          <Upload size={14} /> {t('backupMaintenance.upload')}
+        </button>
+        <input
+          ref={uploadInputRef}
+          type="file"
+          accept=".zip,application/zip"
+          style={{ display: 'none' }}
+          onChange={(event) => {
+            const file = event.target.files?.[0]
+            event.target.value = ''
+            if (file) void handleUpload(file)
+          }}
+        />
         <button
           type="button"
           className="settings-modal__option settings-modal__option--icon"

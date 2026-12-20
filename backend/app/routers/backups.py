@@ -9,7 +9,9 @@ stay synchronous, same as conversion-profile CRUD.
 
 from __future__ import annotations
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
+from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import Response
 from pydantic import BaseModel
 
 from app import backup
@@ -79,6 +81,62 @@ def restore_backup(body: RestoreBackupRequest):
         scope_ref=body.backup_id,
         parameters={"backup_id": body.backup_id, "include_machine_settings": body.include_machine_settings},
     )
+
+
+@router.get("/backups/{backup_id}/download")
+def download_backup(backup_id: str):
+    engine = get_engine()
+    with engine.connect() as conn:
+        source = get_active_source_or_404(conn)
+    access = get_source_access(source)
+    data = backup.read_backup_bytes(access, backup_id)
+    if data is None:
+        raise _backup_not_found_error(backup_id)
+    return Response(
+        content=data,
+        media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="{backup_id}.zip"'},
+    )
+
+
+# Backups hold library metadata and settings only (no media), so they stay far
+# below this; the cap just stops an accidental huge upload from filling memory.
+MAX_UPLOAD_BYTES = 256 * 1024 * 1024
+
+
+@router.post("/backups/upload")
+async def upload_backup(request: Request):
+    """Add a backup zip from the user's own disk. The raw zip is the request
+    body (no multipart form, so no extra dependency)."""
+    engine = get_engine()
+    with engine.connect() as conn:
+        source = get_active_source_or_404(conn)
+    access = get_source_access(source)
+
+    declared = request.headers.get("content-length")
+    if declared and declared.isdigit() and int(declared) > MAX_UPLOAD_BYTES:
+        raise HTTPException(
+            status_code=413,
+            detail={"error": {"code": "backup_too_large", "message": "Backup file is too large."}},
+        )
+    data = await request.body()
+    if len(data) > MAX_UPLOAD_BYTES:
+        raise HTTPException(
+            status_code=413,
+            detail={"error": {"code": "backup_too_large", "message": "Backup file is too large."}},
+        )
+    try:
+        return await run_in_threadpool(backup.import_backup, access, data)
+    except backup.BackupImportError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail={"error": {"code": "backup_invalid", "message": str(exc)}},
+        ) from exc
+    except backup.BackupExistsError as exc:
+        raise HTTPException(
+            status_code=409,
+            detail={"error": {"code": "backup_exists", "message": "This backup is already in the list."}},
+        ) from exc
 
 
 @router.delete("/backups/{backup_id}")

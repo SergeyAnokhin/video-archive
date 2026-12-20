@@ -124,6 +124,69 @@ def test_backup_create_list_restore_delete_over_http(tmp_path, monkeypatch):
         assert r.status_code == 404
 
 
+def test_backup_download_and_upload_round_trip(tmp_path, monkeypatch):
+    monkeypatch.setattr(db_module, "DATABASE_PATH", tmp_path / "test.db")
+    monkeypatch.setattr(db_module, "_engine", None)
+
+    with TestClient(app) as client:
+        engine = db_module.get_engine()
+        _insert_source_and_file(engine, tmp_path / "source")
+
+        job = client.post("/api/backups", json={}).json()
+        assert _wait_for_job(client, job["id"])["status"] == "completed"
+        backup_id = client.get("/api/backups").json()["backups"][0]["id"]
+
+        r = client.get(f"/api/backups/{backup_id}/download")
+        assert r.status_code == 200
+        assert r.headers["content-type"] == "application/zip"
+        assert f'filename="{backup_id}.zip"' in r.headers["content-disposition"]
+        zip_bytes = r.content
+        assert zip_bytes[:2] == b"PK"
+
+        # Unknown id and path-traversal-looking ids are plain 404s.
+        assert client.get("/api/backups/nope/download").status_code == 404
+        assert client.get("/api/backups/..%2F..%2Ftest.db/download").status_code == 404
+
+        # Uploading what is already in the list is refused ...
+        r = client.post("/api/backups/upload", content=zip_bytes)
+        assert r.status_code == 409
+        assert r.json()["detail"]["error"]["code"] == "backup_exists"
+
+        # ... but after deleting it, the downloaded file restores the entry.
+        assert client.delete(f"/api/backups/{backup_id}").status_code == 200
+        r = client.post("/api/backups/upload", content=zip_bytes)
+        assert r.status_code == 200
+        assert r.json()["id"] == backup_id
+        listed = client.get("/api/backups").json()["backups"]
+        assert [b["id"] for b in listed] == [backup_id]
+
+        # The uploaded copy is a working backup.
+        r = client.post("/api/backups/restore", json={"backup_id": backup_id})
+        assert _wait_for_job(client, r.json()["id"])["status"] == "completed"
+
+
+def test_backup_upload_rejects_non_backups(tmp_path, monkeypatch):
+    monkeypatch.setattr(db_module, "DATABASE_PATH", tmp_path / "test.db")
+    monkeypatch.setattr(db_module, "_engine", None)
+
+    with TestClient(app) as client:
+        _insert_source_and_file(db_module.get_engine(), tmp_path / "source")
+
+        r = client.post("/api/backups/upload", content=b"definitely not a zip")
+        assert r.status_code == 400
+        assert r.json()["detail"]["error"]["code"] == "backup_invalid"
+
+        import io
+        import zipfile
+
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w") as zf:
+            zf.writestr("something.txt", "x")
+        r = client.post("/api/backups/upload", content=buffer.getvalue())
+        assert r.status_code == 400
+        assert client.get("/api/backups").json()["backups"] == []
+
+
 def test_backup_settings_get_put(tmp_path, monkeypatch):
     monkeypatch.setattr(db_module, "DATABASE_PATH", tmp_path / "test.db")
     monkeypatch.setattr(db_module, "_engine", None)

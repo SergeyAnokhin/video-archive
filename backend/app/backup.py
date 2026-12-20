@@ -28,7 +28,9 @@ restore never deletes a global entity the backup simply didn't know about).
 
 from __future__ import annotations
 
+import io
 import json
+import re
 import uuid
 import zipfile
 from datetime import datetime, timezone
@@ -246,6 +248,70 @@ def delete_backup(access, backup_id: str) -> bool:
         return False
     access.remote_remove(rel_path)
     return True
+
+
+# --- download / upload ------------------------------------------------------
+
+_SAFE_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
+
+
+class BackupImportError(Exception):
+    """Raised when an uploaded file is not a usable backup package."""
+
+
+class BackupExistsError(Exception):
+    """Raised when an uploaded package is already among the source's backups."""
+
+
+def read_backup_bytes(access, backup_id: str) -> bytes | None:
+    """Raw zip of a backup (for saving it to the user's own disk), or `None`
+    when there is no such backup. An id that is not a bare filename stem is
+    treated as not found, so it can never reach outside the backups folder."""
+    if not _SAFE_ID.fullmatch(backup_id):
+        return None
+    rel_path = f"{BACKUP_DIR}/{backup_id}.zip"
+    if not access.exists(rel_path):
+        return None
+    with access.local_copy(rel_path) as local_zip:
+        return local_zip.read_bytes()
+
+
+def import_backup(access, data: bytes) -> dict:
+    """Store an uploaded backup zip among the source's backups, so it shows in
+    the list and can be restored like one made here. Retention is not applied:
+    an old package uploaded on purpose must not be pruned at once as "oldest";
+    the next regular backup trims the list as usual."""
+    try:
+        with zipfile.ZipFile(io.BytesIO(data), "r") as zf:
+            names = zf.namelist()
+            if MANIFEST_NAME not in names or DATA_NAME not in names:
+                raise BackupImportError("Not a backup package: manifest or data is missing.")
+            manifest = json.loads(zf.read(MANIFEST_NAME))
+            json.loads(zf.read(DATA_NAME))
+    except (zipfile.BadZipFile, json.JSONDecodeError, UnicodeDecodeError) as exc:
+        raise BackupImportError(f"Not a backup package: {exc}") from exc
+
+    backup_id = manifest.get("backup_id") if isinstance(manifest, dict) else None
+    created_at = manifest.get("created_at") if isinstance(manifest, dict) else None
+    if not isinstance(backup_id, str) or not _SAFE_ID.fullmatch(backup_id) or not isinstance(created_at, str):
+        raise BackupImportError("Not a backup package: manifest is incomplete.")
+    try:
+        stamp = _format_timestamp(datetime.fromisoformat(created_at))
+    except ValueError as exc:
+        raise BackupImportError("Not a backup package: bad creation time.") from exc
+
+    # Same naming as `create_backup`, so a downloaded-then-uploaded package
+    # lands under its original name.
+    filename = f"{stamp}_{backup_id[:8]}.zip"
+    rel_path = f"{BACKUP_DIR}/{filename}"
+    if access.exists(rel_path) or any(b["backup_id"] == backup_id for b in list_backups(access)):
+        raise BackupExistsError(backup_id)
+
+    with access.stage_output_dir(BACKUP_DIR) as stage_dir:
+        local_zip = stage_dir / filename
+        local_zip.write_bytes(data)
+        access.commit_new_file(local_zip, rel_path)
+    return {"id": filename[: -len(".zip")], "filename": filename, **manifest}
 
 
 # --- restore ------------------------------------------------------------
