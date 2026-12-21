@@ -437,3 +437,129 @@ def test_worker_timing_comes_from_performance_settings(engine):
     assert remote_encode._timing(engine) == (5.0, 60.0)
     performance_settings.update_settings(engine, {"worker_poll_seconds": 30, "worker_lost_after_seconds": 120})
     assert remote_encode._timing(engine) == (30.0, 120.0)
+
+
+# --- embed_metadata through a worker ----------------------------------------------
+
+
+def _unmarked_converted_file(engine, source, rel="clips/old.mp4") -> object:
+    """A video the database calls converted although its own metadata says nothing."""
+    make_video(source["root"] / rel, size="320x240", duration=1.0)
+    scan_source(engine, source["id"], source["root"])
+    row = _file(engine, rel)
+    with engine.begin() as conn:
+        conn.execute(
+            text("UPDATE files SET converted_at = '2026-01-01T00:00:00+00:00' WHERE id = :id"), {"id": row.id}
+        )
+    return _file(engine, rel)
+
+
+def _run_embed(engine, **extra) -> dict:
+    from app.jobs import embed_metadata
+
+    job = service.create_job(engine, "embed_metadata", "source", None, {"path": "", **extra})
+    service.start_job(engine, job["id"])
+    status, message = embed_metadata.run_embed_metadata_job(engine, job)
+    service.finish_job(engine, job["id"], status, message)
+    return service.get_job(engine, job["id"])
+
+
+@needs_ffmpeg
+def test_embed_metadata_runs_on_the_worker_without_downloading(engine, source, monkeypatch):
+    from app import conversion_marker, tags
+    from app.sources import SourceAccess
+
+    row = _unmarked_converted_file(engine, source)
+    tags.assign_file_tag(engine, row.id, tags.get_or_create_tag(engine, "Beach")["id"])
+    _install_worker(monkeypatch, source["root"])
+    remote_workers.create_worker(engine, name="laptop", url=URL, token=TOKEN)
+
+    downloads = []
+    real_local_copy = SourceAccess.local_copy
+
+    def spy(self, rel_path, **kwargs):
+        if kwargs.get("on_copy_progress") is not None:  # the backend's own download, not an in-place probe
+            downloads.append(rel_path)
+        return real_local_copy(self, rel_path, **kwargs)
+
+    monkeypatch.setattr(SourceAccess, "local_copy", spy)
+
+    job = _run_embed(engine)
+
+    assert job["status"] == "completed", job
+    assert downloads == []
+    path = source["root"] / "clips" / "old.mp4"
+    info = conversion.probe_media(path)
+    assert conversion_marker.read_marker(info)["stamped"] == "1"
+    assert [t["name"] for t in conversion_marker.read_embedded_tags(info)] == ["Beach"]
+    assert not list((source["root"] / "clips").glob(".old.convert-*"))
+    assert _file(engine, "clips/old.mp4").size_bytes == path.stat().st_size
+    log = _messages(engine, job["id"])
+    assert "Marking on remote worker 'laptop'" in log and "[laptop]" in log
+
+
+@needs_ffmpeg
+def test_embed_metadata_execution_local_never_uses_the_worker(engine, source, monkeypatch):
+    from app import conversion_marker
+
+    _unmarked_converted_file(engine, source)
+    _install_worker(monkeypatch, source["root"])
+    remote_workers.create_worker(engine, name="laptop", url=URL, token=TOKEN)
+
+    job = _run_embed(engine, execution="local")
+
+    assert job["status"] == "completed", job
+    assert "remote worker" not in _messages(engine, job["id"]).lower().replace("remote workers:", "")
+    assert conversion_marker.read_marker(conversion.probe_media(source["root"] / "clips" / "old.mp4")) is not None
+
+
+@needs_ffmpeg
+def test_embed_metadata_execution_remote_fails_when_no_worker_is_usable(engine, source):
+    _unmarked_converted_file(engine, source)
+
+    job = _run_embed(engine, execution="remote")
+
+    item = service.get_job_items(engine, job["id"])[0]
+    assert item["status"] == "failed" and "remote worker only" in item["message"]
+
+
+@needs_ffmpeg
+def test_embed_metadata_falls_back_locally_when_the_worker_predates_remux(engine, source, monkeypatch):
+    from app import conversion_marker
+    from app.remote_worker import server
+
+    _unmarked_converted_file(engine, source)
+    monkeypatch.setattr(server, "TASK_KINDS", ("encode",))  # an old worker: only knows encodes
+    _install_worker(monkeypatch, source["root"])
+    remote_workers.create_worker(engine, name="laptop", url=URL, token=TOKEN)
+
+    job = _run_embed(engine)
+
+    assert job["status"] == "completed", job
+    assert "does not support 'remux' tasks" in _messages(engine, job["id"])
+    assert conversion_marker.read_marker(conversion.probe_media(source["root"] / "clips" / "old.mp4")) is not None
+    # Not treated as offline: it still serves encodes.
+    assert remote_workers.acquire(engine, source["id"])[0] is not None
+
+
+@needs_ffmpeg
+def test_worker_remux_task_refuses_an_unrelated_source_size(engine, source, monkeypatch):
+    _unmarked_converted_file(engine, source)
+    client = _install_worker(monkeypatch, source["root"])
+
+    response = client.post(
+        "/v1/tasks",
+        headers={"Authorization": f"Bearer {TOKEN}"},
+        json={
+            "kind": "remux", "source_rel": "clips/old.mp4", "source_size": 1,
+            "output_rel": "clips/.old.convert-abcd1234.mp4",
+            "remux": {"marker_text": "v=1"},
+        },
+    )
+    task_id = response.json()["task_id"]
+    for _ in range(50):
+        snap = client.get(f"/v1/tasks/{task_id}", headers={"Authorization": f"Bearer {TOKEN}"}, params={"wait": 1}).json()
+        if snap["state"] != "running" and snap["state"] != "queued":
+            break
+
+    assert snap["state"] == "failed" and snap["error_code"] == "source_mismatch"

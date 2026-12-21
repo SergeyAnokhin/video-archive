@@ -8,7 +8,7 @@ Bearer <token>` header must match. Endpoints:
 | --- | --- |
 | `GET  /v1/info` | identity, root/ffmpeg/hardware status, load |
 | `POST /v1/verify` | does `rel_path` exist under the root with this size? (mapping check) |
-| `POST /v1/tasks` | start an encode of `source_rel` into a hidden temp file |
+| `POST /v1/tasks` | start an encode (`kind="encode"`) or a metadata remux (`kind="remux"`) of `source_rel` into a hidden temp file |
 | `GET  /v1/tasks/{id}?since=N&wait=S` | state, percent, new log lines, result; `wait` holds the answer until the task ends or S seconds pass |
 | `POST /v1/tasks/{id}/cancel` | stop it |
 | `POST /v1/tasks/{id}/commit` | atomically rename the finished temp onto `target_rel` |
@@ -39,6 +39,8 @@ from app.remote_worker.tasks import TaskManager, TaskNotFound, TaskStateError
 
 logger = logging.getLogger("video_archive.worker")
 
+TASK_KINDS = ("encode", "remux")
+
 
 @dataclass
 class WorkerConfig:
@@ -64,6 +66,11 @@ class EncodeParams(BaseModel):
     preset: str | None = "medium"
 
 
+class RemuxContext(BaseModel):
+    marker_text: str
+    tags_value: str | None = None
+
+
 class MarkerContext(BaseModel):
     profile_name: str
     tags_value: str | None = None
@@ -74,7 +81,8 @@ class TaskRequest(BaseModel):
     source_rel: str
     source_size: int | None = None
     output_rel: str
-    params: EncodeParams
+    params: EncodeParams | None = None  # required for kind "encode"
+    remux: RemuxContext | None = None  # required for kind "remux"
     clip: tuple[float, float] | None = None
     min_size_reduction_percent: float | None = None
     marker: MarkerContext | None = None
@@ -155,6 +163,7 @@ def create_app(config: WorkerConfig) -> FastAPI:
             "hardware_accel": {"qsv": encode.qsv, "vaapi": encode.vaapi} if encode else None,
             "hardware_decode": {"qsv": decode.qsv, "vaapi": decode.vaapi} if decode else None,
             "max_tasks": config.max_tasks,
+            "task_kinds": list(TASK_KINDS),
             **manager.counts(),
         }
 
@@ -176,8 +185,12 @@ def create_app(config: WorkerConfig) -> FastAPI:
 
     @app.post("/v1/tasks")
     def create_task(body: TaskRequest):
-        if body.kind != "encode":
+        if body.kind not in TASK_KINDS:
             return _error(400, "unsupported_kind", f"Unknown task kind '{body.kind}'.")
+        if body.kind == "encode" and body.params is None:
+            return _error(400, "bad_request", "An encode task needs 'params'.")
+        if body.kind == "remux" and body.remux is None:
+            return _error(400, "bad_request", "A remux task needs 'remux'.")
         if not config.root.is_dir():
             return _error(409, "root_unavailable", f"The worker's root folder is not reachable: {config.root}")
         if conversion.ffmpeg_path() is None or conversion.ffprobe_path() is None:
@@ -192,7 +205,9 @@ def create_app(config: WorkerConfig) -> FastAPI:
             EncodeJob(
                 source=source,
                 output=output,
-                params=body.params.model_dump(),
+                params=body.params.model_dump() if body.params else {},
+                kind=body.kind,
+                remux=body.remux.model_dump() if body.remux else None,
                 expected_source_size=body.source_size,
                 clip=body.clip,
                 min_size_reduction_percent=body.min_size_reduction_percent,

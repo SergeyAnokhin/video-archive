@@ -17,7 +17,7 @@ Scope: the whole source or one directory subtree (`params.path`).
 from __future__ import annotations
 
 import time
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from sqlalchemy import text
 
@@ -28,8 +28,10 @@ from app import (
     conversion_settings,
     media_probe,
     performance_settings,
+    remote_workers,
+    remux,
 )
-from app.jobs import service
+from app.jobs import convert_remote, remote_encode, service
 from app.jobs.convert import (
     ConversionError,
     ConversionSkipped,
@@ -40,15 +42,8 @@ from app.jobs.convert import (
     _temp_output_path,
 )
 from app.jobs.copy_progress import format_size, make_copy_progress_reporter
-from app.media import is_test_artifact
+from app.media import is_test_artifact, sibling_relative_path
 from app.sources import SourceAccess, get_source_access
-
-# A remux shifts a few container bytes around, nothing more. Anything outside
-# this window means ffmpeg dropped or duplicated a stream: keep the original.
-_MIN_SIZE_RATIO = 0.9
-_MAX_SIZE_RATIO = 1.1
-_DURATION_TOLERANCE_SECONDS = 1.0
-
 
 def _marker_params(profile: dict | None, info: dict) -> dict:
     """Parameters to record for a file converted before markers existed. The
@@ -61,8 +56,120 @@ def _marker_params(profile: dict | None, info: dict) -> dict:
     return {"video_codec": actual_codec}
 
 
+def _marker_texts(engine, row, source_info: dict) -> tuple[str, str | None]:
+    """`(marker, tags value)` to write into `row`'s file."""
+    profile = (
+        conversion_profiles.get_profile(engine, row.last_conversion_profile_id)
+        if row.last_conversion_profile_id
+        else None
+    )
+    marker_text = conversion_marker.build_marker(
+        profile["name"] if profile else None, _marker_params(profile, source_info), stamped=True
+    )
+    return marker_text, conversion_marker.collect_tags_value(engine, row.id)
+
+
+def _record_rewritten(engine, access: SourceAccess, row, bit_rate: int | None) -> None:
+    """The file was swapped on the source: store its new size/mtime."""
+    stat = access.stat_rel(row.relative_path)
+    now = _now()
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                """
+                UPDATE files
+                SET size_bytes = :size, modified_at = :modified_at, media_probed_at = :now,
+                    bit_rate = COALESCE(:bit_rate, bit_rate), last_scanned_at = :now, updated_at = :now
+                WHERE id = :id
+                """
+            ),
+            {"id": row.id, "size": stat.size, "modified_at": stat.modified_at, "now": now, "bit_rate": bit_rate},
+        )
+
+
+def _embed_on_worker(
+    engine, job_id: str, item_id: str, access: SourceAccess, row, header_info: dict, execution: str,
+    adopt_marked,
+) -> str | None:
+    """The remux done by a remote worker, which reads and writes the shared
+    storage itself -- no download here, no upload. `None` = do it locally
+    (no usable worker, or it could not); the source is untouched then."""
+    if execution == "local":
+        return None
+    lease, problems = remote_workers.acquire(engine, row.source_id)
+    if lease is None:
+        if execution == "remote":
+            raise ConversionError(
+                "This job is set to run on a remote worker only, but none is usable"
+                + (f" ({'; '.join(problems)})." if problems else " (none is enabled).")
+            )
+        if problems:
+            service.log_event(
+                engine, job_id, row.id, "warning", "job_item_progress",
+                f"⚠️ Remote worker not used ({'; '.join(problems)}); doing it on this backend.",
+            )
+        return None
+
+    worker = lease.worker
+    rel = row.relative_path
+    temp_rel = sibling_relative_path(rel, convert_remote.temp_name(PurePosixPath(rel).stem, row.extension))
+
+    def log(level: str, message: str) -> None:
+        service.log_event(engine, job_id, row.id, level, "job_item_progress", message)
+
+    try:
+        log("info", f"🖥️ Marking on remote worker '{worker['name']}' ({worker['url']})")
+        marker_text, tags_value = _marker_texts(engine, row, header_info)
+        try:
+            outcome = remote_encode.run_remote_remux(
+                engine, lease, job_id, row.id, item_id,
+                source_rel=rel, source_size=access.stat_rel(rel).size, output_rel=temp_rel,
+                marker_text=marker_text, tags_value=tags_value,
+                timeout_seconds=conversion_settings.get_settings(engine)["ffmpeg_timeout_seconds"],
+                source_id=row.source_id,
+            )
+        except remote_encode.RemoteUnavailable as exc:
+            if execution == "remote":
+                raise ConversionError(
+                    f"Remote worker '{worker['name']}' unavailable ({exc}); this job is set to run on a worker only."
+                ) from exc
+            log("warning", f"⚠️ Remote worker '{worker['name']}' unavailable ({exc}); doing it on this backend instead.")
+            return None
+        except remote_encode.RemoteAlreadyConverted as exc:
+            adopt_marked(exc.source_probe)  # adopts the marker and raises ConversionSkipped
+            raise ConversionSkipped(str(exc)) from exc
+        except remote_encode.RemoteEncodeSkipped as exc:
+            raise ConversionSkipped(str(exc)) from exc
+        except remote_encode.RemoteEncodeFailed as exc:
+            raise ConversionError(str(exc)) from exc
+
+        if not convert_remote.wait_until_visible(access, temp_rel, outcome.result["output_size"]):
+            outcome.discard()
+            remote_workers.mark_source_unusable(worker["id"], row.source_id)
+            raise ConversionError(
+                f"The worker '{worker['name']}' finished, but its output is not visible in this source "
+                "(its root is probably a different folder). The original was not touched."
+            )
+        try:
+            outcome.commit(rel)
+        except remote_encode.RemoteEncodeFailed as exc:
+            outcome.discard()
+            raise ConversionError(str(exc)) from exc
+        log(
+            "info",
+            f"Replaced file ({format_size(outcome.result['source_size'])} -> "
+            f"{format_size(outcome.result['output_size'])})",
+        )
+    finally:
+        lease.release()
+
+    _record_rewritten(engine, access, row, (outcome.result.get("output_probe") or {}).get("bit_rate"))
+    return "Marker written (remote worker)."
+
+
 def _embed_one_file(
-    engine, job_id: str, item_id: str, access: SourceAccess, row, direct_write_enabled: bool
+    engine, job_id: str, item_id: str, access: SourceAccess, row, direct_write_enabled: bool,
+    execution: str = "auto",
 ) -> str:
     """Returns a short outcome message; raises `ConversionSkipped` when the
     file needs no rewrite and `ConversionError` when it cannot be done."""
@@ -85,9 +192,17 @@ def _embed_one_file(
 
     # Container header first: a file that is already marked is recognised
     # without downloading it (only an unmarked file has to travel).
-    adopt_marked(
-        media_probe.probe_header_only(access, row.relative_path, row.extension, access.stat_rel(row.relative_path).size)
+    header_info = media_probe.probe_header_only(
+        access, row.relative_path, row.extension, access.stat_rel(row.relative_path).size
     )
+    adopt_marked(header_info)
+
+    # An unmarked file: a remote worker (Settings -> Performance) rewrites it in
+    # place on the shared storage when one is online; otherwise it is done here.
+    if header_info is not None and header_info.get("has_video_stream"):
+        remote_message = _embed_on_worker(engine, job_id, item_id, access, row, header_info, execution, adopt_marked)
+        if remote_message is not None:
+            return remote_message
 
     on_copy_progress = make_copy_progress_reporter(progress)
     with access.local_copy(row.relative_path, on_copy_progress=on_copy_progress) as source_path:
@@ -98,26 +213,14 @@ def _embed_one_file(
         # Safety net for a header the quick probe could not read.
         adopt_marked(source_info)
 
-        profile = (
-            conversion_profiles.get_profile(engine, row.last_conversion_profile_id)
-            if row.last_conversion_profile_id
-            else None
-        )
-        marker_text = conversion_marker.build_marker(
-            profile["name"] if profile else None, _marker_params(profile, source_info), stamped=True
-        )
-        tags_value = conversion_marker.collect_tags_value(engine, row.id)
+        marker_text, tags_value = _marker_texts(engine, row, source_info)
         source_size = Path(source_path).stat().st_size
 
         with _resolve_output_directory(access, source_path, direct_write_enabled) as (directory, allow_direct):
             temp_path = _temp_output_path(directory, Path(row.file_name).stem, row.extension)
-            args = [
-                conversion.ffmpeg_path() or "ffmpeg", "-y", "-i", str(source_path),
-                "-map", "0:v", "-map", "0:a?", "-c", "copy",
-                *conversion_marker.metadata_args(marker_text, tags_value),
-                *conversion.container_flags(temp_path, True),
-                str(temp_path),
-            ]
+            args = remux.build_command(
+                source_path, temp_path, conversion_marker.metadata_args(marker_text, tags_value)
+            )
             progress(f"ffmpeg command: {_format_command_for_log(args)}")
             t0 = time.monotonic()
             timeout = conversion_settings.get_settings(engine)["ffmpeg_timeout_seconds"]
@@ -131,59 +234,29 @@ def _embed_one_file(
             progress(f"Remuxed in {time.monotonic() - t0:.2f}s")
 
             output_info = conversion.probe_media(temp_path)
-            problem = _check_output(source_info, source_size, output_info, temp_path)
+            output_size = temp_path.stat().st_size if temp_path.is_file() else 0
+            problem = remux.check_output(source_info, source_size, output_info, output_size, format_size)
             if problem:
                 temp_path.unlink(missing_ok=True)
                 raise ConversionError(f"Validation failed: {problem}")
 
-            output_size = temp_path.stat().st_size
             access.commit_new_file(temp_path, row.relative_path, allow_direct=allow_direct)
             progress(f"Replaced file ({format_size(source_size)} -> {format_size(output_size)})")
 
-    stat = access.stat_rel(row.relative_path)
-    now = _now()
-    with engine.begin() as conn:
-        conn.execute(
-            text(
-                """
-                UPDATE files
-                SET size_bytes = :size, modified_at = :modified_at, media_probed_at = :now,
-                    bit_rate = COALESCE(:bit_rate, bit_rate), last_scanned_at = :now, updated_at = :now
-                WHERE id = :id
-                """
-            ),
-            {
-                "id": row.id, "size": stat.size, "modified_at": stat.modified_at, "now": now,
-                "bit_rate": (output_info or {}).get("bit_rate"),
-            },
-        )
+    _record_rewritten(engine, access, row, (output_info or {}).get("bit_rate"))
     return "Marker written."
 
 
-def _check_output(source_info: dict, source_size: int, output_info: dict | None, temp_path: Path) -> str | None:
-    if output_info is None or not output_info.get("has_video_stream"):
-        return "output is not a valid video"
-    if output_info.get("video_codec_name") != source_info.get("video_codec_name"):
-        return "video codec changed"
-    source_duration, output_duration = source_info.get("duration"), output_info.get("duration")
-    if source_duration and output_duration and abs(source_duration - output_duration) > _DURATION_TOLERANCE_SECONDS:
-        return f"duration changed ({source_duration:.1f}s -> {output_duration:.1f}s)"
-    output_size = temp_path.stat().st_size
-    if source_size and not (_MIN_SIZE_RATIO <= output_size / source_size <= _MAX_SIZE_RATIO):
-        return f"size changed too much ({format_size(source_size)} -> {format_size(output_size)})"
-    if conversion_marker.read_marker(output_info) is None:
-        return "marker is missing from the output"
-    return None
-
-
-def _process_file(engine, job_id: str, access: SourceAccess, row, direct_write_enabled: bool) -> str:
+def _process_file(
+    engine, job_id: str, access: SourceAccess, row, direct_write_enabled: bool, execution: str = "auto"
+) -> str:
     item_id = service.create_job_item(
         engine, job_id, file_id=row.id, item_key=row.relative_path, step_name="embed_metadata_file"
     )
     service.start_job_item(engine, item_id)
     service.log_event(engine, job_id, row.id, "info", "job_item_started", f"Embedding metadata: {row.relative_path}")
     try:
-        message = _embed_one_file(engine, job_id, item_id, access, row, direct_write_enabled)
+        message = _embed_one_file(engine, job_id, item_id, access, row, direct_write_enabled, execution)
         service.complete_job_item(engine, item_id, output_ref=row.relative_path, message=message)
         service.log_event(engine, job_id, row.id, "info", "job_item_completed", f"Marked {row.relative_path}")
         return "completed"
@@ -200,6 +273,7 @@ def _process_file(engine, job_id: str, access: SourceAccess, row, direct_write_e
 def run_embed_metadata_job(engine, job: dict) -> tuple[str, str]:
     params = job["parameters"] or {}
     relative_path = params.get("path", "") or ""
+    execution = params.get("execution", "auto")
     worker_count = max(1, performance_settings.get_settings(engine)["convert_workers"])
     direct_write_enabled = conversion_settings.get_settings(engine)["direct_write_enabled"]
 
@@ -223,6 +297,9 @@ def run_embed_metadata_job(engine, job: dict) -> tuple[str, str]:
         f"Parameters: directory='{relative_path or '(whole source)'}', workers={worker_count}, "
         f"direct_write={'on' if direct_write_enabled else 'off'}, {len(candidates)} converted file(s)",
     )
+    remote_summary = remote_workers.describe_for_log(engine)
+    if remote_summary:
+        service.log_event(engine, job["id"], None, "info", "job_parameters", f"🖥️ Remote workers: {remote_summary}")
     total = len(candidates)
     service.set_job_total_items(engine, job["id"], total)
     access = get_source_access(source_row)
@@ -232,7 +309,7 @@ def run_embed_metadata_job(engine, job: dict) -> tuple[str, str]:
         job["id"],
         worker_count,
         lambda: next(iterator, None),
-        lambda row: _process_file(engine, job["id"], access, row, direct_write_enabled),
+        lambda row: _process_file(engine, job["id"], access, row, direct_write_enabled, execution),
     )
 
     done = results.count("completed")

@@ -85,6 +85,12 @@ class RemoteOutcome:
             pass  # the worker deletes an uncommitted output on its own later
 
 
+def _idle_timeout_seconds(engine) -> int:
+    """The worker stops a task nobody asks about; longer than we would wait."""
+    poll_interval, lost_after = _timing(engine)
+    return int(lost_after + 2 * poll_interval + 30)
+
+
 def run_remote_encode(
     engine, lease: remote_workers.Lease, job_id: str, file_id: str, item_id: str, *,
     source_rel: str, source_size: int | None, output_rel: str, params: dict,
@@ -92,14 +98,6 @@ def run_remote_encode(
     marker_context: dict | None = None, timeout_seconds: int = 3600, source_id: str | None = None,
     skip_if_marked: bool = False,
 ) -> RemoteOutcome:
-    worker = lease.worker
-    client = lease.client
-    prefix = f"🖥️ [{worker['name']}] "
-
-    def log(level: str, message: str) -> None:
-        service.log_event(engine, job_id, file_id, level, "job_item_progress", prefix + message)
-
-    poll_interval, lost_after = _timing(engine)
     payload = {
         "kind": "encode",
         "source_rel": source_rel,
@@ -117,12 +115,51 @@ def run_remote_encode(
         "marker": marker_context,
         "timeout_seconds": timeout_seconds,
         "skip_if_marked": skip_if_marked,
-        # The worker stops an encode nobody asks about; longer than we would wait.
-        "idle_timeout_seconds": int(lost_after + 2 * poll_interval + 30),
+        "idle_timeout_seconds": _idle_timeout_seconds(engine),
     }
+    return _run_task(engine, lease, job_id, file_id, item_id, payload, output_rel, source_id)
+
+
+def run_remote_remux(
+    engine, lease: remote_workers.Lease, job_id: str, file_id: str, item_id: str, *,
+    source_rel: str, source_size: int | None, output_rel: str, marker_text: str, tags_value: str | None,
+    timeout_seconds: int = 3600, source_id: str | None = None,
+) -> RemoteOutcome:
+    """A `-c copy` rewrite adding the conversion marker and tags (the
+    `embed_metadata` job); ends exactly like an encode: a finished temp file the
+    caller commits or discards."""
+    payload = {
+        "kind": "remux",
+        "source_rel": source_rel,
+        "source_size": source_size,
+        "output_rel": output_rel,
+        "remux": {"marker_text": marker_text, "tags_value": tags_value},
+        "timeout_seconds": timeout_seconds,
+        "skip_if_marked": True,
+        "idle_timeout_seconds": _idle_timeout_seconds(engine),
+    }
+    return _run_task(engine, lease, job_id, file_id, item_id, payload, output_rel, source_id)
+
+
+def _run_task(
+    engine, lease: remote_workers.Lease, job_id: str, file_id: str, item_id: str, payload: dict, output_rel: str,
+    source_id: str | None,
+) -> RemoteOutcome:
+    worker = lease.worker
+    client = lease.client
+    prefix = f"🖥️ [{worker['name']}] "
+
+    def log(level: str, message: str) -> None:
+        service.log_event(engine, job_id, file_id, level, "job_item_progress", prefix + message)
+
+    poll_interval, lost_after = _timing(engine)
     try:
         task_id = client.submit(payload)
     except WorkerError as exc:
+        if exc.code == "unsupported_kind":
+            # An older worker that predates this kind of task: it is fine, just
+            # not for this -- not a reason to treat it as offline.
+            raise RemoteUnavailable(f"this worker does not support '{payload['kind']}' tasks; update it") from exc
         remote_workers.mark_offline(worker["id"], exc.message)
         raise RemoteUnavailable(f"could not start the task ({exc.message})") from exc
     log("info", f"Task started on {worker['url']}")

@@ -22,6 +22,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from app.remote_worker.encoder import EncodeFailed, EncodeJob, EncodeSkipped, run_encode
+from app.remote_worker.remuxer import run_remux
 
 logger = logging.getLogger("video_archive.worker")
 
@@ -224,7 +225,7 @@ class TaskManager:
             task.percent = max(task.percent, pct)
 
         try:
-            result = run_encode(
+            result = (run_remux if task.job.kind == "remux" else run_encode)(
                 task.job, log=task.log, on_progress=on_progress, should_stop=task.cancel_event.is_set
             )
             if task.cancel_event.is_set():

@@ -319,6 +319,7 @@ def convert_directory(body: ConvertDirectoryRequest):
 
 class EmbedMetadataRequest(BaseModel):
     path: str = ""
+    execution: ExecutionTarget = "auto"
 
 
 @router.post("/jobs/embed-metadata")
@@ -345,7 +346,7 @@ def embed_metadata(body: EmbedMetadataRequest):
         job_type="embed_metadata",
         scope_type="directory" if body.path else "source",
         scope_ref=body.path or None,
-        parameters={"path": body.path},
+        parameters={"path": body.path, "execution": body.execution},
     )
 
 

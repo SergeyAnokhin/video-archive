@@ -55,6 +55,26 @@ class EncodeJob:
     # Stop right after probing when the source already carries the conversion
     # marker (a second lossy encode visibly degrades quality).
     skip_if_marked: bool = False
+    # `kind="remux"` (the `embed_metadata` job): a `-c copy` rewrite that adds
+    # the marker and tags, `{"marker_text": str, "tags_value": str | None}`.
+    kind: str = "encode"
+    remux: dict | None = None
+
+
+def check_source(job: EncodeJob) -> int:
+    """The source's size, after proving it exists under this worker's root and
+    is the file the backend means (same size)."""
+    if not job.source.is_file():
+        raise EncodeFailed(f"Source file not found under this worker's root: {job.source.name}", "source_missing")
+    source_size = job.source.stat().st_size
+    if job.expected_source_size is not None and job.expected_source_size != source_size:
+        raise EncodeFailed(
+            f"Source size differs ({format_size(source_size)} here, backend expects "
+            f"{format_size(job.expected_source_size)}): the worker's root is not the same folder as the "
+            "backend's source.",
+            "source_mismatch",
+        )
+    return source_size
 
 
 def _resolution(info: dict | None) -> str:
@@ -89,16 +109,7 @@ def run_encode(
         except OSError:
             pass
 
-    if not job.source.is_file():
-        raise EncodeFailed(f"Source file not found under this worker's root: {job.source.name}", "source_missing")
-    source_size = job.source.stat().st_size
-    if job.expected_source_size is not None and job.expected_source_size != source_size:
-        raise EncodeFailed(
-            f"Source size differs ({format_size(source_size)} here, backend expects "
-            f"{format_size(job.expected_source_size)}): the worker's root is not the same folder as the "
-            "backend's source.",
-            "source_mismatch",
-        )
+    source_size = check_source(job)
 
     t0 = time.monotonic()
     source_info = conversion.probe_media(job.source)
