@@ -31,9 +31,17 @@ from pathlib import Path, PurePosixPath
 
 from sqlalchemy import text
 
-from app import conversion, conversion_profiles, conversion_settings, performance_settings, tune_preview
-from app.jobs import service
+from app import (
+    conversion,
+    conversion_profiles,
+    conversion_settings,
+    performance_settings,
+    remote_workers,
+    tune_preview,
+)
+from app.jobs import convert_remote, remote_encode, service
 from app.jobs.convert import (
+    ConversionError,
     _effective_params,
     _encode_and_validate,
     _resolve_output_directory,
@@ -105,6 +113,65 @@ def _produce_clip(
     # Closed while the commit/insert ran: take the clip straight back out.
     tune_preview.remove_clip_if_closed(engine, session_id, clip_rel)
     return clip_rel
+
+
+def _produce_clip_remote(
+    engine, job_id: str, session_id: str, item_id: str, access: SourceAccess, row, profile: dict, overrides: dict,
+    suffix: str, start: float, duration: float,
+) -> str | None:
+    """The clip encoded by a remote worker (see `jobs/convert_remote.py`), or
+    `None` when no worker is online / it could not do it and the caller should
+    encode here. Same landing rules as `_produce_clip`: a closed window never
+    gets a clip, the path is registered before it is committed."""
+    lease, _problems = remote_workers.acquire(engine, row.source_id)
+    if lease is None:
+        return None
+    worker = lease.worker
+    try:
+        params = _clip_params(profile, overrides)
+        stem = PurePosixPath(row.relative_path).stem
+        clip_name = tune_preview_clip_name(stem, suffix, start, duration)
+        clip_rel = sibling_relative_path(row.relative_path, clip_name)
+        temp_rel = sibling_relative_path(row.relative_path, convert_remote.temp_name(stem, _CONTAINER))
+        try:
+            outcome = remote_encode.run_remote_encode(
+                engine, lease, job_id, row.id, item_id,
+                source_rel=row.relative_path, source_size=access.stat_rel(row.relative_path).size,
+                output_rel=temp_rel, params=params, clip=(start, duration),
+                timeout_seconds=conversion_settings.get_settings(engine)["ffmpeg_timeout_seconds"],
+                source_id=row.source_id,
+            )
+        except remote_encode.RemoteUnavailable as exc:
+            service.log_event(
+                engine, job_id, row.id, "warning", "job_item_progress",
+                f"⚠️ Remote worker '{worker['name']}' unavailable ({exc}); encoding this clip on this backend.",
+            )
+            return None
+        except (remote_encode.RemoteEncodeFailed, remote_encode.RemoteEncodeSkipped) as exc:
+            raise ConversionError(str(exc)) from exc
+
+        if not convert_remote.wait_until_visible(access, temp_rel, outcome.result["output_size"]):
+            outcome.discard()
+            remote_workers.mark_source_unusable(worker["id"], row.source_id)
+            raise ConversionError(f"The worker '{worker['name']}' finished, but its clip is not visible in this source.")
+        if tune_preview.is_closed(session_id) or service.check_stop_requested(job_id):
+            outcome.discard()
+            raise RuntimeError("Cancelled: the tuning window was closed.")
+
+        tune_preview.register_clip_path(session_id, clip_rel)
+        try:
+            outcome.commit(clip_rel)
+        except remote_encode.RemoteEncodeFailed as exc:
+            outcome.discard()
+            raise ConversionError(str(exc)) from exc
+        _upsert_output_file_row(
+            engine, row, clip_rel, clip_name, _CONTAINER, access.stat_rel(clip_rel), False,
+            outcome.result["duration"], outcome.result["output_probe"],
+        )
+        tune_preview.remove_clip_if_closed(engine, session_id, clip_rel)
+        return clip_rel
+    finally:
+        lease.release()
 
 
 class _LazyFullCopy:
@@ -194,16 +261,23 @@ def run_tune_preview_job(engine, job: dict) -> tuple[str, str]:
                     suffix, start, duration, direct_write_enabled,
                 )
 
-            try:
+            def _produce_here() -> str:
                 try:
-                    clip_rel = _produce(source)
+                    return _produce(source)
                 except Exception as exc:  # noqa: BLE001 - retried below when the ranged read is the suspect
                     cancelled = tune_preview.is_closed(session_id) or service.check_stop_requested(job["id"])
                     # A start past the end of the file fails the same way from a full copy: no point downloading it.
                     if not isinstance(source, str) or cancelled or "past the end" in str(exc):
                         raise
                     _log_warning(f"Clip {suffix} failed on the ranged read ({exc}); retrying from a full copy.")
-                    clip_rel = _produce(full_copy.get())
+                    return _produce(full_copy.get())
+
+            try:
+                # A remote worker takes the clip when one is online; `None` = encode here.
+                clip_rel = _produce_clip_remote(
+                    engine, job["id"], session_id, item_id, access, row, profile, variants[index], suffix, start,
+                    duration,
+                ) or _produce_here()
                 service.complete_job_item(engine, item_id, output_ref=clip_rel, message="Clip produced.")
                 return True
             except Exception as exc:  # noqa: BLE001 - one clip's failure must not abort the others

@@ -51,6 +51,7 @@ const PAUSABLE_JOB_TYPES = new Set([
   'rescan',
   'rescan_with_media_info',
   'convert',
+  'embed_metadata',
   'preview',
   'tag',
   'cleanup',

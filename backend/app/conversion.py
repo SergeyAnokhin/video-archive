@@ -106,6 +106,9 @@ def probe_media(path: Path) -> dict | None:
         "format_name": fmt.get("format_name"),
         "duration": float(fmt["duration"]) if fmt.get("duration") else None,
         "bit_rate": int(bit_rate) if bit_rate else None,
+        # Container-level metadata (carries the conversion marker, see
+        # `app/conversion_marker.py`).
+        "tags": fmt.get("tags") or {},
     }
 
 
@@ -173,8 +176,12 @@ def build_ffmpeg_command(
     preset: str | None = None,
     clip_start: float | None = None,
     clip_duration: float | None = None,
+    metadata_args: list[str] | None = None,
 ) -> list[str]:
-    """`clip_start`/`clip_duration` (tuning preview fragments) encode only
+    """`metadata_args` (`app/conversion_marker.py::metadata_args()`) are extra
+    `-metadata key=value` pairs written into the output container.
+
+    `clip_start`/`clip_duration` (tuning preview fragments) encode only
     that stretch of the source: `-ss`/`-t` go before `-i`, which is
     frame-accurate when re-encoding, so the clip's first frame is the
     original's frame at `clip_start` and the two can be played in sync.
@@ -234,16 +241,24 @@ def build_ffmpeg_command(
     if extra_encoder_args:
         args += extra_encoder_args
 
-    if output_path.suffix.lower() == ".mp4":
-        # Moves the moov atom to the front of the file so the embedded
-        # player can start playback after fetching just the first Range
-        # request instead of needing the tail of the file first (user
-        # report: long stall before playback starts over the streaming
-        # proxy). No-op for containers other than mp4.
-        args += ["-movflags", "+faststart"]
+    args += list(metadata_args or [])
+    args += container_flags(output_path, bool(metadata_args))
 
     args.append(str(output_path))
     return args
+
+
+def container_flags(output_path: Path, with_metadata: bool) -> list[str]:
+    """Muxer flags for `output_path`'s container. mp4: the moov atom goes to
+    the front of the file so the embedded player can start playback after
+    fetching just the first Range request instead of needing the tail of the
+    file first (user report: long stall before playback starts over the
+    streaming proxy); `use_metadata_tags` is what lets the mp4 muxer keep
+    custom `-metadata` keys (the conversion marker) at all. No-op for
+    containers other than mp4."""
+    if output_path.suffix.lower() == ".mp4":
+        return ["-movflags", "+faststart+use_metadata_tags" if with_metadata else "+faststart"]
+    return []
 
 
 def _parse_ffmpeg_out_time(value: str) -> float | None:

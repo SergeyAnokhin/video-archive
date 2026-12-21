@@ -559,7 +559,9 @@ def test_production_mode_replaces_when_reduction_meets_configured_threshold(engi
     file_row = _file_row(engine, "clips/clip.mp4")
     original_size = (source["root"] / "clips" / "clip.mp4").stat().st_size
 
-    conversion_settings.update_settings(engine, {"min_size_reduction_percent": 5})
+    # 1%, not more: the conversion marker's few hundred bytes are a visible
+    # share of a ~9 KB test clip (and nothing on a real video).
+    conversion_settings.update_settings(engine, {"min_size_reduction_percent": 1})
 
     job = _run_job(
         engine, "file", file_row.id,

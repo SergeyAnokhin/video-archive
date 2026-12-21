@@ -23,3 +23,9 @@ PREVIEW_CACHE_DIR = Path(_PREVIEW_CACHE_DIR_ENV) if _PREVIEW_CACHE_DIR_ENV else 
 
 DATABASE_PATH = STATE_DIR / "video_archive.db"
 SECRETS_PATH = STATE_DIR / "secrets.env"
+
+# Remote encode workers' shared secrets (Settings -> Performance -> Remote
+# workers). Deliberately NOT `secrets.env`: that file can be included in a
+# backup and restored onto another machine, and a worker token is tied to this
+# installation only.
+REMOTE_WORKERS_SECRETS_PATH = STATE_DIR / "remote_workers.env"

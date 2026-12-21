@@ -9,6 +9,8 @@ npm.cmd install
 npm.cmd run dev     # starts frontend (:5173) and backend (:8010) together
 ```
 
+`npm run worker -- --root "<video folder>"` starts the remote encode worker instead (see [remote-worker.md](remote-worker.md)); it is not part of `npm run dev`.
+
 Both dev servers bind `0.0.0.0` (reachable from a phone on the same network — Settings → Network), not just `127.0.0.1`. Frontend and backend also run independently (`npm run dev` inside `frontend/` or `backend/`). Health endpoint: `/api/health`; app info: `/api/app/info`.
 
 `npm run dev` first runs [`scripts/check-stale-dev-servers.ps1`](../scripts/check-stale-dev-servers.ps1) (wired as `predev`): if ports `5173`/`8010` are held, it prints each holder's PID/start time/command line and asks `Kill the process(es) above and continue? [Enter = yes, n = no]`. Enter kills them with their process trees (`taskkill /T /F`) and waits for the ports to free up; `n` starts anyway. Holders in any socket state count (an orphan with only `Established` sockets makes requests hang), and when the owning PID is a dead `uvicorn --reload` supervisor, its orphaned `multiprocessing.spawn` child is found and killed instead. With stdin redirected (CI, an AI tool's shell) it only warns and never kills. Standalone: `npm run check-dev-servers`. An orphan holding the port is a real and recurring failure mode — see [verification-notes.md](verification-notes.md#dev-server-stale-processes-and-wedged-reloads).

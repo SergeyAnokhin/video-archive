@@ -17,7 +17,7 @@ from datetime import datetime, timezone
 
 from sqlalchemy import text
 
-from app import conversion, conversion_profiles, mp4_probe
+from app import conversion, conversion_marker, conversion_profiles, mp4_probe
 
 # In-flight probes by (file id, size, mtime): see `probe_and_cache()`.
 _inflight: dict[tuple, tuple[threading.Event, dict]] = {}
@@ -89,6 +89,23 @@ def _probe_source(access, relative_path: str, extension: str, size_bytes: int) -
         return conversion.probe_media(local_path)
 
 
+def probe_header_only(access, relative_path: str, extension: str, size_bytes: int) -> dict | None:
+    """The same probe as `_probe_source()` minus its last resort: only the
+    container header travels (mp4 header fast path, then ffprobe over a ranged
+    read), never a whole-file download. `None` when neither can read it --
+    the caller decides whether a full copy is worth it. Used to look for the
+    conversion marker before a convert job downloads anything."""
+    if extension in ("mp4", "mov", "m4v"):
+        info = mp4_probe.probe_media(access, relative_path, size_bytes)
+        if info is not None:
+            return info
+    try:
+        with access.ranged_input(relative_path) as source:
+            return conversion.probe_media(source)
+    except Exception:  # noqa: BLE001 - unreachable source etc.: the caller falls back
+        return None
+
+
 def _probe_and_persist(
     engine, access, file_id: str, relative_path: str, extension: str, size_bytes: int, modified_at: str
 ) -> dict | None:
@@ -96,7 +113,7 @@ def _probe_and_persist(
 
     if info is not None:
         with engine.begin() as conn:
-            conn.execute(
+            persisted = conn.execute(
                 text(
                     """
                     UPDATE files
@@ -120,7 +137,14 @@ def _probe_and_persist(
                     "size_bytes": size_bytes,
                     "modified_at": modified_at,
                 },
-            )
+            ).rowcount
+
+        # First time this database sees this version of the file: whatever the
+        # file itself says (conversion marker, embedded tags -- written by this
+        # app on another machine or before a restore) is merged in. Only here,
+        # never on later reads, so a tag removed afterwards stays removed.
+        if persisted and (conversion_marker.read_marker(info) or conversion_marker.read_embedded_tags(info)):
+            conversion_marker.adopt_from_probe(engine, file_id, info)
 
     return info
 

@@ -1119,4 +1119,22 @@ MIGRATIONS: dict[int, list[str]] = {
         "ALTER TABLE tagging_settings ADD COLUMN min_tag_score INTEGER NOT NULL DEFAULT 0",
         "ALTER TABLE batch_submissions ADD COLUMN min_tag_score INTEGER NOT NULL DEFAULT 0",
     ],
+    # User request: remote encode workers (a stronger machine, e.g. a laptop,
+    # that does the ffmpeg work for this backend -- `app/remote_workers.py`).
+    # Machine-specific on purpose: not listed in any backup table set, so it is
+    # never exported, restored, or carried over by a source switch. The shared
+    # token lives in `remote_workers.env`, not in this table.
+    62: [
+        """
+        CREATE TABLE remote_workers (
+            id TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            url TEXT NOT NULL,
+            enabled INTEGER NOT NULL DEFAULT 1,
+            position INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )
+        """,
+    ],
 }

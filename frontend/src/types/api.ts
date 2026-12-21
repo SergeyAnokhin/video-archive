@@ -736,6 +736,44 @@ export interface PerformanceSettings {
   updated_at: string
 }
 
+export interface RemoteWorker {
+  id: string
+  name: string
+  url: string
+  enabled: boolean
+  position: number
+  has_token: boolean
+  token_suffix: string | null
+}
+
+export type RemoteWorkerState =
+  | 'online'
+  | 'unreachable'
+  | 'unauthorized'
+  | 'forbidden'
+  | 'incompatible'
+  | 'error'
+
+export interface RemoteWorkerCheck {
+  state: RemoteWorkerState
+  message: string
+  latency_ms: number | null
+  info: {
+    name: string
+    platform: string | null
+    cpu_count: number | null
+    root: string
+    root_ok: boolean
+    ffmpeg: boolean
+    hardware_accel: { qsv: boolean; vaapi: boolean } | null
+    hardware_decode: { qsv: boolean; vaapi: boolean } | null
+    max_tasks: number
+    running: number
+    queued: number
+  } | null
+  root: { state: 'ok' | 'mismatch' | 'missing' | 'unchecked' | 'error'; message: string; sample: string | null } | null
+}
+
 export interface SourceIoSettings {
   smb_pool_size: number
   preview_cache_enabled: boolean

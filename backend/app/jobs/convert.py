@@ -44,18 +44,21 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import datetime, timezone
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Iterator
 
 from sqlalchemy import text
 
 from app import (
     conversion,
+    conversion_marker,
     conversion_profiles,
     conversion_settings,
     hardware_accel,
     hardware_decode,
+    media_probe,
     performance_settings,
+    remote_workers,
 )
 from app.jobs import service
 from app.jobs.copy_progress import format_size as _format_size, make_copy_progress_reporter
@@ -171,9 +174,14 @@ def _probe_params(probe: dict | None) -> dict:
 def _encode_and_validate(
     engine, job_id: str, file_id: str, item_id: str, source_path: Path | str, temp_path: Path, params: dict,
     *, min_size_reduction_percent: float | None = None, clip: tuple[float, float] | None = None,
-    source_size: int | None = None,
+    source_size: int | None = None, marker_context: dict | None = None,
 ) -> dict:
-    """`clip=(start, duration)` (tuning preview fragments) encodes only that
+    """`marker_context` (`{"profile_name", "tags_value"}`) makes the encode
+    write the conversion marker (and the file's tags) into the output's own
+    metadata -- see `app/conversion_marker.py`; unset for tuning/variant
+    outputs, which are never a "converted file".
+
+    `clip=(start, duration)` (tuning preview fragments) encodes only that
     stretch of the source; progress and the returned `duration` then refer to
     the clip, and a `start` at or past the source's end raises
     `ConversionError`.
@@ -266,6 +274,7 @@ def _encode_and_validate(
         preset=params["preset"],
         clip_start=clip_start,
         clip_duration=clip_duration,
+        metadata_args=_marker_args(marker_context, params, effective_hw),
     )
     progress(f"Probed source in {time.monotonic() - t0:.2f}s")
     # Source resolution/size up front (user request): so the log identifies
@@ -362,6 +371,7 @@ def _encode_and_validate(
             preset=params["preset"],
             clip_start=clip_start,
             clip_duration=clip_duration,
+            metadata_args=_marker_args(marker_context, params, "off"),
         )
         progress(f"ffmpeg command (software fallback): {_format_command_for_log(args)}")
         ok, error = conversion.run_ffmpeg(
@@ -389,6 +399,11 @@ def _encode_and_validate(
 
     output_size = temp_path.stat().st_size
     output_info = conversion.probe_media(temp_path)
+    if marker_context and conversion_marker.read_marker(output_info) is None:
+        service.log_event(
+            engine, job_id, file_id, "warning", "job_item_progress",
+            "⚠️ The conversion marker did not end up in the output's metadata.",
+        )
     # Resulting resolution/size (user request): paired with the "Source: ..."
     # line above so the log shows what was taken and what it became without
     # having to cross-reference the ffmpeg command line.
@@ -418,6 +433,24 @@ def _encode_and_validate(
     }
 
 
+def _marker_args(marker_context: dict | None, params: dict, effective_hw: str) -> list[str] | None:
+    """`-metadata` arguments for the conversion marker, built for the encoder
+    that actually runs (`effective_hw` may differ from the profile's request
+    after an availability check or the software retry)."""
+    if not marker_context:
+        return None
+    encoder = conversion.resolve_encoder(params["video_codec"], effective_hw)
+    marker = conversion_marker.build_marker(marker_context["profile_name"], params, encoder=encoder)
+    return conversion_marker.metadata_args(marker, marker_context.get("tags_value")) or None
+
+
+def _marker_context(engine, file_row, profile: dict) -> dict:
+    return {
+        "profile_name": profile["name"],
+        "tags_value": conversion_marker.collect_tags_value(engine, file_row.id),
+    }
+
+
 def _has_preview(access: SourceAccess, rel_path: str, stem: str) -> bool:
     return access.exists(sibling_relative_path(rel_path, f"{stem}.jpg"))
 
@@ -434,8 +467,8 @@ def _replace_production(
         encode_result = _encode_and_validate(
             engine, job_id, file_row.id, item_id, old_path, temp_path, params,
             min_size_reduction_percent=min_size_reduction_percent,
+            marker_context=_marker_context(engine, file_row, profile),
         )
-        duration_seconds = encode_result["duration"]
 
         final_name = f"{stem}.{params['container']}"
         final_rel = sibling_relative_path(file_row.relative_path, final_name)
@@ -446,6 +479,18 @@ def _replace_production(
             engine, job_id, file_row.id, "info", "job_item_progress", f"Replaced source with {final_name}"
         )
 
+    return _record_production(engine, access, file_row, params, encode_result, final_rel, final_name, profile_id)
+
+
+def _record_production(
+    engine, access: SourceAccess, file_row, params: dict, encode_result: dict, final_rel: str, final_name: str,
+    profile_id: str,
+) -> dict:
+    """The database side of a production replace, once the converted file sits
+    at `final_rel` -- shared by the local flow above and the remote-worker flow
+    (`jobs/convert_remote.py`)."""
+    stem = PurePosixPath(file_row.relative_path).stem
+    duration_seconds = encode_result["duration"]
     final_stat = access.stat_rel(final_rel)
     now = _now()
 
@@ -500,8 +545,8 @@ def _replace_test_mode(
         encode_result = _encode_and_validate(
             engine, job_id, file_row.id, item_id, old_path, temp_path, params,
             min_size_reduction_percent=min_size_reduction_percent,
+            marker_context=_marker_context(engine, file_row, profile),
         )
-        duration_seconds = encode_result["duration"]
 
         # Original is always renamed, even without a name collision, so
         # preserved originals stay uniformly recognizable (Specification
@@ -518,6 +563,22 @@ def _replace_test_mode(
             f"Kept original as {stem}.original.{original_ext}, wrote {new_output_name}",
         )
 
+    return _record_test_mode(
+        engine, access, file_row, params, encode_result, original_marked_rel, new_output_rel, new_output_name,
+        profile_id,
+    )
+
+
+def _record_test_mode(
+    engine, access: SourceAccess, file_row, params: dict, encode_result: dict, original_marked_rel: str,
+    new_output_rel: str, new_output_name: str, profile_id: str,
+) -> dict:
+    """The database side of a test-mode conversion (original renamed to
+    `<name>.original.<ext>`, converted file next to it); shared with the
+    remote-worker flow like `_record_production`."""
+    stem = PurePosixPath(file_row.relative_path).stem
+    original_ext = file_row.extension
+    duration_seconds = encode_result["duration"]
     now = _now()
     has_preview = _has_preview(access, file_row.relative_path, stem)
     orig_stat = access.stat_rel(original_marked_rel)
@@ -706,9 +767,20 @@ def _create_variant(
     return {"output_ref": variant_rel, "suffix": suffix}
 
 
+def _skip_if_marked(engine, file_row, info: dict | None) -> None:
+    marker = conversion_marker.read_marker(info)
+    if marker is None:
+        return
+    conversion_marker.adopt_from_probe(engine, file_row.id, info)
+    raise ConversionSkipped(
+        f"Already converted (marker inside the file: {conversion_marker.describe(marker)}); "
+        "database updated, file left untouched."
+    )
+
+
 def _convert_one_file(
     engine, job_id: str, item_id: str, access: SourceAccess, file_row, profile: dict, mode: str, profile_id: str,
-    *, min_size_reduction_percent: float, direct_write_enabled: bool = False,
+    *, min_size_reduction_percent: float, direct_write_enabled: bool = False, skip_processed: bool = True,
 ) -> dict:
     if not access.exists(file_row.relative_path):
         raise ConversionError("Source file no longer exists on the source.")
@@ -726,6 +798,31 @@ def _convert_one_file(
         lambda message: service.log_event(engine, job_id, file_row.id, "info", "job_item_progress", message)
     )
 
+    # The file itself is the authority, not this database: it may have been
+    # converted from another machine or before a restore. Looked up in the
+    # container header first, so an already-converted file on a network share
+    # is recognised without downloading it.
+    if skip_processed:
+        header_info = media_probe.probe_header_only(
+            access, file_row.relative_path, file_row.extension, access.stat_rel(file_row.relative_path).size
+        )
+        _skip_if_marked(engine, file_row, header_info)
+
+    # A remote worker (Settings -> Performance) takes the whole item -- no local
+    # download -- when one is online; `None` means encode here instead.
+    from app.jobs import convert_remote  # local import: convert_remote imports this module
+
+    remote_outcome = convert_remote.try_convert_remote(
+        engine, job_id, item_id, access, file_row, profile, mode, profile_id,
+        min_size_reduction_percent=min_size_reduction_percent, skip_processed=skip_processed,
+    )
+    if remote_outcome is not None:
+        return remote_outcome
+    if remote_workers.list_workers(engine):
+        service.log_event(
+            engine, job_id, file_row.id, "info", "job_item_progress", "💻 Encoding on this backend (local ffmpeg)"
+        )
+
     with access.local_copy(
         file_row.relative_path, on_copy_start=_on_copy_start, on_copy_progress=on_copy_progress
     ) as old_path:
@@ -734,6 +831,9 @@ def _convert_one_file(
                 engine, job_id, file_row.id, "info", "job_item_progress",
                 f"Copy finished in {time.monotonic() - copy_state['t0']:.2f}s",
             )
+        if skip_processed:
+            # Safety net for a header the quick probe could not read.
+            _skip_if_marked(engine, file_row, conversion.probe_media(old_path))
         if mode == "test":
             return _replace_test_mode(
                 engine, job_id, item_id, access, old_path, file_row, profile, profile_id,
@@ -787,6 +887,9 @@ def run_convert_job(engine, job: dict) -> tuple[str, str]:
         f"workers={worker_count}, min_size_reduction={min_size_reduction_percent}%, "
         f"direct_write={'on' if direct_write_enabled else 'off'}",
     )
+    remote_summary = remote_workers.describe_for_log(engine)
+    if remote_summary:
+        service.log_event(engine, job["id"], None, "info", "job_parameters", f"🖥️ Remote workers: {remote_summary}")
 
     # Timed individually (user-reported: a job that logged its parameters and
     # then went silent forever): these two calls are everything that happens
@@ -821,7 +924,7 @@ def run_convert_job(engine, job: dict) -> tuple[str, str]:
 
 def _process_convert_file(
     engine, job_id: str, access: SourceAccess, row, profile: dict, mode: str, profile_id: str,
-    min_size_reduction_percent: float, direct_write_enabled: bool,
+    min_size_reduction_percent: float, direct_write_enabled: bool, skip_processed: bool = True,
 ) -> tuple[str, int | None, int | None]:
     """One directory-scope file, run from inside a batch's thread pool.
     Returns `(status, source_size, output_size)` -- status is
@@ -839,6 +942,7 @@ def _process_convert_file(
         outcome = _convert_one_file(
             engine, job_id, item_id, access, row, profile, mode, profile_id,
             min_size_reduction_percent=min_size_reduction_percent, direct_write_enabled=direct_write_enabled,
+            skip_processed=skip_processed,
         )
         service.complete_job_item(engine, item_id, output_ref=outcome["output_ref"], message="Converted.")
         service.log_event(engine, job_id, row.id, "info", "job_item_completed", f"Converted {row.relative_path}")
@@ -937,7 +1041,7 @@ def _run_directory_scope(
         next_item,
         lambda row: _process_convert_file(
             engine, job["id"], access, row, profile, mode, profile_id, min_size_reduction_percent,
-            direct_write_enabled,
+            direct_write_enabled, skip_processed,
         ),
     )
 
@@ -1009,6 +1113,7 @@ def _run_file_scope(
         outcome = _convert_one_file(
             engine, job["id"], item_id, access, row, profile, mode, profile_id,
             min_size_reduction_percent=min_size_reduction_percent, direct_write_enabled=direct_write_enabled,
+            skip_processed=skip_processed,
         )
         service.complete_job_item(engine, item_id, output_ref=outcome["output_ref"], message="Converted.")
         service.log_event(engine, job["id"], row.id, "info", "job_item_completed", f"Converted {row.relative_path}")

@@ -14,6 +14,7 @@ import { AppSettingsExportSection } from './AppSettingsExportSection'
 import { BackupMaintenanceSection } from './BackupMaintenanceSection'
 import { InterfaceSection } from './InterfaceSection'
 import { PerformanceSettingsSection } from './PerformanceSettingsSection'
+import { RemoteWorkersSection } from './RemoteWorkersSection'
 import { ResourceHistoryChartSection } from './ResourceHistoryChartSection'
 import { ResourceMonitorSettingsSection } from './ResourceMonitorSettingsSection'
 import { LogRotationSettingsSection } from './LogRotationSettingsSection'
@@ -88,6 +89,7 @@ function PerformanceTabSection() {
     <>
       <ResourceHistoryChartSection />
       <PerformanceSettingsSection />
+      <RemoteWorkersSection />
       <ResourceMonitorSettingsSection />
       <LogRotationSettingsSection />
     </>

@@ -4,6 +4,7 @@ import {
   ArrowDownAZ,
   CalendarDays,
   FileSearch2,
+  Stamp,
   FolderPlus,
   HardDrive,
   History,
@@ -647,6 +648,14 @@ export function LibraryView({
     }
   }
 
+  async function handleEmbedMetadata() {
+    if (!window.confirm(t('library.embedMetadataConfirm', { path: path || t('library.root') }))) {
+      return
+    }
+    await tryApi('/api/jobs/embed-metadata', { method: 'POST', body: { path } })
+    await refreshJobs()
+  }
+
   const moreMenuActions = [
     { key: 'rescan', label: t('library.rescan'), icon: <RefreshCw size={16} />, onClick: handleRescan },
     {
@@ -654,6 +663,12 @@ export function LibraryView({
       label: t('library.rescanWithMediaInfo'),
       icon: <FileSearch2 size={16} />,
       onClick: handleRescanWithMediaInfo,
+    },
+    {
+      key: 'embedMetadata',
+      label: t('library.embedMetadata'),
+      icon: <Stamp size={16} />,
+      onClick: () => void handleEmbedMetadata(),
     },
     {
       key: 'generateScript',

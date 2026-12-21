@@ -309,6 +309,38 @@ def convert_directory(body: ConvertDirectoryRequest):
     )
 
 
+class EmbedMetadataRequest(BaseModel):
+    path: str = ""
+
+
+@router.post("/jobs/embed-metadata")
+def embed_metadata(body: EmbedMetadataRequest):
+    """Writes the conversion marker and tags into the metadata of the
+    already-converted files under `path` (whole source when empty), without
+    re-encoding -- see `app/jobs/embed_metadata.py`."""
+    engine = get_engine()
+    with engine.connect() as conn:
+        source = get_active_source_or_404(conn)
+        if body.path:
+            dir_row = conn.execute(
+                text("SELECT id FROM directories WHERE source_id = :sid AND relative_path = :path"),
+                {"sid": source.id, "path": body.path},
+            ).fetchone()
+            if dir_row is None:
+                raise HTTPException(
+                    status_code=404,
+                    detail={"error": {"code": "directory_not_found", "message": f"Directory not found: {body.path}"}},
+                )
+
+    return service.create_job(
+        engine,
+        job_type="embed_metadata",
+        scope_type="directory" if body.path else "source",
+        scope_ref=body.path or None,
+        parameters={"path": body.path},
+    )
+
+
 class ScriptOverrides(BaseModel):
     video_codec: str | None = None
     crf: int | None = None

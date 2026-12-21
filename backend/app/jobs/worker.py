@@ -6,7 +6,7 @@ single sequential worker (poll for the oldest queued job among its own set
 of job types, run it to completion, repeat) so at most one CPU-bound job, one
 network-bound job and one interactive tuning-preview job run at the same time:
 
-- the CPU lane: rescan/rescan_with_media_info/convert/preview/cleanup/
+- the CPU lane: rescan/rescan_with_media_info/convert/embed_metadata/preview/cleanup/
   migrate_legacy_previews/optimize_db/backup/restore/duplicates --
   all local ffmpeg/PIL/disk work, so running two of these at once would just
   contend for the same CPU/disk instead of going faster.
@@ -53,6 +53,7 @@ from app.jobs.backup import run_backup_job
 from app.jobs.cleanup import run_cleanup_job
 from app.jobs.convert import run_convert_job
 from app.jobs.duplicates import run_duplicates_job
+from app.jobs.embed_metadata import run_embed_metadata_job
 from app.jobs.migrate_legacy_previews import run_migrate_legacy_previews_job
 from app.jobs.optimize_db import run_optimize_db_job
 from app.jobs.preview import run_preview_job
@@ -72,6 +73,7 @@ _HANDLERS = {
     "rescan": run_rescan_job,
     "rescan_with_media_info": run_rescan_job,
     "convert": run_convert_job,
+    "embed_metadata": run_embed_metadata_job,
     "preview": run_preview_job,
     "tag": run_tag_job,
     "cleanup": run_cleanup_job,

@@ -61,6 +61,8 @@ backend/*.db-journal
 backend/*.db-wal
 backend/*.db-shm
 backend/secrets.env
+backend/worker.env
+backend/remote_workers.env
 backend/models/
 
 # Project-local caches

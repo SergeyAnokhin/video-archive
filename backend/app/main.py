@@ -47,6 +47,7 @@ from app.routers import (
     sources,
     system_stats,
     quick_tag,
+    remote_workers as remote_workers_router,
     tag_lab,
     tagging_settings,
     tags,
@@ -139,6 +140,7 @@ app.include_router(log_rotation_settings.router, prefix="/api")
 app.include_router(backups.router, prefix="/api")
 app.include_router(backup_settings.router, prefix="/api")
 app.include_router(performance_settings.router, prefix="/api")
+app.include_router(remote_workers_router.router, prefix="/api")
 app.include_router(source_io_settings_router.router, prefix="/api")
 app.include_router(resource_monitor_settings.router, prefix="/api")
 app.include_router(resource_monitor_history.router, prefix="/api")

@@ -27,6 +27,16 @@ def isolated_secrets_file(tmp_path, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def isolated_remote_workers(tmp_path, monkeypatch):
+    """Own worker-token file and a clean dispatcher cache per test, never the
+    developer's real `backend/remote_workers.env`."""
+    import app.remote_workers as remote_workers_module
+
+    monkeypatch.setattr(remote_workers_module, "TOKENS_PATH", tmp_path / "remote_workers.env")
+    remote_workers_module.reset_runtime_state()
+
+
+@pytest.fixture(autouse=True)
 def isolated_machine_id(tmp_path, monkeypatch):
     """Every test gets its own machine id file, never the developer's real one."""
     import app.machine_id as machine_id_module

@@ -183,6 +183,45 @@ def _find_video_sample_entry(trak_content: bytes) -> tuple[int, int, str] | None
     return None
 
 
+def _parse_meta_tags(meta_content: bytes) -> dict[str, str]:
+    """QuickTime-style `meta` box (what ffmpeg writes for custom `-metadata`
+    keys with `-movflags use_metadata_tags`): a `keys` box listing the key
+    names, and an `ilst` box whose children are named by the 1-based key index
+    and each wrap a `data` box (4 bytes type, 4 bytes locale, then the value).
+    Anything that does not look like that is ignored."""
+    names: list[str] = []
+    values: dict[int, str] = {}
+    # `meta` is a full box: skip its 4-byte version/flags.
+    for box_type, content in _iter_boxes(meta_content[4:]):
+        if box_type == b"keys" and len(content) >= 8:
+            count = int.from_bytes(content[4:8], "big")
+            offset = 8
+            for _ in range(count):
+                if offset + 8 > len(content):
+                    break
+                entry_size = int.from_bytes(content[offset : offset + 4], "big")
+                if entry_size < 8:
+                    break
+                names.append(content[offset + 8 : offset + entry_size].decode("utf-8", "replace"))
+                offset += entry_size
+        elif box_type == b"ilst":
+            for item_type, item in _iter_boxes(content):
+                index = int.from_bytes(item_type, "big")
+                for inner_type, data in _iter_boxes(item):
+                    if inner_type == b"data" and len(data) >= 8:
+                        values[index] = data[8:].decode("utf-8", "replace")
+    return {names[index - 1]: value for index, value in values.items() if 1 <= index <= len(names)}
+
+
+def _find_tags(moov_content: bytes) -> dict[str, str]:
+    for box_type, content in _iter_boxes(moov_content):
+        if box_type == b"udta":
+            for inner_type, inner in _iter_boxes(content):
+                if inner_type == b"meta":
+                    return _parse_meta_tags(inner)
+    return {}
+
+
 def _parse_moov(moov_content: bytes, size_bytes: int) -> dict | None:
     mvhd: tuple[int, int] | None = None
     video_entry: tuple[int, int, str] | None = None
@@ -218,6 +257,7 @@ def _parse_moov(moov_content: bytes, size_bytes: int) -> dict | None:
         "format_name": "mov,mp4,m4a,3gp,3g2,mj2",
         "duration": duration,
         "bit_rate": bit_rate,
+        "tags": _find_tags(moov_content),
     }
 
 

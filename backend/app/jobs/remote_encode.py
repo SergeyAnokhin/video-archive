@@ -1,0 +1,181 @@
+"""Run one encode on a remote worker (`app/remote_worker/`) from inside a job.
+
+Submits the task, then polls it once a second: new worker log lines are copied
+into the job's event log (prefixed with the worker's name, so the log shows
+which machine did the work), the encode percentage drives the item's progress
+bar, and a cancel/pause request from the job is forwarded to the worker.
+
+Three ways it ends besides success, mapped onto what the caller already
+handles for a local encode:
+
+- `RemoteEncodeFailed` -- the worker's encode failed (ffmpeg error, invalid
+  output). Same meaning as a local `ConversionError`.
+- `RemoteEncodeSkipped` -- valid output but too little saving. Same as
+  `ConversionSkipped`. `RemoteAlreadyConverted` -- the source already carries
+  the conversion marker (the check a local run does after its download).
+- `RemoteUnavailable` -- the worker could not do the work at all (offline,
+  vanished mid-run, its root is not this source's folder). The source is
+  untouched, so the caller simply encodes locally instead.
+"""
+
+from __future__ import annotations
+
+import time
+from dataclasses import dataclass
+
+from app import remote_workers
+from app.jobs import service
+from app.remote_workers import WorkerError, WorkerUnreachable
+
+POLL_INTERVAL_SECONDS = 1.0
+# How long a worker may stay unreachable mid-encode before the item is handed
+# back to the local encoder. (The worker cancels on its own after 2 minutes
+# without a poll, so it does not keep burning the laptop for nothing.)
+LOST_AFTER_SECONDS = 45.0
+
+_SOURCE_MISMATCH_CODES = {"source_missing", "source_mismatch"}
+
+
+class RemoteUnavailable(Exception):
+    """Fall back to encoding locally; nothing was changed on the source."""
+
+
+class RemoteEncodeFailed(Exception):
+    pass
+
+
+class RemoteEncodeSkipped(Exception):
+    pass
+
+
+class RemoteAlreadyConverted(Exception):
+    """The source carries the conversion marker; `source_probe` is what the
+    worker read, for adopting the marker into the database."""
+
+    def __init__(self, message: str, source_probe: dict | None):
+        super().__init__(message)
+        self.source_probe = source_probe
+
+
+@dataclass
+class RemoteOutcome:
+    lease: remote_workers.Lease
+    task_id: str
+    output_rel: str
+    result: dict  # {duration, source_size, output_size, source_probe, output_probe}
+
+    def commit(self, target_rel: str) -> None:
+        """Atomically moves the finished temp output onto `target_rel`."""
+        try:
+            self.lease.client.commit(self.task_id, target_rel)
+        except WorkerError as exc:
+            raise RemoteEncodeFailed(f"The worker could not put the output in place: {exc.message}") from exc
+
+    def discard(self) -> None:
+        try:
+            self.lease.client.discard(self.task_id)
+        except WorkerError:
+            pass  # the worker deletes an uncommitted output on its own later
+
+
+def run_remote_encode(
+    engine, lease: remote_workers.Lease, job_id: str, file_id: str, item_id: str, *,
+    source_rel: str, source_size: int | None, output_rel: str, params: dict,
+    clip: tuple[float, float] | None = None, min_size_reduction_percent: float | None = None,
+    marker_context: dict | None = None, timeout_seconds: int = 3600, source_id: str | None = None,
+    skip_if_marked: bool = False,
+) -> RemoteOutcome:
+    worker = lease.worker
+    client = lease.client
+    prefix = f"🖥️ [{worker['name']}] "
+
+    def log(level: str, message: str) -> None:
+        service.log_event(engine, job_id, file_id, level, "job_item_progress", prefix + message)
+
+    payload = {
+        "kind": "encode",
+        "source_rel": source_rel,
+        "source_size": source_size,
+        "output_rel": output_rel,
+        "params": {
+            key: params.get(key)
+            for key in (
+                "video_codec", "container", "crf", "drop_audio", "max_dimension", "extra_encoder_args",
+                "hardware_accel", "preset",
+            )
+        },
+        "clip": list(clip) if clip else None,
+        "min_size_reduction_percent": min_size_reduction_percent,
+        "marker": marker_context,
+        "timeout_seconds": timeout_seconds,
+        "skip_if_marked": skip_if_marked,
+    }
+    try:
+        task_id = client.submit(payload)
+    except WorkerError as exc:
+        remote_workers.mark_offline(worker["id"], exc.message)
+        raise RemoteUnavailable(f"could not start the task ({exc.message})") from exc
+    log("info", f"Task started on {worker['url']}")
+
+    since = 0
+    last_ok = time.monotonic()
+    last_pct = -1.0
+    cancel_sent = False
+    try:
+        while True:
+            stop = service.check_stop_requested(job_id)
+            if stop and not cancel_sent:
+                cancel_sent = True
+                try:
+                    client.cancel(task_id)
+                except WorkerError:
+                    pass
+            try:
+                snap = client.poll(task_id, since)
+            except WorkerUnreachable as exc:
+                if time.monotonic() - last_ok > LOST_AFTER_SECONDS:
+                    remote_workers.mark_offline(worker["id"], exc.message)
+                    raise RemoteUnavailable(f"lost contact with the worker ({exc.message})") from exc
+                time.sleep(POLL_INTERVAL_SECONDS)
+                continue
+            except WorkerError as exc:
+                if exc.code == "unknown_task":
+                    raise RemoteUnavailable("the worker no longer knows this task (it restarted?)") from exc
+                raise RemoteUnavailable(f"the worker refused to report status ({exc.message})") from exc
+            last_ok = time.monotonic()
+
+            for line in snap["log"]:
+                log(line["level"], line["message"])
+            since = snap["next_since"]
+            pct = float(snap.get("percent") or 0.0)
+            if pct - last_pct >= 0.5:
+                last_pct = pct
+                service.update_job_item_progress(engine, item_id, pct)
+
+            state = snap["state"]
+            if state == "done":
+                return RemoteOutcome(lease=lease, task_id=task_id, output_rel=output_rel, result=snap["result"])
+            if state == "skipped":
+                if snap.get("error_code") == "already_marked":
+                    raise RemoteAlreadyConverted(snap.get("error") or "", (snap.get("result") or {}).get("source_probe"))
+                raise RemoteEncodeSkipped(snap.get("error") or "Skipped.")
+            if state == "cancelled":
+                raise RemoteEncodeFailed("ffmpeg failed: Cancelled.")
+            if state == "failed":
+                code = snap.get("error_code")
+                message = snap.get("error") or "The worker's encode failed."
+                if code in _SOURCE_MISMATCH_CODES:
+                    if source_id:
+                        remote_workers.mark_source_unusable(worker["id"], source_id)
+                    raise RemoteUnavailable(message)
+                raise RemoteEncodeFailed(message)
+            time.sleep(POLL_INTERVAL_SECONDS)
+    except BaseException:
+        # Whatever ended this early (stop request surfacing as a failure, a
+        # fallback to local, a bug): never leave the laptop encoding for nobody.
+        if not cancel_sent:
+            try:
+                client.cancel(task_id)
+            except WorkerError:
+                pass
+        raise

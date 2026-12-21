@@ -157,6 +157,7 @@ PAUSABLE_JOB_TYPES = frozenset(
         "rescan",
         "rescan_with_media_info",
         "convert",
+        "embed_metadata",
         "preview",
         "tag",
         "cleanup",
