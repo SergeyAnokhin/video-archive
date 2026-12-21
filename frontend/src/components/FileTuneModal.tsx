@@ -6,6 +6,7 @@ import { useConversionProfiles } from '../context/ConversionProfilesContext'
 import { api, ApiError, tryApi } from '../api/client'
 import { useBackendStatus } from '../hooks/useBackendStatus'
 import type { FileEntry, FileMediaInfo, JobItem, TunePreviewClip, VariantOverride } from '../types/api'
+import { presetRange } from '../utils/presetRange'
 import { estimateFullSize, fragmentSeconds } from '../utils/sizeEstimate'
 import { clipEncodeSeconds, clipWorkerName } from '../utils/tunePreviewTiming'
 import { loadTuneSettings, saveTuneSettings } from '../utils/tuneSettings'
@@ -490,6 +491,18 @@ export function FileTuneModal({ file, onClose, onStarted }: FileTuneModalProps) 
     saveTuneSettings({ sweepDimensions: next })
   }
 
+  // One variant per preset from A to B inclusive. Rebuilt whenever A or B changes, so the list
+  // below the selectors never keeps variants of a previous pick.
+  function applyPresetRange(a: string, b: string) {
+    if (a === b) {
+      setRows([])
+      setGenerateError(t('convertDialog.variantsGenerateErrorPreset'))
+      return
+    }
+    setGenerateError(null)
+    setRows(presetRange(PRESET_OPTIONS, a as (typeof PRESET_OPTIONS)[number], b as (typeof PRESET_OPTIONS)[number]).map((preset) => newRow({ preset })))
+  }
+
   function handleGenerate() {
     setGenerateError(null)
 
@@ -522,11 +535,7 @@ export function FileTuneModal({ file, onClose, onStarted }: FileTuneModalProps) 
     }
 
     if (sweepParameter === 'preset') {
-      if (sweepPresetA === sweepPresetB) {
-        setGenerateError(t('convertDialog.variantsGenerateErrorPreset'))
-        return
-      }
-      setRows([newRow({ preset: sweepPresetA }), newRow({ preset: sweepPresetB })])
+      applyPresetRange(sweepPresetA, sweepPresetB)
       return
     }
 
@@ -682,6 +691,7 @@ export function FileTuneModal({ file, onClose, onStarted }: FileTuneModalProps) 
                       onChange={(event) => {
                         setSweepPresetA(event.target.value)
                         saveTuneSettings({ sweepPresetA: event.target.value })
+                        applyPresetRange(event.target.value, sweepPresetB)
                       }}
                     >
                       {PRESET_OPTIONS.map((preset) => (
@@ -699,6 +709,7 @@ export function FileTuneModal({ file, onClose, onStarted }: FileTuneModalProps) 
                       onChange={(event) => {
                         setSweepPresetB(event.target.value)
                         saveTuneSettings({ sweepPresetB: event.target.value })
+                        applyPresetRange(sweepPresetA, event.target.value)
                       }}
                     >
                       {PRESET_OPTIONS.map((preset) => (
