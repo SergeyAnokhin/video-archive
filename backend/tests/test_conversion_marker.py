@@ -257,6 +257,34 @@ def test_embed_metadata_job_stamps_known_converted_files_without_reencoding(engi
 
 
 @needs_ffmpeg
+def test_embed_metadata_does_not_download_an_already_marked_file(engine, source, monkeypatch):
+    make_video(source["root"] / "clips" / "clip.mp4", size="480x360", duration=1.0)
+    scan_source(engine, source["id"], source["root"])
+    profile = _profile(engine)
+    row = _row(engine, "clips/clip.mp4")
+    assert _convert(engine, row.id, profile["id"])["status"] == "completed"
+    path = source["root"] / "clips" / "clip.mp4"
+    marked_size = path.stat().st_size
+
+    # The job's download passes `on_copy_progress`; a local source's in-place
+    # ranged probe does not.
+    downloads = []
+    real_local_copy = SourceAccess.local_copy
+
+    def spy(self, rel_path, **kwargs):
+        if kwargs.get("on_copy_progress") is not None:
+            downloads.append(rel_path)
+        return real_local_copy(self, rel_path, **kwargs)
+
+    monkeypatch.setattr(SourceAccess, "local_copy", spy)
+    job = _run(engine, "embed_metadata", embed_metadata.run_embed_metadata_job, "source", None, {"path": ""})
+
+    assert service.get_job_items(engine, job["id"])[0]["status"] == "skipped"
+    assert downloads == []
+    assert path.stat().st_size == marked_size
+
+
+@needs_ffmpeg
 def test_embed_metadata_ignores_files_the_database_does_not_call_converted(engine, source):
     make_video(source["root"] / "clips" / "raw.mp4", size="480x360", duration=1.0)
     scan_source(engine, source["id"], source["root"])

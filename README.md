@@ -83,6 +83,39 @@ Both dev servers listen on `0.0.0.0`, not just loopback, so the app is also reac
 
 Frontend and backend also remain independently runnable from their own directories (`npm run dev` inside `frontend/` or `backend/`).
 
+## Remote Worker (any Windows PC)
+
+A stronger computer can do the ffmpeg work (conversion, tuning-preview clips) for the main app, e.g. the one in Kubernetes. The worker needs this repository, Python, Node.js, ffmpeg, and access to the **same video folder** as the main app (it reads and writes files itself; only relative paths and parameters travel over the network). Details and the safety model: [docs/remote-worker.md](docs/remote-worker.md).
+
+**1. Install and start the worker** (PowerShell, on the worker PC):
+
+```powershell
+winget install Python.Python.3.12 OpenJS.NodeJS.LTS Gyan.FFmpeg    # once; reopen the terminal afterwards
+git clone https://github.com/SergeyAnokhin/video-archive.git
+cd video-archive
+npm.cmd run worker -- --root "Z:\VideoArchive"                       # first start; flags are remembered in backend\worker.env
+```
+
+The first start installs the Python packages, then prints the worker's addresses and a **token** (generated once and saved). Later starts need only `npm.cmd run worker`. Useful flags: `--port` (default 8765), `--name`, `--max-tasks` (encodes at once, default 2), `--allow-from <ip/cidr,...|any>`.
+
+**2. Let the network in** (administrator PowerShell, once):
+
+```powershell
+New-NetFirewallRule -DisplayName "Video Archive worker" -Direction Inbound -Protocol TCP -LocalPort 8765 -Action Allow
+```
+
+**3. Check that it works** (on the worker PC; use the printed token):
+
+```powershell
+curl.exe -H "Authorization: Bearer <token>" http://localhost:8765/v1/info
+```
+
+A JSON answer with the worker's name, `root`, `root_ok`, `ffmpeg`/`ffprobe` flags and free slots means it is up (`root_ok` and `ffmpeg` should be `true`); `401` means a wrong or missing token. From the main app's machine run the same command with the worker's LAN address instead of `localhost` to prove it is reachable.
+
+**4. Add it to the main app:** Settings → Performance → *Remote workers* → enter the name, `http://<worker-ip>:8765` and the token → **Check connection**. It should report the worker online with the *same video folder*. After saving, conversions and tuning previews use it automatically (the log of each file says which machine encoded it); pick *only on this server* or *only on a remote worker* per run in the convert dialogs, or switch the worker off in the list to send everything back to the main backend.
+
+Notes: the main app (or cluster) must reach the worker's IP (LAN/VPN). If the worker rejects the cluster's address, its log prints the exact `--allow-from` value to add. To give several files to a worker at once raise *Parallel conversion* in Settings → Performance. Workers are machine-specific and are not part of backups.
+
 ## Kubernetes Deployment
 
 The same repository also deploys onto a k3s cluster through a GitOps loop: a push to `main` builds backend/frontend images into GHCR and ArgoCD rolls them out (namespace `video-archive`). The backend can be switched between the general-purpose node and the powerful `role=compute` node via one Helm value. The local dev loop above is unaffected. The frontend is also installable as a PWA on Android over HTTPS — see [docs/deployment.md#installing-as-a-pwa-on-android](docs/deployment.md#installing-as-a-pwa-on-android). See [docs/deployment.md](docs/deployment.md).

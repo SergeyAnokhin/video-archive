@@ -26,6 +26,7 @@ from app import (
     conversion_marker,
     conversion_profiles,
     conversion_settings,
+    media_probe,
     performance_settings,
 )
 from app.jobs import service
@@ -72,19 +73,30 @@ def _embed_one_file(
     if not access.exists(row.relative_path):
         raise ConversionError("File no longer exists on the source.")
 
+    def adopt_marked(info: dict | None) -> None:
+        marker = conversion_marker.read_marker(info)
+        if marker is None:
+            return
+        result = conversion_marker.adopt_from_probe(engine, row.id, info)
+        raise ConversionSkipped(
+            f"Already marked ({conversion_marker.describe(marker)}); "
+            f"database updated ({result['tags_added']} tag(s) merged), file left untouched."
+        )
+
+    # Container header first: a file that is already marked is recognised
+    # without downloading it (only an unmarked file has to travel).
+    adopt_marked(
+        media_probe.probe_header_only(access, row.relative_path, row.extension, access.stat_rel(row.relative_path).size)
+    )
+
     on_copy_progress = make_copy_progress_reporter(progress)
     with access.local_copy(row.relative_path, on_copy_progress=on_copy_progress) as source_path:
         source_info = conversion.probe_media(source_path)
         if source_info is None or not source_info.get("has_video_stream"):
             raise ConversionError("Not recognized as a video by ffprobe.")
 
-        marker = conversion_marker.read_marker(source_info)
-        if marker is not None:
-            result = conversion_marker.adopt_from_probe(engine, row.id, source_info)
-            raise ConversionSkipped(
-                f"Already marked ({conversion_marker.describe(marker)}); "
-                f"database updated ({result['tags_added']} tag(s) merged), file left untouched."
-            )
+        # Safety net for a header the quick probe could not read.
+        adopt_marked(source_info)
 
         profile = (
             conversion_profiles.get_profile(engine, row.last_conversion_profile_id)
