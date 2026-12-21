@@ -178,6 +178,7 @@ def _generate_one_file(
                 animated_segment_seconds=settings["animated_segment_seconds"],
                 animated_transition=settings["animated_transition"],
                 frame_seek_mode=settings["frame_seek_mode"],
+                collage_timestamp_size=settings["collage_timestamp_size"],
                 max_workers=max_workers,
                 on_stage=on_stage,
             )

@@ -157,6 +157,12 @@ def test_preview_settings_get_and_put(tmp_path, monkeypatch):
         r = client.put("/api/preview-settings", json={"frame_seek_mode": "bogus"})
         assert r.status_code == 422
 
+        assert client.get("/api/preview-settings").json()["collage_timestamp_size"] == 28
+        r = client.put("/api/preview-settings", json={"collage_timestamp_size": 40})
+        assert r.status_code == 200 and r.json()["collage_timestamp_size"] == 40
+        assert client.put("/api/preview-settings", json={"collage_timestamp_size": -1}).status_code == 422
+        assert client.put("/api/preview-settings", json={"collage_timestamp_size": 9999}).status_code == 422
+
 
 def test_preview_directory_requires_valid_directory(tmp_path, monkeypatch):
     monkeypatch.setattr(db_module, "DATABASE_PATH", tmp_path / "test.db")

@@ -674,7 +674,7 @@
     "variantsParameterPreset": "Preset",
     "variantsParameterHardware": "Encoder (CPU / GPU)",
     "variantsGenerateErrorHardware": "Pick at least one encoder.",
-    "variantsHardwareHint": "Compares software (CPU) and hardware encoding at the same CRF, codec and size. Hardware encoders ignore the preset.",
+    "variantsHardwareHint": "Compares software (CPU) and hardware encoding at the same CRF, codec and size. Hardware encoders ignore the preset. Intel QSV can be picked even if this server has none (e.g. when a remote worker does): a machine without it encodes on the CPU and the job log shows a warning.",
     "variantHardware": "Encoder",
     "variantsPresetA": "Preset A",
     "variantsPresetB": "Preset B",
@@ -690,6 +690,7 @@
     "variantsAdd": "Add variant",
     "variantsRemove": "Remove",
     "variantMaxDimension": "Max dimension",
+    "variantNoResize": "Original size (no resize)",
     "variantCrf": "CRF",
     "variantPreset": "Preset",
     "variantCodecInherit": "Same as profile",
@@ -893,7 +894,9 @@
       "crossfade": "Smooth (crossfade)"
     },
     "frameSeekMode": "Frame extraction",
-    "frameSeekModeHint": "\"Fast\" grabs the nearest keyframe instead of the exact second — preview generation speeds up several times over, at the cost of the frame landing a few seconds off the intended position. Similar-video matching tolerates that drift and usually keeps finding duplicates.",
+    "collageTimestampSize": "Time label size on collage frames (px, 0 = hidden)",
+    "collageTimestampHint": "Minutes and seconds from the start of the video, in the bottom-left corner of every collage frame: white text with a soft shadow. With the fast (keyframe) seek mode the shown time can be a few seconds off the real frame. Applies to collages generated from now on.",
+    "frameSeekModeHint":"\"Fast\" grabs the nearest keyframe instead of the exact second — preview generation speeds up several times over, at the cost of the frame landing a few seconds off the intended position. Similar-video matching tolerates that drift and usually keeps finding duplicates.",
     "frameSeekModeOption": {
       "keyframe": "Fast (nearest keyframe)",
       "accurate": "Accurate (slower, previous behavior)"

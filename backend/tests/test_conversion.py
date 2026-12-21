@@ -145,6 +145,29 @@ def test_profile_crud_round_trips_preset(engine, source):
     assert updated["preset"] == "slow"
 
 
+def test_profile_max_dimension_can_be_cleared_to_keep_source_resolution(engine, source):
+    profile = conversion_profiles.create_profile(engine, {"name": "Small", "max_dimension": 720})
+    assert profile["max_dimension"] == 720
+
+    cleared = conversion_profiles.update_profile(engine, profile["id"], {**profile, "max_dimension": None})
+    assert cleared["max_dimension"] is None
+    # No limit configured -> never a scale filter, whatever the source size.
+    assert conversion.effective_max_dimension({"width": 3840, "height": 2160}, cleared["max_dimension"]) is None
+
+
+def test_tune_variant_with_zero_max_dimension_overrides_the_profile_limit(engine, source):
+    from app.jobs.convert import _effective_params
+
+    profile = conversion_profiles.create_profile(engine, {"name": "Limited", "max_dimension": 720})
+    # 0 from the tuning window's "original size" option beats the profile's 720.
+    params = _effective_params(profile, {"max_dimension": 0})
+    assert conversion.effective_max_dimension({"width": 3840, "height": 2160}, params["max_dimension"]) is None
+    assert conversion.encode_variant_suffix(profile, {"max_dimension": 0}) == "dsrc-crf26"
+    assert conversion.encode_variant_suffix(profile, {"max_dimension": 480}) == "d480-crf26"
+    unlimited = conversion_profiles.create_profile(engine, {"name": "Unlimited"})
+    assert conversion.encode_variant_suffix(unlimited, {"max_dimension": 0}) == "crf26"
+
+
 # --- production mode ----------------------------------------------------------
 
 
@@ -612,13 +635,14 @@ def test_convert_job_falls_back_to_software_when_hw_unavailable(engine, source, 
     assert conversion.probe_media(converted_path)["video_codec_name"] == "hevc"
 
     with engine.connect() as conn:
-        messages = [
-            row.message
-            for row in conn.execute(
-                text("SELECT message FROM app_events WHERE job_id = :id ORDER BY rowid"), {"id": job["id"]}
-            ).all()
-        ]
-    assert any("qsv hardware encoding unavailable on this host" in message for message in messages)
+        events = conn.execute(
+            text("SELECT level, message FROM app_events WHERE job_id = :id ORDER BY rowid"), {"id": job["id"]}
+        ).all()
+    # A warning (not just info): the profile asked for QSV and silently got CPU otherwise.
+    assert any(
+        event.level == "warning" and "asks for QSV hardware encoding, but it is not available on this host" in event.message
+        for event in events
+    )
 
 
 def test_convert_job_retries_with_software_after_hw_runtime_failure(engine, source, monkeypatch):
@@ -766,7 +790,7 @@ def test_convert_job_no_hw_mapping_falls_back_silently_logged(engine, source):
                 text("SELECT message FROM app_events WHERE job_id = :id ORDER BY rowid"), {"id": job["id"]}
             ).all()
         ]
-    assert any("No nvenc encoder for codec h265; using software encoder." in message for message in messages)
+    assert any("No nvenc encoder for codec h265; using software encoder (CPU)." in message for message in messages)
 
 
 # --- test mode -----------------------------------------------------------------

@@ -11,7 +11,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import cv2
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 JPEG_QUALITY = 85
 MARGIN_PX = 6
@@ -56,6 +56,36 @@ def _cover_resize(image: Image.Image, target_w: int, target_h: int) -> Image.Ima
     return resized.crop((left, top, left + target_w, top + target_h))
 
 
+def format_timestamp(seconds: float) -> str:
+    """`m:ss`, or `h:mm:ss` from one hour on (time from the video's start)."""
+    total = max(0, int(seconds))
+    hours, rest = divmod(total, 3600)
+    minutes, secs = divmod(rest, 60)
+    return f"{hours}:{minutes:02d}:{secs:02d}" if hours else f"{minutes}:{secs:02d}"
+
+
+def _draw_timestamps(canvas: Image.Image, stamps: list[tuple[str, float, float]], size: int) -> None:
+    """White labels with a small blurred drop shadow (so they read on both
+    light and dark frames). The shadow is drawn once for all labels into a
+    mask, blurred, and composited as black before the white text goes on."""
+    font = ImageFont.load_default(size)
+    pad = max(4, round(size * 0.4))
+    offset = max(1, round(size / 14))
+    shadow_mask = Image.new("L", canvas.size, 0)
+    shadow_draw = ImageDraw.Draw(shadow_mask)
+    for label, left, bottom in stamps:
+        position = (round(left) + pad, round(bottom) - pad)
+        shadow_draw.text((position[0] + offset, position[1] + offset), label, fill=255, font=font, anchor="ld")
+    shadow_mask = shadow_mask.filter(ImageFilter.GaussianBlur(max(1.0, size / 14)))
+    # Doubling the blurred mask keeps the shadow dense despite the blur.
+    shadow_mask = shadow_mask.point(lambda value: min(255, value * 2))
+    canvas.paste((0, 0, 0), (0, 0), shadow_mask)
+
+    draw = ImageDraw.Draw(canvas)
+    for label, left, bottom in stamps:
+        draw.text((round(left) + pad, round(bottom) - pad), label, fill=CAPTION_COLOR, font=font, anchor="ld")
+
+
 def render_collage(
     images: list,
     tiles: list[dict],
@@ -67,20 +97,27 @@ def render_collage(
     grid_rows: int,
     grid_cols: int,
     quality: int = JPEG_QUALITY,
+    timestamps: list[float] | None = None,
+    timestamp_size: int = 0,
 ) -> None:
     """Compose `images[i]` into `tiles[i]`'s cell on a `width` x `height`
     black canvas (the layout preset's `canvas_width`/`canvas_height`); the grid
     fills the full height and the caption is overlaid on the top-left corner
     (Specification §9.2.1). `tiles`/`images` must be the same length and in
-    matching order."""
+    matching order.
+
+    `timestamps[i]` (seconds from the video's start, same order as `tiles`)
+    is labelled in the bottom-left corner of tile *i* when `timestamp_size`
+    (font px) is above 0: white text with a soft drop shadow."""
     canvas = Image.new("RGB", (width, height), (0, 0, 0))
 
     grid_area_width = width - 2 * MARGIN_PX
     grid_area_height = height - 2 * MARGIN_PX
     cell_w = (grid_area_width - (grid_cols - 1) * GAP_PX) / grid_cols
     cell_h = (grid_area_height - (grid_rows - 1) * GAP_PX) / grid_rows
+    stamps: list[tuple[str, float, float]] = []  # (label, tile left, tile bottom)
 
-    for tile, image_bgr in zip(tiles, images):
+    for index, (tile, image_bgr) in enumerate(zip(tiles, images)):
         x = MARGIN_PX + tile["col"] * (cell_w + GAP_PX)
         y = MARGIN_PX + tile["row"] * (cell_h + GAP_PX)
         w = tile["span"] * cell_w + (tile["span"] - 1) * GAP_PX
@@ -89,6 +126,11 @@ def render_collage(
         pil_image = Image.fromarray(cv2.cvtColor(image_bgr, cv2.COLOR_BGR2RGB))
         fitted = _cover_resize(pil_image, max(1, round(w)), max(1, round(h)))
         canvas.paste(fitted, (round(x), round(y)))
+        if timestamp_size > 0 and timestamps is not None and index < len(timestamps):
+            stamps.append((format_timestamp(timestamps[index]), x, y + h))
+
+    if stamps:
+        _draw_timestamps(canvas, stamps, timestamp_size)
 
     draw = ImageDraw.Draw(canvas)
     font = ImageFont.load_default(CAPTION_FONT_SIZE_PX)

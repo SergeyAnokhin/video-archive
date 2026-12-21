@@ -234,6 +234,9 @@ def _encode_and_validate(
     def progress(message: str) -> None:
         service.log_event(engine, job_id, file_id, "info", "job_item_progress", message)
 
+    def warn(message: str) -> None:
+        service.log_event(engine, job_id, file_id, "warning", "job_item_progress", f"⚠️ {message}")
+
     t0 = time.monotonic()
     source_info = conversion.probe_media(source_path)
     if source_size is None:
@@ -258,10 +261,13 @@ def _encode_and_validate(
     effective_hw = requested_hw
     if requested_hw and requested_hw != "off":
         if not conversion.has_hw_mapping(params["video_codec"], requested_hw):
-            progress(f"No {requested_hw} encoder for codec {params['video_codec']}; using software encoder.")
+            warn(f"No {requested_hw} encoder for codec {params['video_codec']}; using software encoder (CPU).")
             effective_hw = "off"
         elif not getattr(hardware_accel.check_hardware_accel(), requested_hw, False):
-            progress(f"{requested_hw} hardware encoding unavailable on this host; using software encoder.")
+            warn(
+                f"The profile asks for {requested_hw.upper()} hardware encoding, but it is not available on this "
+                "host; using software encoder (CPU) instead."
+            )
             effective_hw = "off"
 
     # Whether the first attempt will also hardware-decode the source, on top

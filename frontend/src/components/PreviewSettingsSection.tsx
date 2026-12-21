@@ -483,6 +483,25 @@ export function PreviewSettingsSection() {
       </div>
       <p className="settings-modal__hint">{t('previewSettings.canvasHint')}</p>
 
+      {settings && (
+        <>
+          <label className="settings-modal__label">
+            {t('previewSettings.collageTimestampSize')}
+            <input
+              type="number"
+              min={0}
+              max={200}
+              className="settings-modal__input"
+              value={settings.collage_timestamp_size}
+              onChange={(event) =>
+                void updateSettings({ collage_timestamp_size: Math.max(0, Math.min(200, Number(event.target.value) || 0)) })
+              }
+            />
+          </label>
+          <p className="settings-modal__hint">{t('previewSettings.collageTimestampHint')}</p>
+        </>
+      )}
+
       <label className="settings-modal__label">
         {t('previewSettings.timelineFlow')}
         <select

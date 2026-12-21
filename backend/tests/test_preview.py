@@ -917,10 +917,12 @@ def test_preview_settings_singleton_roundtrip(engine):
     assert defaults["animated_segment_seconds"] == preview_settings.DEFAULT_ANIMATED_SEGMENT_SECONDS
     assert defaults["animated_transition"] == preview_settings.DEFAULT_ANIMATED_TRANSITION
     assert defaults["frame_seek_mode"] == preview_settings.DEFAULT_FRAME_SEEK_MODE
+    assert defaults["collage_timestamp_size"] == preview_settings.DEFAULT_COLLAGE_TIMESTAMP_SIZE
 
     updated = preview_settings.update_settings(
         engine,
         {
+            "collage_timestamp_size": 0,
             "folder_preview_frame_count": 6,
             "gif_max_width": 320,
             "gif_colors": 32,
@@ -937,7 +939,37 @@ def test_preview_settings_singleton_roundtrip(engine):
     assert updated["animated_segment_seconds"] == 0.8
     assert updated["animated_transition"] == "crossfade"
     assert updated["frame_seek_mode"] == "accurate"
+    assert updated["collage_timestamp_size"] == 0
     assert preview_settings.get_settings(engine) == updated
+
+
+def test_format_timestamp_minutes_seconds_and_hours():
+    assert preview_render.format_timestamp(0) == "0:00"
+    assert preview_render.format_timestamp(75.9) == "1:15"
+    assert preview_render.format_timestamp(3725) == "1:02:05"
+
+
+def _render_collage_for_test(dest, **kwargs):
+    import numpy as np
+
+    image = np.full((90, 160, 3), 128, dtype=np.uint8)
+    preview_render.render_collage(
+        [image], [{"row": 0, "col": 0, "span": 1, "type": "small"}], "", dest,
+        width=320, height=180, grid_rows=1, grid_cols=1, **kwargs,
+    )
+    return Image.open(dest).convert("RGB")
+
+
+def test_render_collage_draws_timestamp_only_when_size_is_set(tmp_path):
+    plain = _render_collage_for_test(tmp_path / "plain.jpg")
+    hidden = _render_collage_for_test(tmp_path / "hidden.jpg", timestamps=[75.0], timestamp_size=0)
+    labelled = _render_collage_for_test(tmp_path / "labelled.jpg", timestamps=[75.0], timestamp_size=24)
+
+    assert plain.tobytes() == hidden.tobytes()
+    assert plain.tobytes() != labelled.tobytes()
+    # The label sits in the bottom-left corner and is white-ish there; the opposite corner is untouched.
+    assert max(labelled.crop((0, 120, 120, 180)).convert("L").tobytes()) > 230
+    assert labelled.crop((200, 0, 320, 60)).tobytes() == plain.crop((200, 0, 320, 60)).tobytes()
 
 
 def test_migration_51_moves_canvas_size_into_presets(tmp_path):

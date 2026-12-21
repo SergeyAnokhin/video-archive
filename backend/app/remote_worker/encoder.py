@@ -137,10 +137,14 @@ def run_encode(
     effective_hw = requested_hw
     if requested_hw and requested_hw != "off":
         if not conversion.has_hw_mapping(params["video_codec"], requested_hw):
-            log("info", f"No {requested_hw} encoder for codec {params['video_codec']}; using software encoder.")
+            log("warning", f"⚠️ No {requested_hw} encoder for codec {params['video_codec']}; using software encoder (CPU).")
             effective_hw = "off"
         elif not getattr(hardware_accel.check_hardware_accel(), requested_hw, False):
-            log("info", f"{requested_hw} hardware encoding unavailable on this host; using software encoder.")
+            log(
+                "warning",
+                f"⚠️ The profile asks for {requested_hw.upper()} hardware encoding, but it is not available on "
+                "this host; using software encoder (CPU) instead.",
+            )
             effective_hw = "off"
 
     decode_backend = hardware_decode.decode_backend()

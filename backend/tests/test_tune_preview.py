@@ -72,6 +72,18 @@ def test_build_command_puts_seek_and_length_before_input(tmp_path):
     assert args[args.index("-t") + 1] == "2.5" and args.index("-t") < i
 
 
+def test_reference_clip_is_encoded_alone_before_the_variants():
+    from app.jobs.tune_preview import _chunks
+
+    # Item 0 is the reference: never shares a batch with a variant, so its
+    # encode does not slow the first variant's timing (and vice versa).
+    assert _chunks(5, 2, has_reference=True) == [[0], [1, 2], [3, 4]]
+    assert _chunks(3, 4, has_reference=True) == [[0], [1, 2]]
+    assert _chunks(5, 2, has_reference=False) == [[0, 1], [2, 3], [4]]
+    assert _chunks(1, 2, has_reference=True) == [[0]]
+    assert _chunks(0, 2, has_reference=True) == []
+
+
 # --- job ---------------------------------------------------------------------
 
 

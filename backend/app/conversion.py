@@ -427,6 +427,9 @@ def encode_variant_suffix(profile: dict, overrides: dict) -> str:
     max_dimension = overrides.get("max_dimension", profile.get("max_dimension"))
     if max_dimension:
         parts.append(f"d{max_dimension}")
+    elif "max_dimension" in overrides and profile.get("max_dimension"):
+        # Explicit 0 = "keep the source size" against a profile that limits it.
+        parts.append("dsrc")
 
     crf = overrides.get("crf", profile["crf"])
     parts.append(f"crf{crf}")

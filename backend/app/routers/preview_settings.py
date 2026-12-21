@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Literal
 
 from fastapi import APIRouter
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app import preview_settings as service
 from app.db import get_engine
@@ -21,6 +21,9 @@ class PreviewSettingsRequest(BaseModel):
     animated_segment_seconds: float = service.DEFAULT_ANIMATED_SEGMENT_SECONDS
     animated_transition: Literal["cut", "crossfade"] = service.DEFAULT_ANIMATED_TRANSITION
     frame_seek_mode: Literal["keyframe", "accurate"] = service.DEFAULT_FRAME_SEEK_MODE
+    collage_timestamp_size: int = Field(
+        service.DEFAULT_COLLAGE_TIMESTAMP_SIZE, ge=0, le=service.MAX_COLLAGE_TIMESTAMP_SIZE
+    )
 
 
 @router.get("/preview-settings")

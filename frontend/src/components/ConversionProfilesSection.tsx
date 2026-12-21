@@ -208,7 +208,10 @@ export function ConversionProfilesSection() {
           </button>
         </div>
       ) : (
+        // The form keeps its fields in useState(initial...), so it must be
+        // remounted whenever another profile (or a duplicate) is picked.
         <ConversionProfileForm
+          key={editing === 'new' ? 'new' : editing.id || `duplicate:${editing.name}`}
           initial={editing === 'new' ? null : editing}
           onCancel={() => setEditing(null)}
           onSaved={async () => {

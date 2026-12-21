@@ -194,6 +194,21 @@ def _produce_clip_remote(
         lease.release()
 
 
+def _chunks(total: int, worker_count: int, *, has_reference: bool) -> list[list[int]]:
+    """Item indexes grouped into batches that encode at the same time. The
+    reference ("Original") clip, item 0, always runs alone and first: it
+    would otherwise compete for CPU with the first variant and distort the
+    encode times the window shows for comparing profiles' speed."""
+    start = 0
+    batches: list[list[int]] = []
+    if has_reference and total > 0:
+        batches.append([0])
+        start = 1
+    for index in range(start, total, worker_count):
+        batches.append(list(range(index, min(index + worker_count, total))))
+    return batches
+
+
 class _LazyFullCopy:
     """The whole source downloaded at most once, on first need (the fallback
     when a ranged read fails), and cleaned up with the job's `ExitStack`."""
@@ -309,21 +324,18 @@ def run_tune_preview_job(engine, job: dict) -> tuple[str, str]:
                 service.log_event(engine, job["id"], row.id, "error", "job_item_failed", f"Clip {suffix} failed: {exc}")
                 return False
 
-        index = 0
-        while index < total:
+        for chunk in _chunks(total, worker_count, has_reference=bool(params.get("reference_clip"))):
             stop = service.check_stop_requested(job["id"])
             if stop or tune_preview.is_closed(session_id):
                 message = f"Cancelled after {processed} of {total} clip(s)."
                 service.log_event(engine, job["id"], None, "info", "job_cancel_honored", message)
                 return "cancelled", message
-            chunk = list(range(index, min(index + worker_count, total)))
             with ThreadPoolExecutor(max_workers=len(chunk)) as executor:
                 for ok in executor.map(_one, chunk):
                     if ok:
                         processed += 1
                     else:
                         failed += 1
-            index += worker_count
 
     summary = f"Produced {processed} of {total} preview clip(s)"
     if failed:

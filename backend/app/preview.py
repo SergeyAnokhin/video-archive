@@ -131,6 +131,7 @@ def generate_file_preview(
     animated_segment_seconds: float = GIF_DEFAULT_SEGMENT_SECONDS,
     animated_transition: str = "cut",
     frame_seek_mode: str = "keyframe",
+    collage_timestamp_size: int = 0,
     max_workers: int = 1,
     on_stage: Callable[[str], None] | None = None,
 ) -> tuple[dict, list]:
@@ -261,6 +262,8 @@ def generate_file_preview(
         ordered_images, tiles, video_path.name, dest_path,
         width=layout["canvas_width"], height=layout["canvas_height"],
         grid_rows=layout["grid_rows"], grid_cols=layout["grid_cols"],
+        timestamps=[timestamps[assignment[i]] for i in range(len(tiles))],
+        timestamp_size=collage_timestamp_size,
     )
     stage(f"Rendered collage image in {time.monotonic() - t0:.2f}s")
 

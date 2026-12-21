@@ -51,6 +51,12 @@ DEFAULT_ANIMATED_TRANSITION = "cut"
 FRAME_SEEK_MODES = ("keyframe", "accurate")
 DEFAULT_FRAME_SEEK_MODE = "keyframe"
 
+# Collage frame time label (user request, chat 2026-12-22): "m:ss from the
+# start" in the corner of each frame, so a tuning/quality check knows which
+# moment of the video a tile shows. Size in px on the collage canvas; 0 = off.
+DEFAULT_COLLAGE_TIMESTAMP_SIZE = 28
+MAX_COLLAGE_TIMESTAMP_SIZE = 200
+
 
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
@@ -65,6 +71,7 @@ def _row_to_dict(row) -> dict:
         "animated_segment_seconds": row.animated_segment_seconds,
         "animated_transition": row.animated_transition,
         "frame_seek_mode": row.frame_seek_mode,
+        "collage_timestamp_size": row.collage_timestamp_size,
         "updated_at": row.updated_at,
     }
 
@@ -89,6 +96,7 @@ def update_settings(engine, data: dict) -> dict:
                     animated_segment_seconds = :animated_segment_seconds,
                     animated_transition = :animated_transition,
                     frame_seek_mode = :frame_seek_mode,
+                    collage_timestamp_size = :collage_timestamp_size,
                     updated_at = :now
                 WHERE id = 1
                 """
@@ -101,6 +109,9 @@ def update_settings(engine, data: dict) -> dict:
                 "animated_segment_seconds": data.get("animated_segment_seconds", DEFAULT_ANIMATED_SEGMENT_SECONDS),
                 "animated_transition": data.get("animated_transition", DEFAULT_ANIMATED_TRANSITION),
                 "frame_seek_mode": data.get("frame_seek_mode", DEFAULT_FRAME_SEEK_MODE),
+                "collage_timestamp_size": max(
+                    0, min(MAX_COLLAGE_TIMESTAMP_SIZE, int(data.get("collage_timestamp_size", DEFAULT_COLLAGE_TIMESTAMP_SIZE)))
+                ),
                 "now": now,
             },
         )

@@ -1149,4 +1149,9 @@ MIGRATIONS: dict[int, list[str]] = {
     64: [
         "ALTER TABLE files ADD COLUMN conversion_marker TEXT",
     ],
+    # Size (px) of the "m:ss from the start" label drawn in the corner of
+    # every collage frame; 0 hides it. See `app/preview_render.py`.
+    65: [
+        "ALTER TABLE preview_settings ADD COLUMN collage_timestamp_size INTEGER NOT NULL DEFAULT 28",
+    ],
 }

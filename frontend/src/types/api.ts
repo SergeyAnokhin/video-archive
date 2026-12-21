@@ -420,6 +420,7 @@ export interface PreviewSettings {
   animated_segment_seconds: number
   animated_transition: AnimatedTransition
   frame_seek_mode: FrameSeekMode
+  collage_timestamp_size: number
   updated_at: string
 }
 

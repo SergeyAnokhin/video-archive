@@ -77,7 +77,9 @@ const HARDWARE_LABEL_KEY: Record<string, string> = {
 // Common longest-side values in the range typically used for compact
 // archival/test variants (480-1024px) so the dimension sweep can offer a
 // standard-resolution checklist instead of typing a min/max/step range.
-const DIMENSION_PRESETS = [480, 640, 720, 960, 1024]
+// `0` = no limit: the variant keeps the source resolution, whatever the
+// profile's own max dimension says (the backend treats 0 as "not set").
+const DIMENSION_PRESETS = [0, 480, 640, 720, 960, 1024]
 
 const PRESET_OPTIONS = [
   'ultrafast', 'superfast', 'veryfast', 'faster', 'fast', 'medium', 'slow', 'slower', 'veryslow',
@@ -121,7 +123,10 @@ export function FileTuneModal({ file, onClose, onStarted }: FileTuneModalProps) 
   const { profiles, loading, refresh: refreshProfiles, ensureDefaultProfile } = useConversionProfiles()
   const backendStatus = useBackendStatus()
   const hardwareInfo = backendStatus.phase === 'ready' ? backendStatus.appInfo.hardware_accel : null
-  const hardwareOptions = ['off', ...(hardwareInfo?.qsv ? ['qsv'] : []), ...(hardwareInfo?.vaapi ? ['vaapi'] : [])]
+  // QSV is always offered: this server may lack it while a remote worker has
+  // it, and an engine missing on the machine that encodes falls back to CPU
+  // (with a warning in the job log).
+  const hardwareOptions = ['off', 'qsv', ...(hardwareInfo?.vaapi ? ['vaapi'] : [])]
   const [profileId, setProfileId] = useState(profiles.find((p) => p.is_default)?.id ?? profiles[0]?.id ?? '')
   const [rows, setRows] = useState<VariantRow[]>([])
   // Last-used inputs (utils/tuneSettings.ts) are the defaults; each field is
@@ -366,7 +371,8 @@ export function FileTuneModal({ file, onClose, onStarted }: FileTuneModalProps) 
 
   function describeOverride(override: VariantOverride): string {
     const parts: string[] = []
-    if (override.max_dimension) parts.push(`${override.max_dimension}px`)
+    if (override.max_dimension === 0) parts.push(t('convertDialog.variantNoResize'))
+    else if (override.max_dimension) parts.push(`${override.max_dimension}px`)
     if (override.crf !== undefined) parts.push(`CRF ${override.crf}`)
     if (override.video_codec) parts.push(override.video_codec.toUpperCase())
     if (override.preset) parts.push(t(PRESET_LABEL_KEY[override.preset]))
@@ -676,6 +682,9 @@ export function FileTuneModal({ file, onClose, onStarted }: FileTuneModalProps) 
                           }
                         />
                         {t(HARDWARE_LABEL_KEY[option])}
+                        {option === 'qsv' && hardwareInfo && !hardwareInfo.qsv
+                          ? ` (${t('conversionProfiles.hardwareAccelUnavailable')})`
+                          : ''}
                       </label>
                     ))}
                   </div>
@@ -742,7 +751,7 @@ export function FileTuneModal({ file, onClose, onStarted }: FileTuneModalProps) 
                         checked={sweepDimensions.includes(value)}
                         onChange={() => toggleSweepDimension(value)}
                       />
-                      {value}px
+                      {value === 0 ? t('convertDialog.variantNoResize') : `${value}px`}
                     </label>
                   ))}
                 </div>
@@ -794,7 +803,8 @@ export function FileTuneModal({ file, onClose, onStarted }: FileTuneModalProps) 
                   {rows.map((row) => (
                     <div key={row.key} className="convert-dialog__variant-row">
                       <span>
-                        {row.maxDimension && `${t('convertDialog.variantMaxDimension')}: ${row.maxDimension}`}
+                        {row.maxDimension &&
+                          `${t('convertDialog.variantMaxDimension')}: ${row.maxDimension === '0' ? t('convertDialog.variantNoResize') : row.maxDimension}`}
                         {row.crf && `${t('convertDialog.variantCrf')}: ${row.crf}`}
                         {row.codec && row.codec.toUpperCase()}
                         {row.preset && `${t('convertDialog.variantPreset')}: ${t(PRESET_LABEL_KEY[row.preset])}`}
@@ -952,7 +962,8 @@ function VariantResultRow({ item, override, baseProfile, onPromoted }: VariantRe
           name,
           video_codec: override.video_codec ?? baseProfile.video_codec,
           container: baseProfile.container,
-          max_dimension: override.max_dimension ?? baseProfile.max_dimension,
+          // 0 = "keep the source resolution" -> a profile with no limit (null).
+          max_dimension: override.max_dimension === undefined ? baseProfile.max_dimension : override.max_dimension || null,
           crf: override.crf ?? baseProfile.crf,
           drop_audio: baseProfile.drop_audio,
           preset: override.preset ?? baseProfile.preset,
