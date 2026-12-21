@@ -41,6 +41,11 @@ def list_conversion_profiles():
     return {"profiles": service.list_profiles(get_engine())}
 
 
+@router.get("/conversion-profiles/usage")
+def conversion_profiles_usage():
+    return {"usage": service.usage_stats(get_engine())}
+
+
 @router.post("/conversion-profiles")
 def create_conversion_profile(body: ProfileRequest):
     return service.create_profile(get_engine(), body.model_dump())

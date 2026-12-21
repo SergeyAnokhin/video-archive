@@ -155,6 +155,46 @@ def test_profile_max_dimension_can_be_cleared_to_keep_source_resolution(engine, 
     assert conversion.effective_max_dimension({"width": 3840, "height": 2160}, cleared["max_dimension"]) is None
 
 
+def test_profile_usage_counts_converted_files_and_skips_test_artifacts(engine, source):
+    a = conversion_profiles.create_profile(engine, {"name": "A"})
+    b = conversion_profiles.create_profile(engine, {"name": "B"})
+    unused = conversion_profiles.create_profile(engine, {"name": "Unused"})
+    now = "2026-12-20T10:00:00+00:00"
+    names = [
+        ("one.mp4", a["id"], "2026-12-01T10:00:00+00:00"),
+        ("two.mp4", a["id"], now),
+        ("three.mp4", b["id"], now),
+        ("two.variant-crf30.mp4", a["id"], now),  # tuning variant: not a conversion
+        ("two.original.mp4", a["id"], now),  # preserved original
+        ("untouched.mp4", None, None),
+    ]
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                "INSERT INTO directories (id, source_id, relative_path, name, parent_relative_path, "
+                "has_folder_preview, last_scanned_at, created_at, updated_at) "
+                "VALUES ('d0', :sid, '', 'root', NULL, 0, :t, :t, :t)"
+            ),
+            {"sid": source["id"], "t": now},
+        )
+        for index, (name, profile_id, converted_at) in enumerate(names):
+            conn.execute(
+                text(
+                    "INSERT INTO files (id, source_id, directory_id, relative_path, file_name, extension, "
+                    "size_bytes, discovered_at, last_scanned_at, is_video_supported, converted_at, "
+                    "last_conversion_profile_id, created_at, updated_at) "
+                    "VALUES (:id, :sid, 'd0', :rel, :name, 'mp4', 1, :t, :t, 1, :conv, :pid, :t, :t)"
+                ),
+                {"id": f"f{index}", "sid": source["id"], "rel": name, "name": name, "t": now,
+                 "conv": converted_at, "pid": profile_id},
+            )
+
+    usage = conversion_profiles.usage_stats(engine)
+    assert usage[a["id"]] == {"files": 2, "last_used_at": now}
+    assert usage[b["id"]]["files"] == 1
+    assert unused["id"] not in usage
+
+
 def test_tune_variant_with_zero_max_dimension_overrides_the_profile_limit(engine, source):
     from app.jobs.convert import _effective_params
 

@@ -61,6 +61,32 @@ def list_profiles(engine) -> list[dict]:
     return [_row_to_dict(row) for row in rows]
 
 
+def usage_stats(engine) -> dict[str, dict]:
+    """`{profile_id: {"files": n, "last_used_at": iso | None}}` for the active
+    source: how many library files were last converted with each profile (a
+    file reconverted with another profile counts for the newer one) and when
+    the latest of them was converted. Preserved originals, tuning variants and
+    tuning clips are not conversions and are left out."""
+    from app.media import is_test_artifact
+
+    with engine.connect() as conn:
+        rows = conn.execute(
+            text(
+                "SELECT last_conversion_profile_id AS profile_id, file_name, converted_at "
+                "FROM files WHERE last_conversion_profile_id IS NOT NULL"
+            )
+        ).all()
+    stats: dict[str, dict] = {}
+    for row in rows:
+        if is_test_artifact(row.file_name):
+            continue
+        entry = stats.setdefault(row.profile_id, {"files": 0, "last_used_at": None})
+        entry["files"] += 1
+        if row.converted_at and (entry["last_used_at"] is None or row.converted_at > entry["last_used_at"]):
+            entry["last_used_at"] = row.converted_at
+    return stats
+
+
 def get_profile(engine, profile_id: str) -> dict | None:
     with engine.connect() as conn:
         row = conn.execute(

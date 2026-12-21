@@ -298,6 +298,11 @@ export interface ImageTuneApplyResponse {
   height: number
 }
 
+export interface ConversionProfileUsage {
+  files: number
+  last_used_at: string | null
+}
+
 export interface ConversionProfile {
   id: string
   name: string

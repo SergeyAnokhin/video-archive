@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { useConversionProfiles } from '../context/ConversionProfilesContext'
 import { api, tryApi } from '../api/client'
 import { useBackendStatus } from '../hooks/useBackendStatus'
-import type { ConversionProfile, ConversionSettings } from '../types/api'
+import type { ConversionProfile, ConversionProfileUsage, ConversionSettings } from '../types/api'
 
 type ProfileFormValue = ConversionProfile | 'new' | null
 
@@ -96,6 +96,29 @@ export function ConversionProfilesSection() {
   const { profiles, refresh } = useConversionProfiles()
   const [editing, setEditing] = useState<ProfileFormValue>(null)
   const [busyId, setBusyId] = useState<string | null>(null)
+  const [usage, setUsage] = useState<Record<string, ConversionProfileUsage>>({})
+
+  // Re-read whenever the profile list changes (also after a save/delete).
+  useEffect(() => {
+    let cancelled = false
+    void tryApi<{ usage: Record<string, ConversionProfileUsage> }>('/api/conversion-profiles/usage').then((data) => {
+      if (data && !cancelled) setUsage(data.usage)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [profiles])
+
+  function usageText(profileId: string): string {
+    const entry = usage[profileId]
+    if (!entry || entry.files === 0) return t('conversionProfiles.usageNone')
+    const text = t('conversionProfiles.usageFiles', { count: entry.files })
+    if (!entry.last_used_at) return text
+    const date = new Date(entry.last_used_at)
+    return Number.isNaN(date.getTime())
+      ? text
+      : `${text} · ${t('conversionProfiles.usageLast', { date: date.toLocaleDateString() })}`
+  }
 
   async function handleDelete(id: string) {
     setBusyId(id)
@@ -155,6 +178,7 @@ export function ConversionProfilesSection() {
                   : t('conversionProfiles.noResize'),
               })}
             </p>
+            <p className="settings-modal__hint">📊 {usageText(profile.id)}</p>
           </div>
           <div className="settings-modal__actions">
             {!profile.is_default && (
