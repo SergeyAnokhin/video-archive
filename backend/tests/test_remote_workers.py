@@ -391,6 +391,9 @@ def test_tuning_clips_are_encoded_by_the_worker(engine, source, monkeypatch):
     assert not list((source["root"] / "clips").glob(".clip.convert-*"))
     assert len(tune_preview.session_clips(engine, session)) == 2
     assert "[laptop]" in _messages(engine, job["id"])
+    # The finished items say which worker encoded them (the tuning window shows it next to the clip time).
+    done = [i["message"] for i in service.get_job_items(engine, job["id"])]
+    assert done == ["Clip produced on worker 'laptop'."] * 2
 
 
 # --- where an item runs (execution target) ----------------------------------------------

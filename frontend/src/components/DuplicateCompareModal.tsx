@@ -27,6 +27,8 @@ function videoTile(file: DuplicateSide, isOriginal: boolean, other: DuplicateSid
     sizeBytes: file.size_bytes,
     sizeIsEstimate: false,
     sizeRatio: !isOriginal && file.size_bytes && other.size_bytes ? file.size_bytes / other.size_bytes : null,
+    encodeSeconds: null,
+    workerName: null,
     isOriginal,
   }
 }

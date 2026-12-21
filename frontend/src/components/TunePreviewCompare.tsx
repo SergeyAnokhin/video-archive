@@ -1,8 +1,11 @@
-import { Check, Columns2, GripVertical, LayoutGrid, Maximize2, Minimize2, Pause, Play, Repeat, RotateCcw } from 'lucide-react'
+import {
+  Check, Columns2, Cpu, GripVertical, LayoutGrid, Maximize2, Minimize2, Pause, Play, Repeat, RotateCcw, Server, Timer,
+} from 'lucide-react'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { formatSize } from '../utils/format'
+import { formatSize, type DurationUnitLabels } from '../utils/format'
 import { computeSyncCorrection } from '../utils/syncedPlayback'
+import { formatClipTime } from '../utils/tunePreviewTiming'
 import {
   clampViewport,
   computeVideoRect,
@@ -30,6 +33,10 @@ export interface TuneTileData {
   sizeIsEstimate: boolean
   /** Size relative to the original (1 = same), for variants. */
   sizeRatio: number | null
+  /** How long this fragment took to encode, seconds; null for the untouched original or while unfinished. */
+  encodeSeconds: number | null
+  /** Remote worker that encoded the fragment; null = this backend. */
+  workerName: string | null
   isOriginal: boolean
 }
 
@@ -375,6 +382,28 @@ function TuneTile({
     : null
   const details = [videoSize.w > 0 ? `${videoSize.w}×${videoSize.h}` : null, sizeText].filter(Boolean)
 
+  // Encode time of this fragment, right after the size and its percentage.
+  const units: DurationUnitLabels = {
+    day: t('jobs.unitShort.day'),
+    hour: t('jobs.unitShort.hour'),
+    minute: t('jobs.unitShort.minute'),
+    second: t('jobs.unitShort.second'),
+  }
+  const timing =
+    tile.encodeSeconds !== null ? (
+      <span
+        className="tune-tile__timing"
+        title={
+          tile.workerName
+            ? t('tunePreview.encodedOnWorker', { name: tile.workerName })
+            : t('tunePreview.encodedLocally')
+        }
+      >
+        <Timer size={11} /> {formatClipTime(tile.encodeSeconds, units)}{' '}
+        {tile.workerName ? <Server size={11} /> : <Cpu size={11} />}
+      </span>
+    ) : null
+
   let status: string | null = null
   if (tile.state === 'failed') status = tile.message || t('tunePreview.failed')
   else if (tile.state === 'encoding') status = t('tunePreview.encoding', { pct: Math.round(tile.progress ?? 0) })
@@ -434,7 +463,13 @@ function TuneTile({
         {/* Replaces the caption under the clip while the comparison is maximized (CSS toggles which one shows). */}
         <div className="tune-tile__label">
           <strong>{tile.title}</strong>
-          {details.length > 0 && <span>{details.join(' · ')}</span>}
+          {(details.length > 0 || timing) && (
+            <span>
+              {details.join(' · ')}
+              {details.length > 0 && timing && ' · '}
+              {timing}
+            </span>
+          )}
         </div>
         {status && (
           <div className={`tune-tile__status${tile.state === 'failed' || playbackError ? ' tune-tile__status--error' : ''}`}>
@@ -450,12 +485,11 @@ function TuneTile({
       <div className="tune-tile__caption">
         <div className="tune-tile__caption-text">
           <strong className="tune-tile__title">{tile.title}</strong>
-          {details.length > 0 && (
-            <span
-              className="tune-tile__details"
-              title={tile.sizeIsEstimate ? t('tunePreview.estimateTitle') : undefined}
-            >
-              {details.join(' · ')}
+          {(details.length > 0 || timing) && (
+            <span className="tune-tile__details">
+              <span title={tile.sizeIsEstimate ? t('tunePreview.estimateTitle') : undefined}>{details.join(' · ')}</span>
+              {details.length > 0 && timing && ' · '}
+              {timing}
             </span>
           )}
         </div>

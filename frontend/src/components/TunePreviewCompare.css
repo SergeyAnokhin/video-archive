@@ -195,6 +195,13 @@
   color: var(--color-text-muted);
 }
 
+.tune-tile__timing {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  vertical-align: bottom;
+}
+
 .tune-tile__choose--on {
   background: var(--color-success);
   border-color: var(--color-success);

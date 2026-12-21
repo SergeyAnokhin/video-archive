@@ -65,6 +65,16 @@ REFERENCE_OVERRIDES = {
 }
 
 
+# The finished item's message tells the tuning window where the clip was
+# encoded (it shows the time next to this); the frontend parses the worker
+# form in `utils/tunePreviewTiming.ts`, so keep the two in step.
+CLIP_PRODUCED_LOCALLY = "Clip produced."
+
+
+def clip_produced_on_worker(worker_name: str) -> str:
+    return f"Clip produced on worker '{worker_name}'."
+
+
 def _clip_params(profile: dict, overrides: dict) -> dict:
     params = _effective_params(profile, overrides)
     params["container"] = _CONTAINER
@@ -118,11 +128,12 @@ def _produce_clip(
 def _produce_clip_remote(
     engine, job_id: str, session_id: str, item_id: str, access: SourceAccess, row, profile: dict, overrides: dict,
     suffix: str, start: float, duration: float, execution: str = "auto",
-) -> str | None:
-    """The clip encoded by a remote worker (see `jobs/convert_remote.py`), or
-    `None` when no worker is online / it could not do it and the caller should
-    encode here. Same landing rules as `_produce_clip`: a closed window never
-    gets a clip, the path is registered before it is committed."""
+) -> tuple[str, str] | None:
+    """`(clip path, worker name)` for a clip encoded by a remote worker (see
+    `jobs/convert_remote.py`), or `None` when no worker is online / it could
+    not do it and the caller should encode here. Same landing rules as
+    `_produce_clip`: a closed window never gets a clip, the path is registered
+    before it is committed."""
     if execution == "local":
         return None
     lease, problems = remote_workers.acquire(engine, row.source_id)
@@ -178,7 +189,7 @@ def _produce_clip_remote(
             outcome.result["duration"], outcome.result["output_probe"],
         )
         tune_preview.remove_clip_if_closed(engine, session_id, clip_rel)
-        return clip_rel
+        return clip_rel, worker["name"]
     finally:
         lease.release()
 
@@ -283,13 +294,15 @@ def run_tune_preview_job(engine, job: dict) -> tuple[str, str]:
 
             try:
                 # A remote worker takes the clip when one is online; `None` = encode here.
-                clip_rel = _produce_clip_remote(
+                remote = _produce_clip_remote(
                     engine, job["id"], session_id, item_id, access, row, profile, variants[index], suffix, start,
                     duration, params.get("execution", "auto"),
                 )
-                if clip_rel is None:
-                    clip_rel = _produce_here()
-                service.complete_job_item(engine, item_id, output_ref=clip_rel, message="Clip produced.")
+                if remote is None:
+                    clip_rel, message = _produce_here(), CLIP_PRODUCED_LOCALLY
+                else:
+                    clip_rel, message = remote[0], clip_produced_on_worker(remote[1])
+                service.complete_job_item(engine, item_id, output_ref=clip_rel, message=message)
                 return True
             except Exception as exc:  # noqa: BLE001 - one clip's failure must not abort the others
                 service.fail_job_item(engine, item_id, message=str(exc))

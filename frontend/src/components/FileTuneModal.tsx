@@ -7,6 +7,7 @@ import { api, ApiError, tryApi } from '../api/client'
 import { useBackendStatus } from '../hooks/useBackendStatus'
 import type { FileEntry, FileMediaInfo, JobItem, TunePreviewClip, VariantOverride } from '../types/api'
 import { estimateFullSize, fragmentSeconds } from '../utils/sizeEstimate'
+import { clipEncodeSeconds, clipWorkerName } from '../utils/tunePreviewTiming'
 import { loadTuneSettings, saveTuneSettings } from '../utils/tuneSettings'
 import { TunePreviewCompare, type TuneTileData } from './TunePreviewCompare'
 import { ExecutionTargetSelect } from './ExecutionTargetSelect'
@@ -399,6 +400,8 @@ export function FileTuneModal({ file, onClose, onStarted }: FileTuneModalProps) 
         sizeBytes: file.size_bytes,
         sizeIsEstimate: false,
         sizeRatio: null,
+        encodeSeconds: clipEncodeSeconds(item),
+        workerName: clipWorkerName(item),
         isOriginal: true,
       }
     } else {
@@ -413,6 +416,8 @@ export function FileTuneModal({ file, onClose, onStarted }: FileTuneModalProps) 
         sizeBytes: file.size_bytes,
         sizeIsEstimate: false,
         sizeRatio: null,
+        encodeSeconds: null,
+        workerName: null,
         isOriginal: true,
       }
     }
@@ -437,6 +442,8 @@ export function FileTuneModal({ file, onClose, onStarted }: FileTuneModalProps) 
         sizeBytes: estimate ?? clip?.size_bytes ?? null,
         sizeIsEstimate: estimate !== null,
         sizeRatio: estimate !== null && file.size_bytes > 0 ? estimate / file.size_bytes : null,
+        encodeSeconds: state === 'ready' ? clipEncodeSeconds(item) : null,
+        workerName: clipWorkerName(item),
         isOriginal: false,
       }
     })
