@@ -1143,4 +1143,10 @@ MIGRATIONS: dict[int, list[str]] = {
         "ALTER TABLE performance_settings ADD COLUMN worker_poll_seconds INTEGER NOT NULL DEFAULT 5",
         "ALTER TABLE performance_settings ADD COLUMN worker_lost_after_seconds INTEGER NOT NULL DEFAULT 60",
     ],
+    # The conversion marker found in (or written into) the file's own metadata,
+    # kept as its raw `va_conversion` value so the info panel can show the
+    # encode parameters without re-reading the file.
+    64: [
+        "ALTER TABLE files ADD COLUMN conversion_marker TEXT",
+    ],
 }

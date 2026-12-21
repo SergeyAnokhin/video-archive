@@ -32,7 +32,8 @@ class EncodeFailed(Exception):
 
 class EncodeSkipped(Exception):
     """Nothing to keep, source untouched, temp output already deleted: either
-    the output saved too little (`code="skipped"`) or the source already
+    the output saved too little (`code="skipped"`, with `reduction_percent` and
+    the source's probe in `result` so the backend can record the attempt) or the source already
     carries the conversion marker (`code="already_marked"`, with its probe in
     `result` so the backend can adopt the marker into its database)."""
 
@@ -246,7 +247,10 @@ def run_encode(
                 f"({format_size(output_size)} vs {format_size(source_size)})"
             )
             log("warning", message)
-            raise EncodeSkipped(message)
+            raise EncodeSkipped(
+                message,
+                result={"reduction_percent": reduction, "source_probe": source_info},
+            )
 
     return {
         "duration": duration,

@@ -258,20 +258,30 @@ def test_test_mode_keeps_the_original_next_to_the_worker_output(engine, source, 
 
 
 @needs_ffmpeg
-def test_too_small_a_saving_keeps_the_original_when_the_worker_encodes(engine, source, monkeypatch):
+def test_too_small_a_saving_keeps_the_streams_and_marks_the_file_via_the_worker(engine, source, monkeypatch):
+    from app import conversion_marker
+
     make_video(source["root"] / "clips" / "clip.mp4", size="320x240", duration=1.0)
     scan_source(engine, source["id"], source["root"])
     profile = _prepare(engine, source, monkeypatch)
-    conversion_settings.update_settings(engine, {"min_size_reduction_percent": 99})
-    original_bytes = (source["root"] / "clips" / "clip.mp4").read_bytes()
+    conversion_settings.update_settings(engine, {"min_size_reduction_percent": 90})
+    path = source["root"] / "clips" / "clip.mp4"
+    before = conversion.probe_media(path)
     row = _file(engine, "clips/clip.mp4")
 
     job = _run_file_job(engine, row.id, profile["id"])
 
     assert job["status"] == "completed"
-    assert (source["root"] / "clips" / "clip.mp4").read_bytes() == original_bytes
     assert not list((source["root"] / "clips").glob(".clip.convert-*"))
-    assert _file(engine, "clips/clip.mp4").converted_at is None
+    after = conversion.probe_media(path)
+    assert after["video_codec_name"] == before["video_codec_name"]  # not re-encoded
+    marker = conversion_marker.read_marker(after)
+    assert marker["skipped"] == "1" and marker["profile"] == "P"
+    # Recorded, so the next run does not try this file again.
+    updated = _file(engine, "clips/clip.mp4")
+    assert updated.converted_at is not None
+    assert conversion_marker.parse_marker(updated.conversion_marker)["skipped"] == "1"
+    assert "Marking on remote worker 'laptop'" in _messages(engine, job["id"])
 
 
 @needs_ffmpeg

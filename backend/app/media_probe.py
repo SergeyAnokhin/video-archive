@@ -120,7 +120,7 @@ def _probe_and_persist(
                     SET width = :width, height = :height, video_codec = :video_codec,
                         format_name = :format_name, bit_rate = :bit_rate,
                         duration_seconds = COALESCE(:duration, duration_seconds),
-                        media_probed_at = :now
+                        media_probed_at = :now, conversion_marker = :marker
                     WHERE id = :id AND media_probed_at IS NULL
                       AND size_bytes = :size_bytes AND modified_at IS :modified_at
                     """
@@ -133,6 +133,7 @@ def _probe_and_persist(
                     "format_name": info.get("format_name"),
                     "bit_rate": info.get("bit_rate"),
                     "duration": info.get("duration"),
+                    "marker": conversion_marker.raw_marker(info),
                     "now": datetime.now(timezone.utc).isoformat(),
                     "size_bytes": size_bytes,
                     "modified_at": modified_at,

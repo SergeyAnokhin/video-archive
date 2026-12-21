@@ -13,7 +13,7 @@ from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
 from sqlalchemy import text
 
-from app import file_ops, image_thumbs, media_probe, preview_cache, quick_tag, similarity
+from app import conversion_marker, file_ops, image_thumbs, media_probe, preview_cache, quick_tag, similarity
 from app.conversion_profiles import get_profile
 from app.db import get_engine
 from app.media import (
@@ -256,7 +256,7 @@ def get_file_media_info(file_id: str):
         row = conn.execute(
             text(
                 """
-                SELECT f.relative_path, f.last_conversion_profile_id,
+                SELECT f.relative_path, f.last_conversion_profile_id, f.conversion_marker,
                        f.extension, f.size_bytes, f.modified_at,
                        f.width, f.height, f.video_codec, f.format_name,
                        f.bit_rate, f.duration_seconds, f.media_probed_at,
@@ -282,6 +282,7 @@ def get_file_media_info(file_id: str):
             "duration": row.duration_seconds,
             "bit_rate": row.bit_rate,
             "conversion_profile": profile,
+            "conversion_marker": conversion_marker.to_api(row.conversion_marker),
             "probe_failed": False,
         }
 
@@ -318,6 +319,7 @@ def _probe_media_info_response(info: dict | None, profile: dict | None) -> dict:
         "duration": info.get("duration") if info else None,
         "bit_rate": info.get("bit_rate") if info else None,
         "conversion_profile": profile,
+        "conversion_marker": conversion_marker.to_api(conversion_marker.raw_marker(info)),
         "probe_failed": info is None,
     }
 

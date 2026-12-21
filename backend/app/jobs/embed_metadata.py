@@ -69,8 +69,8 @@ def _marker_texts(engine, row, source_info: dict) -> tuple[str, str | None]:
     return marker_text, conversion_marker.collect_tags_value(engine, row.id)
 
 
-def _record_rewritten(engine, access: SourceAccess, row, bit_rate: int | None) -> None:
-    """The file was swapped on the source: store its new size/mtime."""
+def _record_rewritten(engine, access: SourceAccess, row, bit_rate: int | None, marker_text: str) -> None:
+    """The file was swapped on the source: store its new size/mtime and marker."""
     stat = access.stat_rel(row.relative_path)
     now = _now()
     with engine.begin() as conn:
@@ -79,21 +79,27 @@ def _record_rewritten(engine, access: SourceAccess, row, bit_rate: int | None) -
                 """
                 UPDATE files
                 SET size_bytes = :size, modified_at = :modified_at, media_probed_at = :now,
-                    bit_rate = COALESCE(:bit_rate, bit_rate), last_scanned_at = :now, updated_at = :now
+                    bit_rate = COALESCE(:bit_rate, bit_rate), conversion_marker = :marker,
+                    last_scanned_at = :now, updated_at = :now
                 WHERE id = :id
                 """
             ),
-            {"id": row.id, "size": stat.size, "modified_at": stat.modified_at, "now": now, "bit_rate": bit_rate},
+            {
+                "id": row.id, "size": stat.size, "modified_at": stat.modified_at, "now": now, "bit_rate": bit_rate,
+                "marker": marker_text,
+            },
         )
 
 
-def _embed_on_worker(
+def rewrite_on_worker(
     engine, job_id: str, item_id: str, access: SourceAccess, row, header_info: dict, execution: str,
-    adopt_marked,
+    adopt_marked, marker: tuple[str, str | None] | None = None,
 ) -> str | None:
     """The remux done by a remote worker, which reads and writes the shared
     storage itself -- no download here, no upload. `None` = do it locally
-    (no usable worker, or it could not); the source is untouched then."""
+    (no usable worker, or it could not); the source is untouched then.
+    `marker` = `(marker, tags value)` to write instead of the reconstructed
+    "converted earlier" one (used for an ignored conversion)."""
     if execution == "local":
         return None
     lease, problems = remote_workers.acquire(engine, row.source_id)
@@ -119,7 +125,7 @@ def _embed_on_worker(
 
     try:
         log("info", f"🖥️ Marking on remote worker '{worker['name']}' ({worker['url']})")
-        marker_text, tags_value = _marker_texts(engine, row, header_info)
+        marker_text, tags_value = marker or _marker_texts(engine, row, header_info)
         try:
             outcome = remote_encode.run_remote_remux(
                 engine, lease, job_id, row.id, item_id,
@@ -163,8 +169,48 @@ def _embed_on_worker(
     finally:
         lease.release()
 
-    _record_rewritten(engine, access, row, (outcome.result.get("output_probe") or {}).get("bit_rate"))
+    _record_rewritten(engine, access, row, (outcome.result.get("output_probe") or {}).get("bit_rate"), marker_text)
     return "Marker written (remote worker)."
+
+
+def rewrite_local(
+    engine, job_id: str, access: SourceAccess, row, source_path: Path | str, source_info: dict | None,
+    marker_text: str, tags_value: str | None, direct_write_enabled: bool,
+) -> None:
+    """Remux the local copy `source_path` with the marker (`-c copy`: the
+    streams are untouched), validate the result and swap it in for the
+    original on the source -- the same safe replace as a conversion."""
+
+    def progress(message: str) -> None:
+        service.log_event(engine, job_id, row.id, "info", "job_item_progress", message)
+
+    source_size = Path(source_path).stat().st_size
+    with _resolve_output_directory(access, source_path, direct_write_enabled) as (directory, allow_direct):
+        temp_path = _temp_output_path(directory, Path(row.file_name).stem, row.extension)
+        args = remux.build_command(source_path, temp_path, conversion_marker.metadata_args(marker_text, tags_value))
+        progress(f"ffmpeg command: {_format_command_for_log(args)}")
+        t0 = time.monotonic()
+        timeout = conversion_settings.get_settings(engine)["ffmpeg_timeout_seconds"]
+        ok, error = conversion.run_ffmpeg(
+            args, timeout=timeout, duration=(source_info or {}).get("duration"),
+            should_stop=lambda: service.check_stop_requested(job_id) is not None,
+        )
+        if not ok:
+            temp_path.unlink(missing_ok=True)
+            raise ConversionError(f"ffmpeg failed: {error}")
+        progress(f"Remuxed in {time.monotonic() - t0:.2f}s")
+
+        output_info = conversion.probe_media(temp_path)
+        output_size = temp_path.stat().st_size if temp_path.is_file() else 0
+        problem = remux.check_output(source_info or {}, source_size, output_info, output_size, format_size)
+        if problem:
+            temp_path.unlink(missing_ok=True)
+            raise ConversionError(f"Validation failed: {problem}")
+
+        access.commit_new_file(temp_path, row.relative_path, allow_direct=allow_direct)
+        progress(f"Replaced file ({format_size(source_size)} -> {format_size(output_size)})")
+
+    _record_rewritten(engine, access, row, (output_info or {}).get("bit_rate"), marker_text)
 
 
 def _embed_one_file(
@@ -200,7 +246,7 @@ def _embed_one_file(
     # An unmarked file: a remote worker (Settings -> Performance) rewrites it in
     # place on the shared storage when one is online; otherwise it is done here.
     if header_info is not None and header_info.get("has_video_stream"):
-        remote_message = _embed_on_worker(engine, job_id, item_id, access, row, header_info, execution, adopt_marked)
+        remote_message = rewrite_on_worker(engine, job_id, item_id, access, row, header_info, execution, adopt_marked)
         if remote_message is not None:
             return remote_message
 
@@ -214,36 +260,9 @@ def _embed_one_file(
         adopt_marked(source_info)
 
         marker_text, tags_value = _marker_texts(engine, row, source_info)
-        source_size = Path(source_path).stat().st_size
-
-        with _resolve_output_directory(access, source_path, direct_write_enabled) as (directory, allow_direct):
-            temp_path = _temp_output_path(directory, Path(row.file_name).stem, row.extension)
-            args = remux.build_command(
-                source_path, temp_path, conversion_marker.metadata_args(marker_text, tags_value)
-            )
-            progress(f"ffmpeg command: {_format_command_for_log(args)}")
-            t0 = time.monotonic()
-            timeout = conversion_settings.get_settings(engine)["ffmpeg_timeout_seconds"]
-            ok, error = conversion.run_ffmpeg(
-                args, timeout=timeout, duration=source_info.get("duration"),
-                should_stop=lambda: service.check_stop_requested(job_id) is not None,
-            )
-            if not ok:
-                temp_path.unlink(missing_ok=True)
-                raise ConversionError(f"ffmpeg failed: {error}")
-            progress(f"Remuxed in {time.monotonic() - t0:.2f}s")
-
-            output_info = conversion.probe_media(temp_path)
-            output_size = temp_path.stat().st_size if temp_path.is_file() else 0
-            problem = remux.check_output(source_info, source_size, output_info, output_size, format_size)
-            if problem:
-                temp_path.unlink(missing_ok=True)
-                raise ConversionError(f"Validation failed: {problem}")
-
-            access.commit_new_file(temp_path, row.relative_path, allow_direct=allow_direct)
-            progress(f"Replaced file ({format_size(source_size)} -> {format_size(output_size)})")
-
-    _record_rewritten(engine, access, row, (output_info or {}).get("bit_rate"))
+        rewrite_local(
+            engine, job_id, access, row, source_path, source_info, marker_text, tags_value, direct_write_enabled
+        )
     return "Marker written."
 
 

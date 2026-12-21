@@ -443,8 +443,11 @@ def test_production_mode_skips_when_output_larger_than_source(engine, source, mo
     assert items[0]["status"] == "skipped"
     assert "only reduced size by" in items[0]["message"]
 
+    # The attempt is recorded in the database even though the file could not be
+    # marked (the padded fake output also fails the marker remux's size check),
+    # so the file is not tried again.
     row = _file_row(engine, "clips/clip.mp4")
-    assert row.converted_at is None
+    assert row.converted_at is not None
 
     leftovers = list((source["root"] / "clips").glob(".clip.convert-*"))
     assert leftovers == []
@@ -540,14 +543,17 @@ def test_production_mode_skips_when_reduction_below_configured_threshold(engine,
     )
 
     assert job["status"] == "completed"
-    assert (source["root"] / "clips" / "clip.mp4").stat().st_size == original_size
+    # The original is only remuxed to carry the "conversion ignored" marker:
+    # same streams, a few hundred bytes of metadata more.
+    assert 0 < (source["root"] / "clips" / "clip.mp4").stat().st_size - original_size < 2048
 
     items = service.get_job_items(engine, job["id"])
     assert items[0]["status"] == "skipped"
     assert "needs at least 20%" in items[0]["message"]
 
     row = _file_row(engine, "clips/clip.mp4")
-    assert row.converted_at is None
+    assert row.converted_at is not None
+    assert "skipped=1" in row.conversion_marker
 
 
 def test_production_mode_replaces_when_reduction_meets_configured_threshold(engine, source):

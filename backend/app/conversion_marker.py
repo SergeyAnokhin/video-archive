@@ -14,7 +14,11 @@ the `embed_metadata` job for files converted before this existed):
   ffmpeg actually used), `crf`, `preset`, `hw`, `audio` (`copy`/`drop`),
   `maxdim`, `extra`, `at` (UTC timestamp), `stamped=1` when written after the
   fact from the database record (parameters then reflect the profile as it is
-  now, not necessarily as it was).
+  now, not necessarily as it was), `skipped=1` when the conversion was tried
+  but its result thrown away for saving too little (`saved` = the percentage
+  it saved, `need` = the threshold; the parameters are then the ones tried,
+  and the file's own streams are unchanged). A skipped marker still counts as
+  "processed": the same file is not encoded again.
 - `va_tags` -- the file's tags at write time, `name|score|provider` entries
   separated by `,` (percent-encoded parts).
 
@@ -54,6 +58,7 @@ def build_marker(
     stamped: bool = False,
     now: datetime | None = None,
     with_time: bool = True,
+    skipped: dict | None = None,
 ) -> str:
     """The `va_conversion` value (`with_time=False` leaves `at` out: the
     generated PowerShell script appends its own run-time stamp). `params` is `convert._effective_params()`'s
@@ -82,6 +87,10 @@ def build_marker(
         fields.append(("at", moment))
     if stamped:
         fields.append(("stamped", 1))
+    if skipped is not None:
+        fields.append(("skipped", 1))
+        fields.append(("saved", f"{skipped['saved_percent']:.1f}"))
+        fields.append(("need", f"{skipped['needed_percent']:g}"))
     return ";".join(f"{key}={_enc(value)}" for key, value in fields)
 
 
@@ -146,13 +155,54 @@ def read_marker(info: dict | None) -> dict | None:
     return parse_marker(_container_tags(info).get(MARKER_KEY))
 
 
+def raw_marker(info: dict | None) -> str | None:
+    """The unparsed `va_conversion` value (what the database stores)."""
+    value = _container_tags(info).get(MARKER_KEY)
+    return value if parse_marker(value) is not None else None
+
+
 def read_embedded_tags(info: dict | None) -> list[dict]:
     return parse_tags_value(_container_tags(info).get(TAGS_KEY))
+
+
+def _number(value: str | None) -> float | None:
+    try:
+        return float(value) if value not in (None, "") else None
+    except ValueError:
+        return None
+
+
+def to_api(raw: str | None) -> dict | None:
+    """The stored `va_conversion` value as the info panel shows it (typed,
+    `None` for anything this app did not write)."""
+    marker = parse_marker(raw)
+    if marker is None:
+        return None
+    crf = _number(marker.get("crf"))
+    max_dimension = _number(marker.get("maxdim"))
+    return {
+        "profile": marker.get("profile") or None,
+        "codec": marker.get("codec") or None,
+        "encoder": marker.get("enc") or None,
+        "crf": int(crf) if crf is not None and crf == int(crf) else crf,
+        "preset": marker.get("preset") or None,
+        "hardware_accel": marker.get("hw") or None,
+        "audio": marker.get("audio") or None,
+        "max_dimension": int(max_dimension) if max_dimension else None,
+        "extra_args": marker.get("extra") or None,
+        "at": marker.get("at") or None,
+        "stamped": marker.get("stamped") == "1",
+        "skipped": marker.get("skipped") == "1",
+        "saved_percent": _number(marker.get("saved")),
+        "needed_percent": _number(marker.get("need")),
+    }
 
 
 def describe(marker: dict) -> str:
     """Short human text for a job log line."""
     parts = [f"profile '{marker['profile']}'" if marker.get("profile") else "unknown profile"]
+    if marker.get("skipped"):
+        parts.append(f"conversion was ignored (saved {marker.get('saved', '?')}% of the needed {marker.get('need', '?')}%)")
     if marker.get("codec"):
         parts.append(marker["codec"])
     if marker.get("crf"):
@@ -216,6 +266,10 @@ def adopt_from_probe(engine, file_id: str, info: dict | None) -> dict:
                     """
                 ),
                 {"id": file_id, "at": moment, "profile_id": profile_id},
+            )
+            conn.execute(
+                text("UPDATE files SET conversion_marker = :raw WHERE id = :id AND conversion_marker IS NULL"),
+                {"id": file_id, "raw": raw_marker(info)},
             )
 
     if embedded:

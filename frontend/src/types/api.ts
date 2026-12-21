@@ -337,6 +337,26 @@ export interface TunePreviewLeftovers {
   sample: string[]
 }
 
+// The conversion marker stored inside the file's own metadata (`va_conversion`).
+export interface ConversionMarker {
+  profile: string | null
+  codec: string | null
+  encoder: string | null
+  crf: number | null
+  preset: string | null
+  hardware_accel: string | null
+  audio: 'copy' | 'drop' | string | null
+  max_dimension: number | null
+  extra_args: string | null
+  at: string | null
+  // Parameters reconstructed from the database profile after the fact.
+  stamped: boolean
+  // Conversion was tried but ignored for saving too little.
+  skipped: boolean
+  saved_percent: number | null
+  needed_percent: number | null
+}
+
 export interface FileMediaInfo {
   width: number | null
   height: number | null
@@ -346,6 +366,7 @@ export interface FileMediaInfo {
   duration: number | null
   bit_rate: number | null
   conversion_profile: ConversionProfile | null
+  conversion_marker: ConversionMarker | null
   probe_failed: boolean
 }
 

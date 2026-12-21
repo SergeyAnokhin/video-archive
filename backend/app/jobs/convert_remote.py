@@ -101,6 +101,12 @@ def try_convert_remote(
             convert._skip_if_marked(engine, file_row, exc.source_probe)  # adopts the marker, raises ConversionSkipped
             raise convert.ConversionSkipped(str(exc)) from exc
         except remote_encode.RemoteEncodeSkipped as exc:
+            reported = exc.result or {}
+            if reported.get("reduction_percent") is not None and min_size_reduction_percent is not None:
+                raise convert.ConversionIneffective(
+                    str(exc), reduction_percent=float(reported["reduction_percent"]),
+                    min_percent=min_size_reduction_percent, source_probe=reported.get("source_probe"),
+                ) from exc
             raise convert.ConversionSkipped(str(exc)) from exc
         except remote_encode.RemoteEncodeFailed as exc:
             raise convert.ConversionError(str(exc)) from exc

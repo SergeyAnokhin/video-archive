@@ -52,7 +52,12 @@ class RemoteEncodeFailed(Exception):
 
 
 class RemoteEncodeSkipped(Exception):
-    pass
+    """Valid output but too little saving. `result` is what the worker reported
+    (`reduction_percent`, `source_probe`); `None` from an older worker."""
+
+    def __init__(self, message: str, result: dict | None = None):
+        super().__init__(message)
+        self.result = result
 
 
 class RemoteAlreadyConverted(Exception):
@@ -208,7 +213,7 @@ def _run_task(
             if state == "skipped":
                 if snap.get("error_code") == "already_marked":
                     raise RemoteAlreadyConverted(snap.get("error") or "", (snap.get("result") or {}).get("source_probe"))
-                raise RemoteEncodeSkipped(snap.get("error") or "Skipped.")
+                raise RemoteEncodeSkipped(snap.get("error") or "Skipped.", snap.get("result"))
             if state == "cancelled":
                 raise RemoteEncodeFailed("ffmpeg failed: Cancelled.")
             if state == "failed":

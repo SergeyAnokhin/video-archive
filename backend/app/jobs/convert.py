@@ -77,6 +77,18 @@ class ConversionSkipped(Exception):
     is guaranteed untouched whenever this is raised."""
 
 
+class ConversionIneffective(ConversionSkipped):
+    """The encode was valid but saved less than the configured minimum, so the
+    original stays. Carries what the caller needs to record that this file was
+    already tried (`_mark_ineffective`) so it is not encoded again."""
+
+    def __init__(self, message: str, *, reduction_percent: float, min_percent: float, source_probe: dict | None):
+        super().__init__(message)
+        self.reduction_percent = reduction_percent
+        self.min_percent = min_percent
+        self.source_probe = source_probe
+
+
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
@@ -168,6 +180,7 @@ def _probe_params(probe: dict | None) -> dict:
         "video_codec": probe.get("video_codec_name"),
         "format_name": probe.get("format_name"),
         "bit_rate": probe.get("bit_rate"),
+        "conversion_marker": conversion_marker.raw_marker(probe),
     }
 
 
@@ -422,7 +435,10 @@ def _encode_and_validate(
                 f"({_format_size(output_size)} vs {_format_size(source_size)})"
             )
             service.log_event(engine, job_id, file_id, "warning", "job_item_progress", message)
-            raise ConversionSkipped(message)
+            raise ConversionIneffective(
+                message, reduction_percent=reduction_percent, min_percent=min_size_reduction_percent,
+                source_probe=source_info,
+            )
 
     return {
         "duration": duration,
@@ -506,6 +522,7 @@ def _record_production(
                     duration_seconds = COALESCE(:duration, duration_seconds),
                     width = :width, height = :height, video_codec = :video_codec,
                     format_name = :format_name, bit_rate = :bit_rate, media_probed_at = :now,
+                    conversion_marker = :conversion_marker,
                     last_scanned_at = :now, updated_at = :now
                 WHERE id = :id
                 """
@@ -596,6 +613,7 @@ def _record_test_mode(
                     duration_seconds = COALESCE(:duration, duration_seconds),
                     width = :width, height = :height, video_codec = :video_codec,
                     format_name = :format_name, bit_rate = :bit_rate, media_probed_at = :now,
+                    conversion_marker = :conversion_marker,
                     last_scanned_at = :now, updated_at = :now
                 WHERE id = :id
                 """
@@ -624,14 +642,14 @@ def _record_test_mode(
                      is_video_supported, converted_at, last_conversion_profile_id,
                      has_preview_asset, duration_seconds,
                      width, height, video_codec, format_name, bit_rate, media_probed_at,
-                     created_at, updated_at)
+                     conversion_marker, created_at, updated_at)
                 VALUES
                     (:id, :sid, :dir_id, :rel, :file_name, :ext,
                      :size, :modified_at, :now, :now,
                      1, :now, :profile_id,
                      :has_preview, :duration,
                      :width, :height, :video_codec, :format_name, :bit_rate, :now,
-                     :now, :now)
+                     :conversion_marker, :now, :now)
                 """
             ),
             {
@@ -778,6 +796,73 @@ def _skip_if_marked(engine, file_row, info: dict | None) -> None:
     )
 
 
+def _mark_ineffective(
+    engine, job_id: str, item_id: str, access: SourceAccess, file_row, profile: dict, mode: str, profile_id: str,
+    exc: ConversionIneffective, *, source_path: Path | str | None, direct_write_enabled: bool, execution: str,
+) -> None:
+    """The encode saved too little and was thrown away -- remember that this
+    file was already tried so the next run does not download and encode it
+    again. Sets the database flag and, in production mode, rewrites the
+    original without re-encoding (`-c copy`) to carry a `skipped=1` marker in
+    its own metadata (`source_path` = the local copy we already have; `None` =
+    ask a remote worker to remux it in place on the share). Best effort: a
+    failure here is logged, never turned into a failed item."""
+    from app.jobs import embed_metadata  # local import: embed_metadata imports this module
+
+    def log(level: str, message: str) -> None:
+        service.log_event(engine, job_id, file_row.id, level, "job_item_progress", message)
+
+    params = _effective_params(profile, None)
+    marker_text = conversion_marker.build_marker(
+        profile["name"], params,
+        skipped={"saved_percent": exc.reduction_percent, "needed_percent": exc.min_percent},
+    )
+    tags_value = conversion_marker.collect_tags_value(engine, file_row.id)
+    stored_marker: str | None = None
+
+    if mode == "test":
+        log("info", "🏷️ Test mode: the file itself is left as it is; marked as processed in the database only.")
+    elif conversion_marker.read_marker(exc.source_probe) is not None:
+        log("info", "🏷️ The file already carries a conversion marker; it is kept as it is.")
+    else:
+        try:
+            if source_path is not None:
+                embed_metadata.rewrite_local(
+                    engine, job_id, access, file_row, source_path, exc.source_probe, marker_text, tags_value,
+                    direct_write_enabled,
+                )
+                stored_marker = marker_text
+            elif embed_metadata.rewrite_on_worker(
+                engine, job_id, item_id, access=access, row=file_row, header_info=exc.source_probe,
+                execution=execution, adopt_marked=lambda info: _skip_if_marked(engine, file_row, info),
+                marker=(marker_text, tags_value),
+            ):
+                stored_marker = marker_text
+            else:
+                log("warning", "⚠️ No remote worker could write the marker; marked in the database only.")
+            if stored_marker:
+                log("info", "🏷️ Wrote a 'conversion ignored' marker into the file (video and audio untouched).")
+        except ConversionSkipped:
+            pass  # a marker appeared in the meantime and was adopted
+        except Exception as err:  # noqa: BLE001 - best effort, see docstring
+            log("warning", f"⚠️ Could not write the marker into the file ({err}); marked in the database only.")
+
+    now = _now()
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                """
+                UPDATE files
+                SET converted_at = COALESCE(converted_at, :now),
+                    last_conversion_profile_id = COALESCE(last_conversion_profile_id, :profile_id),
+                    conversion_marker = COALESCE(:marker, conversion_marker), updated_at = :now
+                WHERE id = :id
+                """
+            ),
+            {"id": file_row.id, "now": now, "profile_id": profile_id, "marker": stored_marker},
+        )
+
+
 def _convert_one_file(
     engine, job_id: str, item_id: str, access: SourceAccess, file_row, profile: dict, mode: str, profile_id: str,
     *, min_size_reduction_percent: float, direct_write_enabled: bool = False, skip_processed: bool = True,
@@ -813,10 +898,18 @@ def _convert_one_file(
     # download -- when one is online; `None` means encode here instead.
     from app.jobs import convert_remote  # local import: convert_remote imports this module
 
-    remote_outcome = convert_remote.try_convert_remote(
-        engine, job_id, item_id, access, file_row, profile, mode, profile_id,
-        min_size_reduction_percent=min_size_reduction_percent, skip_processed=skip_processed, execution=execution,
-    )
+    try:
+        remote_outcome = convert_remote.try_convert_remote(
+            engine, job_id, item_id, access, file_row, profile, mode, profile_id,
+            min_size_reduction_percent=min_size_reduction_percent, skip_processed=skip_processed,
+            execution=execution,
+        )
+    except ConversionIneffective as exc:  # the worker's lease is already released here
+        _mark_ineffective(
+            engine, job_id, item_id, access, file_row, profile, mode, profile_id, exc,
+            source_path=None, direct_write_enabled=direct_write_enabled, execution=execution,
+        )
+        raise
     if remote_outcome is not None:
         return remote_outcome
     if execution == "local" or remote_workers.list_workers(engine):
@@ -835,15 +928,18 @@ def _convert_one_file(
         if skip_processed:
             # Safety net for a header the quick probe could not read.
             _skip_if_marked(engine, file_row, conversion.probe_media(old_path))
-        if mode == "test":
-            return _replace_test_mode(
+        replace = _replace_test_mode if mode == "test" else _replace_production
+        try:
+            return replace(
                 engine, job_id, item_id, access, old_path, file_row, profile, profile_id,
                 min_size_reduction_percent=min_size_reduction_percent, direct_write_enabled=direct_write_enabled,
             )
-        return _replace_production(
-            engine, job_id, item_id, access, old_path, file_row, profile, profile_id,
-            min_size_reduction_percent=min_size_reduction_percent, direct_write_enabled=direct_write_enabled,
-        )
+        except ConversionIneffective as exc:
+            _mark_ineffective(
+                engine, job_id, item_id, access, file_row, profile, mode, profile_id, exc,
+                source_path=old_path, direct_write_enabled=direct_write_enabled, execution=execution,
+            )
+            raise
 
 
 def run_convert_job(engine, job: dict) -> tuple[str, str]:

@@ -34,7 +34,7 @@ import { buildTagSuggestions } from '../utils/tagSuggestions'
 import { isTypingTarget, matchesHotkey, modalCount, withHotkey } from '../utils/hotkeys'
 import { useEscapeClose } from '../hooks/useEscapeClose'
 import { api, ApiError, tryApi } from '../api/client'
-import type { FileEntry, FileMediaInfo, FileRefreshResponse, FileTagAssignment, Tag } from '../types/api'
+import type { ConversionMarker, FileEntry, FileMediaInfo, FileRefreshResponse, FileTagAssignment, Tag } from '../types/api'
 import { FolderQuickActions } from './FolderQuickActions'
 import { VariantTagChip } from './LibraryCards'
 import { TagBadge } from './TagBadge'
@@ -394,6 +394,51 @@ export function FileInfoPanel({
   const handleDelete = onDelete
 
   const na = t('library.mediaInfoUnavailable')
+
+  // What the file's own conversion marker says (see `conversion_marker.py`):
+  // shown only when the file carries one.
+  function markerFields(marker: ConversionMarker | null): { label: string; value: string }[] {
+    if (!marker) {
+      return []
+    }
+    const fields: { label: string; value: string }[] = []
+    let moment = ''
+    if (marker.at) {
+      const parsed = new Date(marker.at)
+      moment = Number.isNaN(parsed.getTime()) ? marker.at : parsed.toLocaleString()
+    }
+    const status = marker.skipped
+      ? t('library.markerSkipped', { saved: marker.saved_percent ?? '?', needed: marker.needed_percent ?? '?' })
+      : marker.stamped
+        ? t('library.markerStamped')
+        : t('library.markerDone')
+    fields.push({ label: t('library.mediaInfoConversion'), value: moment ? `${status} · ${moment}` : status })
+
+    const encode = [
+      marker.encoder ?? marker.codec,
+      marker.crf != null ? `CRF ${marker.crf}` : null,
+      marker.preset ? t('library.markerPreset', { preset: marker.preset }) : null,
+    ].filter(Boolean)
+    if (encode.length > 0) {
+      fields.push({
+        label: marker.skipped ? t('library.mediaInfoEncodeTried') : t('library.mediaInfoEncode'),
+        value: encode.join(' · '),
+      })
+    }
+    if (marker.audio) {
+      fields.push({
+        label: t('library.mediaInfoAudio'),
+        value: marker.audio === 'drop' ? t('library.markerAudioDrop') : t('library.markerAudioCopy'),
+      })
+    }
+    if (marker.max_dimension) {
+      fields.push({ label: t('library.mediaInfoMaxDimension'), value: `${marker.max_dimension}px` })
+    }
+    if (marker.extra_args) {
+      fields.push({ label: t('library.mediaInfoExtraArgs'), value: marker.extra_args })
+    }
+    return fields
+  }
   const mediaFields: { label: string; value: string }[] = [
     { label: t('library.mediaInfoSize'), value: formatSize(file.size_bytes) },
     {
@@ -411,6 +456,7 @@ export function FileInfoPanel({
         ? `${mediaInfo.conversion_profile.name} (${mediaInfo.conversion_profile.video_codec.toUpperCase()}, CRF ${mediaInfo.conversion_profile.crf})`
         : na,
     },
+    ...markerFields(mediaInfo?.conversion_marker ?? null),
   ]
 
   return (

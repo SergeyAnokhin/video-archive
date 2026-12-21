@@ -358,3 +358,74 @@ def test_generated_script_marks_and_skips_marked_files():
     assert "profile=Phone%20720" in script
     assert "+faststart+use_metadata_tags" in script
     assert "Already converted (marker in file)" in script
+
+
+# --- conversion ignored for saving too little ----------------------------------------
+
+
+@needs_ffmpeg
+def test_ignored_conversion_still_marks_the_file_so_it_is_not_tried_again(engine, source):
+    make_video(source["root"] / "clips" / "clip.mp4", size="480x360", duration=1.0)
+    scan_source(engine, source["id"], source["root"])
+    path = source["root"] / "clips" / "clip.mp4"
+    profile = _profile(engine)
+    row = _row(engine, "clips/clip.mp4")
+    before = conversion.probe_media(path)
+    conversion_settings.update_settings(engine, {"min_size_reduction_percent": 90})  
+
+    job = _convert(engine, row.id, profile["id"])
+
+    item = service.get_job_items(engine, job["id"])[0]
+    assert item["status"] == "skipped"
+    # The original's streams are untouched; only the metadata gained the marker.
+    after = conversion.probe_media(path)
+    assert (after["video_codec_name"], after["width"], after["height"]) == (
+        before["video_codec_name"], before["width"], before["height"],
+    )
+    marker = conversion_marker.read_marker(after)
+    assert marker["skipped"] == "1" and marker["profile"] == "Marker Profile"
+    assert float(marker["need"]) == 90
+    updated = _row(engine, "clips/clip.mp4")
+    assert updated.converted_at is not None
+    assert updated.last_conversion_profile_id == profile["id"]
+    assert conversion_marker.parse_marker(updated.conversion_marker)["skipped"] == "1"
+    api = conversion_marker.to_api(updated.conversion_marker)
+    assert api["skipped"] is True and api["crf"] == 30 and api["needed_percent"] == 90
+
+    # Next run: recognised from the file, nothing downloaded or encoded.
+    again = _convert(engine, row.id, profile["id"])
+    assert "Already converted" in service.get_job_items(engine, again["id"])[0]["message"]
+
+
+@needs_ffmpeg
+def test_ignored_conversion_in_test_mode_only_sets_the_database_flag(engine, source):
+    make_video(source["root"] / "clips" / "clip.mp4", size="480x360", duration=1.0)
+    scan_source(engine, source["id"], source["root"])
+    path = source["root"] / "clips" / "clip.mp4"
+    row = _row(engine, "clips/clip.mp4")
+    original_bytes = path.read_bytes()
+    conversion_settings.update_settings(engine, {"min_size_reduction_percent": 90})
+
+    job = _convert(engine, row.id, _profile(engine)["id"], mode="test")
+
+    assert service.get_job_items(engine, job["id"])[0]["status"] == "skipped"
+    assert path.read_bytes() == original_bytes
+    updated = _row(engine, "clips/clip.mp4")
+    assert updated.converted_at is not None
+    assert updated.conversion_marker is None
+
+
+@needs_ffmpeg
+def test_media_info_api_exposes_the_stored_marker_fields(engine, source):
+    make_video(source["root"] / "clips" / "clip.mp4", size="480x360", duration=1.0)
+    scan_source(engine, source["id"], source["root"])
+    row = _row(engine, "clips/clip.mp4")
+    assert _convert(engine, row.id, _profile(engine)["id"])["status"] == "completed"
+
+    stored = _row(engine, "clips/clip.mp4").conversion_marker
+    api = conversion_marker.to_api(stored)
+
+    assert (api["profile"], api["encoder"], api["crf"], api["audio"]) == ("Marker Profile", "libx265", 30, "drop")
+    assert api["skipped"] is False and api["stamped"] is False and api["at"]
+    assert conversion_marker.to_api(None) is None
+    assert conversion_marker.to_api("not ours") is None
