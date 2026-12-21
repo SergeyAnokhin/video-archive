@@ -102,3 +102,16 @@ def test_performance_settings_over_http(tmp_path, monkeypatch):
         after = client.get("/api/performance-settings").json()
         assert after["parallel_workers"] == 2
         assert after["eta_window_minutes"] == 20
+
+
+def test_worker_polling_settings_default_round_trip_and_clamp(engine):
+    settings = performance_settings.get_settings(engine)
+    assert settings["worker_poll_seconds"] == performance_settings.DEFAULT_WORKER_POLL_SECONDS
+    assert settings["worker_lost_after_seconds"] == performance_settings.DEFAULT_WORKER_LOST_AFTER_SECONDS
+
+    updated = performance_settings.update_settings(engine, {"worker_poll_seconds": 20, "worker_lost_after_seconds": 90})
+    assert (updated["worker_poll_seconds"], updated["worker_lost_after_seconds"]) == (20, 90)
+
+    clamped = performance_settings.update_settings(engine, {"worker_poll_seconds": 0, "worker_lost_after_seconds": 99999})
+    assert clamped["worker_poll_seconds"] == performance_settings.MIN_WORKER_POLL_SECONDS
+    assert clamped["worker_lost_after_seconds"] == performance_settings.MAX_WORKER_LOST_AFTER_SECONDS

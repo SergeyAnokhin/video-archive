@@ -781,6 +781,7 @@ def _skip_if_marked(engine, file_row, info: dict | None) -> None:
 def _convert_one_file(
     engine, job_id: str, item_id: str, access: SourceAccess, file_row, profile: dict, mode: str, profile_id: str,
     *, min_size_reduction_percent: float, direct_write_enabled: bool = False, skip_processed: bool = True,
+    execution: str = "auto",
 ) -> dict:
     if not access.exists(file_row.relative_path):
         raise ConversionError("Source file no longer exists on the source.")
@@ -814,11 +815,11 @@ def _convert_one_file(
 
     remote_outcome = convert_remote.try_convert_remote(
         engine, job_id, item_id, access, file_row, profile, mode, profile_id,
-        min_size_reduction_percent=min_size_reduction_percent, skip_processed=skip_processed,
+        min_size_reduction_percent=min_size_reduction_percent, skip_processed=skip_processed, execution=execution,
     )
     if remote_outcome is not None:
         return remote_outcome
-    if remote_workers.list_workers(engine):
+    if execution == "local" or remote_workers.list_workers(engine):
         service.log_event(
             engine, job_id, file_row.id, "info", "job_item_progress", "💻 Encoding on this backend (local ffmpeg)"
         )
@@ -925,6 +926,7 @@ def run_convert_job(engine, job: dict) -> tuple[str, str]:
 def _process_convert_file(
     engine, job_id: str, access: SourceAccess, row, profile: dict, mode: str, profile_id: str,
     min_size_reduction_percent: float, direct_write_enabled: bool, skip_processed: bool = True,
+    execution: str = "auto",
 ) -> tuple[str, int | None, int | None]:
     """One directory-scope file, run from inside a batch's thread pool.
     Returns `(status, source_size, output_size)` -- status is
@@ -942,7 +944,7 @@ def _process_convert_file(
         outcome = _convert_one_file(
             engine, job_id, item_id, access, row, profile, mode, profile_id,
             min_size_reduction_percent=min_size_reduction_percent, direct_write_enabled=direct_write_enabled,
-            skip_processed=skip_processed,
+            skip_processed=skip_processed, execution=execution,
         )
         service.complete_job_item(engine, item_id, output_ref=outcome["output_ref"], message="Converted.")
         service.log_event(engine, job_id, row.id, "info", "job_item_completed", f"Converted {row.relative_path}")
@@ -1041,7 +1043,7 @@ def _run_directory_scope(
         next_item,
         lambda row: _process_convert_file(
             engine, job["id"], access, row, profile, mode, profile_id, min_size_reduction_percent,
-            direct_write_enabled, skip_processed,
+            direct_write_enabled, skip_processed, params.get("execution", "auto"),
         ),
     )
 
@@ -1113,7 +1115,7 @@ def _run_file_scope(
         outcome = _convert_one_file(
             engine, job["id"], item_id, access, row, profile, mode, profile_id,
             min_size_reduction_percent=min_size_reduction_percent, direct_write_enabled=direct_write_enabled,
-            skip_processed=skip_processed,
+            skip_processed=skip_processed, execution=params.get("execution", "auto"),
         )
         service.complete_job_item(engine, item_id, output_ref=outcome["output_ref"], message="Converted.")
         service.log_event(engine, job["id"], row.id, "info", "job_item_completed", f"Converted {row.relative_path}")

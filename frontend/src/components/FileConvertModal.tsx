@@ -5,6 +5,8 @@ import { useEscapeClose } from '../hooks/useEscapeClose'
 import { useConversionProfiles } from '../context/ConversionProfilesContext'
 import { api } from '../api/client'
 import type { ConversionMode, FileEntry } from '../types/api'
+import { ExecutionTargetSelect } from './ExecutionTargetSelect'
+import { useExecutionTarget } from '../hooks/useExecutionTarget'
 import './ConvertDialog.css'
 
 interface FileConvertModalProps {
@@ -20,6 +22,7 @@ export function FileConvertModal({ file, onClose, onStarted }: FileConvertModalP
   const [profileId, setProfileId] = useState(profiles.find((p) => p.is_default)?.id ?? profiles[0]?.id ?? '')
   const [mode, setMode] = useState<ConversionMode>('production')
   const [skipProcessed, setSkipProcessed] = useState(true)
+  const { target, setTarget, hasWorkers, effective } = useExecutionTarget()
   const [starting, setStarting] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -45,6 +48,7 @@ export function FileConvertModal({ file, onClose, onStarted }: FileConvertModalP
           profile_id: profileId,
           mode,
           skip_processed: skipProcessed,
+          execution: effective,
         },
       })
       onStarted()
@@ -106,6 +110,8 @@ export function FileConvertModal({ file, onClose, onStarted }: FileConvertModalP
             />
             {t('convertDialog.skipProcessed')}
           </label>
+
+          {hasWorkers && <ExecutionTargetSelect value={target} onChange={setTarget} />}
 
           {error && <p className="convert-dialog__hint convert-dialog__hint--error">{error}</p>}
 

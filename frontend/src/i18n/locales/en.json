@@ -213,7 +213,11 @@
     "hardwareStatusTitle": "Hardware acceleration",
     "hardwareEncode": "Encode (conversion)",
     "hardwareDecode": "Decode (preview, conversion)",
-    "hardwareStatusHint": "Shows whether Intel QSV/VAAPI hardware acceleration is detected on this backend, not whether it's in use right now — actual usage shows up in the job log (🚀 messages)."
+    "hardwareStatusHint": "Shows whether Intel QSV/VAAPI hardware acceleration is detected on this backend, not whether it's in use right now — actual usage shows up in the job log (🚀 messages).",
+    "workerPollSeconds": "Remote worker: how often to ask for task state (seconds)",
+    "workerPollHint": "How often a running job asks a remote worker how its task is going (progress and log lines). The worker answers immediately when the task finishes, so a longer interval only makes the progress bar and log update less often, never delays completion.",
+    "workerLostAfterSeconds": "Remote worker: treat as unavailable after (seconds)",
+    "workerLostAfterHint": "How long a worker may stay unreachable in the middle of a task before the file is encoded on this backend instead (unless that conversion is set to run on a worker only)."
   },
   "remoteWorkers": {
     "title": "Remote workers",
@@ -1352,5 +1356,11 @@
     "summary": "Already in the list: {{existing}}; prices unchanged: {{unchanged}}; ratings added: {{stars}}, yours kept: {{starsKept}}.",
     "skipped": "Skipped with unknown provider: {{count}}.",
     "keysSet": "Keys updated: {{providers}}."
+  },
+  "executionTarget": {
+    "label": "Where to run",
+    "auto": "Automatically (worker if available, otherwise here)",
+    "local": "Only on this server",
+    "remote": "Only on a remote worker"
   }
 }

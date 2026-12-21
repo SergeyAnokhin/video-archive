@@ -1137,4 +1137,10 @@ MIGRATIONS: dict[int, list[str]] = {
         )
         """,
     ],
+    # How often a job asks a remote worker for the state of its task, and how
+    # long the worker may stay silent before the item is encoded locally.
+    63: [
+        "ALTER TABLE performance_settings ADD COLUMN worker_poll_seconds INTEGER NOT NULL DEFAULT 5",
+        "ALTER TABLE performance_settings ADD COLUMN worker_lost_after_seconds INTEGER NOT NULL DEFAULT 60",
+    ],
 }

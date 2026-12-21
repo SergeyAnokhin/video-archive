@@ -9,7 +9,7 @@ Bearer <token>` header must match. Endpoints:
 | `GET  /v1/info` | identity, root/ffmpeg/hardware status, load |
 | `POST /v1/verify` | does `rel_path` exist under the root with this size? (mapping check) |
 | `POST /v1/tasks` | start an encode of `source_rel` into a hidden temp file |
-| `GET  /v1/tasks/{id}?since=N` | state, percent, new log lines, result |
+| `GET  /v1/tasks/{id}?since=N&wait=S` | state, percent, new log lines, result; `wait` holds the answer until the task ends or S seconds pass |
 | `POST /v1/tasks/{id}/cancel` | stop it |
 | `POST /v1/tasks/{id}/commit` | atomically rename the finished temp onto `target_rel` |
 | `POST /v1/tasks/{id}/discard` | delete the finished temp |
@@ -25,7 +25,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Query, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
@@ -80,6 +80,8 @@ class TaskRequest(BaseModel):
     marker: MarkerContext | None = None
     timeout_seconds: int = Field(default=3600, ge=10, le=86400)
     skip_if_marked: bool = False
+    # Cancel the task when the backend has not asked about it for this long.
+    idle_timeout_seconds: int | None = Field(default=None, ge=30, le=3600)
 
 
 class VerifyRequest(BaseModel):
@@ -197,14 +199,15 @@ def create_app(config: WorkerConfig) -> FastAPI:
                 marker=body.marker.model_dump() if body.marker else None,
                 timeout_seconds=body.timeout_seconds,
                 skip_if_marked=body.skip_if_marked,
-            )
+            ),
+            idle_timeout_seconds=body.idle_timeout_seconds,
         )
         return {"task_id": task.id}
 
     @app.get("/v1/tasks/{task_id}")
-    def get_task(task_id: str, since: int = 0):
+    def get_task(task_id: str, since: int = 0, wait: float = Query(default=0, ge=0, le=120)):
         try:
-            return manager.snapshot(task_id, max(0, since))
+            return manager.snapshot(task_id, max(0, since), wait)
         except TaskNotFound:
             return _error(404, "unknown_task", "No such task (the worker may have restarted).")
 

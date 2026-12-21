@@ -35,7 +35,7 @@ def _install_worker(monkeypatch, root, *, token=TOKEN, root_override=None) -> Te
     monkeypatch.setattr(
         remote_workers, "_default_client_factory", lambda url, tok: WorkerClient(url, tok, client=test_client)
     )
-    monkeypatch.setattr(remote_encode, "POLL_INTERVAL_SECONDS", 0.05)
+    monkeypatch.setattr(remote_encode, "_timing", lambda engine: (0.2, 45.0))
     return test_client
 
 
@@ -186,9 +186,9 @@ def _prepare(engine, source, monkeypatch, **profile_overrides):
     return profile
 
 
-def _run_file_job(engine, file_id, profile_id, mode="production") -> dict:
+def _run_file_job(engine, file_id, profile_id, mode="production", **extra) -> dict:
     job = service.create_job(
-        engine, "convert", "file", file_id, {"file_id": file_id, "profile_id": profile_id, "mode": mode}
+        engine, "convert", "file", file_id, {"file_id": file_id, "profile_id": profile_id, "mode": mode, **extra}
     )
     service.start_job(engine, job["id"])
     status, message = convert.run_convert_job(engine, job)
@@ -381,3 +381,59 @@ def test_tuning_clips_are_encoded_by_the_worker(engine, source, monkeypatch):
     assert not list((source["root"] / "clips").glob(".clip.convert-*"))
     assert len(tune_preview.session_clips(engine, session)) == 2
     assert "[laptop]" in _messages(engine, job["id"])
+
+
+# --- where an item runs (execution target) ----------------------------------------------
+
+
+@needs_ffmpeg
+def test_execution_local_never_uses_the_worker(engine, source, monkeypatch):
+    make_video(source["root"] / "clips" / "movie.avi", size="320x240", duration=1.0)
+    scan_source(engine, source["id"], source["root"])
+    profile = _prepare(engine, source, monkeypatch)
+    monkeypatch.setattr(remote_workers, "acquire", lambda *a, **k: (_ for _ in ()).throw(AssertionError("asked a worker")))
+    row = _file(engine, "clips/movie.avi")
+
+    job = _run_file_job(engine, row.id, profile["id"], execution="local")
+
+    assert job["status"] == "completed", job
+    assert (source["root"] / "clips" / "movie.mp4").exists()
+    assert "Encoding on this backend" in _messages(engine, job["id"])
+
+
+@needs_ffmpeg
+def test_execution_remote_fails_instead_of_falling_back_when_no_worker_is_usable(engine, source, monkeypatch):
+    make_video(source["root"] / "clips" / "movie.avi", size="320x240", duration=1.0)
+    scan_source(engine, source["id"], source["root"])
+    profile = _prepare(engine, source, monkeypatch)
+    remote_workers.update_worker(engine, remote_workers.list_workers(engine)[0]["id"], token="wrong")
+    original = (source["root"] / "clips" / "movie.avi").read_bytes()
+    row = _file(engine, "clips/movie.avi")
+
+    job = _run_file_job(engine, row.id, profile["id"], execution="remote")
+
+    assert job["status"] == "failed"
+    assert (source["root"] / "clips" / "movie.avi").read_bytes() == original
+    assert "remote worker only" in _messages(engine, job["id"])
+
+
+@needs_ffmpeg
+def test_execution_remote_runs_on_the_worker(engine, source, monkeypatch):
+    make_video(source["root"] / "clips" / "movie.avi", size="320x240", duration=1.0)
+    scan_source(engine, source["id"], source["root"])
+    profile = _prepare(engine, source, monkeypatch)
+    _no_local_encode(monkeypatch)
+    row = _file(engine, "clips/movie.avi")
+
+    job = _run_file_job(engine, row.id, profile["id"], execution="remote")
+
+    assert job["status"] == "completed", job
+    assert (source["root"] / "clips" / "movie.mp4").exists()
+
+
+def test_worker_timing_comes_from_performance_settings(engine):
+    from app import performance_settings
+
+    assert remote_encode._timing(engine) == (5.0, 60.0)
+    performance_settings.update_settings(engine, {"worker_poll_seconds": 30, "worker_lost_after_seconds": 120})
+    assert remote_encode._timing(engine) == (30.0, 120.0)

@@ -237,3 +237,62 @@ def test_task_rejects_unsafe_paths_and_output_names(tmp_path):
 def test_unknown_task_is_404(tmp_path):
     client = _client(WorkerConfig(root=tmp_path, token=TOKEN, allow_any_address=True))
     assert client.get("/v1/tasks/nope", headers=AUTH).status_code == 404
+
+
+# --- long poll, idle timeout, console log -------------------------------------------------
+
+
+@needs_ffmpeg
+def test_long_poll_returns_as_soon_as_the_task_ends(worker):
+    client, _ = worker
+    task_id = client.post("/v1/tasks", headers=AUTH, json=_task_body()).json()["task_id"]
+    started = time.monotonic()
+    snap = client.get(f"/v1/tasks/{task_id}", params={"wait": 30}, headers=AUTH).json()
+    # Held until the (short) encode finished, nowhere near the 30 s limit.
+    assert snap["state"] in ("done", "failed", "skipped")
+    assert time.monotonic() - started < 20
+
+
+def test_long_poll_gives_up_after_the_wait_when_the_task_is_still_running(tmp_path):
+    from app.remote_worker.encoder import EncodeJob
+    from app.remote_worker.tasks import Task, TaskManager
+
+    manager = TaskManager(max_tasks=1)
+    try:
+        task = Task(EncodeJob(source=tmp_path / "a.mp4", output=tmp_path / ".a.convert-00000000.mp4", params={}))
+        task.state = "running"
+        manager._tasks[task.id] = task
+        started = time.monotonic()
+        snap = manager.snapshot(task.id, 0, wait=0.3)
+        assert snap["state"] == "running"
+        assert 0.25 < time.monotonic() - started < 3
+    finally:
+        manager.shutdown()
+
+
+def test_an_unpolled_task_is_cancelled_after_its_own_idle_timeout(tmp_path):
+    from app.remote_worker.encoder import EncodeJob
+    from app.remote_worker.tasks import Task, TaskManager
+
+    manager = TaskManager(max_tasks=1, idle_timeout_seconds=3600)
+    try:
+        task = Task(EncodeJob(source=tmp_path / "a.mp4", output=tmp_path / ".a.convert-00000000.mp4", params={}))
+        task.idle_timeout_seconds = 0.01
+        manager._tasks[task.id] = task
+        time.sleep(0.05)
+        manager.reap()
+        assert task.state == "cancelled"
+    finally:
+        manager.shutdown()
+
+
+@needs_ffmpeg
+def test_the_worker_prints_the_same_progress_lines_to_its_own_console(worker, caplog):
+    import logging
+
+    client, _ = worker
+    with caplog.at_level(logging.INFO, logger="video_archive.worker"):
+        task_id = client.post("/v1/tasks", headers=AUTH, json=_task_body()).json()["task_id"]
+        _wait(client, task_id)
+    text = "\n".join(record.getMessage() for record in caplog.records)
+    assert "clip.mp4" in text and "Encoding progress: 100%" in text and "ffmpeg command" in text

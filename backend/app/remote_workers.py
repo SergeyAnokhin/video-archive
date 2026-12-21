@@ -207,10 +207,11 @@ class WorkerClient:
         if self._owns_client:
             self._client.close()
 
-    def _request(self, method: str, path: str, *, json=None, params=None) -> dict:
+    def _request(self, method: str, path: str, *, json=None, params=None, timeout: float | None = None) -> dict:
+        extra = {} if timeout is None else {"timeout": timeout}
         try:
             response = self._client.request(
-                method, path, json=json, params=params, headers={"Authorization": f"Bearer {self._token}"}
+                method, path, json=json, params=params, headers={"Authorization": f"Bearer {self._token}"}, **extra
             )
         except httpx.TimeoutException as exc:
             raise WorkerUnreachable(f"Timed out ({type(exc).__name__}).") from exc
@@ -242,8 +243,13 @@ class WorkerClient:
     def submit(self, payload: dict) -> str:
         return self._request("POST", "/v1/tasks", json=payload)["task_id"]
 
-    def poll(self, task_id: str, since: int) -> dict:
-        return self._request("GET", f"/v1/tasks/{task_id}", params={"since": since})
+    def poll(self, task_id: str, since: int, wait: float = 0.0) -> dict:
+        """`wait`: long poll -- the worker answers as soon as the task ends, or
+        after `wait` seconds with whatever is new."""
+        return self._request(
+            "GET", f"/v1/tasks/{task_id}", params={"since": since, "wait": wait},
+            timeout=wait + REQUEST_TIMEOUT_SECONDS,
+        )
 
     def cancel(self, task_id: str) -> None:
         self._request("POST", f"/v1/tasks/{task_id}/cancel")

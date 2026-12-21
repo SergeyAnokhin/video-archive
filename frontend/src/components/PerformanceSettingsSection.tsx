@@ -87,6 +87,36 @@ export function PerformanceSettingsSection() {
       )}
       {settings && <p className="settings-modal__hint">{t('performanceSettings.etaWindowHint')}</p>}
 
+      {settings && (
+        <label className="settings-modal__label">
+          {t('performanceSettings.workerPollSeconds')}
+          <input
+            className="settings-modal__input"
+            type="number"
+            min={1}
+            max={60}
+            value={settings.worker_poll_seconds}
+            onChange={(event) => void updateSettings({ worker_poll_seconds: Number(event.target.value) })}
+          />
+        </label>
+      )}
+      {settings && <p className="settings-modal__hint">{t('performanceSettings.workerPollHint')}</p>}
+
+      {settings && (
+        <label className="settings-modal__label">
+          {t('performanceSettings.workerLostAfterSeconds')}
+          <input
+            className="settings-modal__input"
+            type="number"
+            min={10}
+            max={600}
+            value={settings.worker_lost_after_seconds}
+            onChange={(event) => void updateSettings({ worker_lost_after_seconds: Number(event.target.value) })}
+          />
+        </label>
+      )}
+      {settings && <p className="settings-modal__hint">{t('performanceSettings.workerLostAfterHint')}</p>}
+
       {backendStatus.phase === 'ready' && (
         <div className="settings-modal__row">
           <div className="settings-modal__label">

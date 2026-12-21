@@ -264,11 +264,18 @@ def _profile_not_found_error(profile_id: str) -> HTTPException:
     )
 
 
+# Where a conversion's ffmpeg runs: `auto` = a remote worker when one is online
+# (else here), `local` = always on this backend, `remote` = only on a worker
+# (an item fails when none is reachable, it never falls back).
+ExecutionTarget = Literal["auto", "local", "remote"]
+
+
 class ConvertDirectoryRequest(BaseModel):
     path: str = ""
     profile_id: str
     mode: Literal["production", "test"] = "production"
     skip_processed: bool = True
+    execution: ExecutionTarget = "auto"
 
 
 @router.post("/jobs/convert-directory")
@@ -305,6 +312,7 @@ def convert_directory(body: ConvertDirectoryRequest):
             "profile_id": body.profile_id,
             "mode": body.mode,
             "skip_processed": body.skip_processed,
+            "execution": body.execution,
         },
     )
 
@@ -411,6 +419,7 @@ class ConvertFileRequest(BaseModel):
     mode: Literal["production", "test"] = "production"
     skip_processed: bool = True
     variants: list[VariantOverride] | None = None
+    execution: ExecutionTarget = "auto"
 
 
 class _SelectionScope(BaseModel):
@@ -430,6 +439,7 @@ class ConvertFilesRequest(_SelectionScope):
     profile_id: str
     mode: Literal["production", "test"] = "production"
     skip_processed: bool = True
+    execution: ExecutionTarget = "auto"
 
 
 def _existing_file_ids(engine, file_ids: list[str]) -> list[str]:
@@ -487,6 +497,7 @@ def convert_files(body: ConvertFilesRequest):
             "profile_id": body.profile_id,
             "mode": body.mode,
             "skip_processed": body.skip_processed,
+            "execution": body.execution,
         },
     )
 
@@ -528,6 +539,7 @@ def convert_file(body: ConvertFileRequest):
             "mode": body.mode,
             "skip_processed": body.skip_processed,
             "variants": [v.model_dump(exclude_none=True) for v in body.variants] if body.variants else None,
+            "execution": body.execution,
         },
     )
 
@@ -542,6 +554,7 @@ class TunePreviewRequest(BaseModel):
     # Prepend a near-lossless H.264 clip of the fragment (item 0) for sources
     # the browser cannot play itself.
     reference_clip: bool = False
+    execution: ExecutionTarget = "auto"
 
 
 @router.post("/jobs/tune-preview")
@@ -592,6 +605,7 @@ def tune_preview_job(body: TunePreviewRequest):
             "start_seconds": body.start_seconds,
             "duration_seconds": body.duration_seconds,
             "reference_clip": body.reference_clip,
+            "execution": body.execution,
         },
     )
     tune_preview.register_job(body.session_id, job["id"])

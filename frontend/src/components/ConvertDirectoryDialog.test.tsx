@@ -48,6 +48,7 @@ describe('group job dialogs', () => {
       directory_paths: [],
       profile_id: 'p1',
       mode: 'production',
+      execution: 'auto',
       skip_processed: true,
     })
   })

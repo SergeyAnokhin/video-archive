@@ -1,6 +1,7 @@
 """Run one encode on a remote worker (`app/remote_worker/`) from inside a job.
 
-Submits the task, then polls it once a second: new worker log lines are copied
+Submits the task, then asks for its state every `worker_poll_seconds` (a long
+poll, so completion is noticed at once): new worker log lines are copied
 into the job's event log (prefixed with the worker's name, so the log shows
 which machine did the work), the encode percentage drives the item's progress
 bar, and a cancel/pause request from the job is forwarded to the worker.
@@ -23,15 +24,21 @@ from __future__ import annotations
 import time
 from dataclasses import dataclass
 
-from app import remote_workers
+from app import performance_settings, remote_workers
 from app.jobs import service
 from app.remote_workers import WorkerError, WorkerUnreachable
 
-POLL_INTERVAL_SECONDS = 1.0
-# How long a worker may stay unreachable mid-encode before the item is handed
-# back to the local encoder. (The worker cancels on its own after 2 minutes
-# without a poll, so it does not keep burning the laptop for nothing.)
-LOST_AFTER_SECONDS = 45.0
+
+
+def _timing(engine) -> tuple[float, float]:
+    """`(poll interval, lost-after)` in seconds, from Settings -> Performance.
+    The interval is how often the job asks for the task's state (the worker
+    answers early when the task ends, so completion is never delayed by it);
+    lost-after is how long a worker may stay unreachable mid-encode before the
+    item is handed back to the local encoder."""
+    settings = performance_settings.get_settings(engine)
+    return float(settings["worker_poll_seconds"]), float(settings["worker_lost_after_seconds"])
+
 
 _SOURCE_MISMATCH_CODES = {"source_missing", "source_mismatch"}
 
@@ -92,6 +99,7 @@ def run_remote_encode(
     def log(level: str, message: str) -> None:
         service.log_event(engine, job_id, file_id, level, "job_item_progress", prefix + message)
 
+    poll_interval, lost_after = _timing(engine)
     payload = {
         "kind": "encode",
         "source_rel": source_rel,
@@ -109,6 +117,8 @@ def run_remote_encode(
         "marker": marker_context,
         "timeout_seconds": timeout_seconds,
         "skip_if_marked": skip_if_marked,
+        # The worker stops an encode nobody asks about; longer than we would wait.
+        "idle_timeout_seconds": int(lost_after + 2 * poll_interval + 30),
     }
     try:
         task_id = client.submit(payload)
@@ -130,13 +140,16 @@ def run_remote_encode(
                     client.cancel(task_id)
                 except WorkerError:
                     pass
+            asked_at = time.monotonic()
             try:
-                snap = client.poll(task_id, since)
+                snap = client.poll(task_id, since, wait=poll_interval)
             except WorkerUnreachable as exc:
-                if time.monotonic() - last_ok > LOST_AFTER_SECONDS:
+                if time.monotonic() - last_ok > lost_after:
                     remote_workers.mark_offline(worker["id"], exc.message)
-                    raise RemoteUnavailable(f"lost contact with the worker ({exc.message})") from exc
-                time.sleep(POLL_INTERVAL_SECONDS)
+                    raise RemoteUnavailable(
+                        f"no answer for {lost_after:.0f}s, lost contact with the worker ({exc.message})"
+                    ) from exc
+                time.sleep(min(poll_interval, 5.0))
                 continue
             except WorkerError as exc:
                 if exc.code == "unknown_task":
@@ -169,7 +182,9 @@ def run_remote_encode(
                         remote_workers.mark_source_unusable(worker["id"], source_id)
                     raise RemoteUnavailable(message)
                 raise RemoteEncodeFailed(message)
-            time.sleep(POLL_INTERVAL_SECONDS)
+            # The worker normally holds the poll for `poll_interval`; if it
+            # answered sooner (older worker, no long poll) keep the cadence.
+            time.sleep(max(0.0, poll_interval - (time.monotonic() - asked_at)))
     except BaseException:
         # Whatever ended this early (stop request surfacing as a failure, a
         # fallback to local, a bug): never leave the laptop encoding for nobody.

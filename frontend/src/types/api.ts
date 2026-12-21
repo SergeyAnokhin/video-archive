@@ -733,6 +733,8 @@ export interface PerformanceSettings {
   parallel_workers: number
   convert_workers: number
   eta_window_minutes: number
+  worker_poll_seconds: number
+  worker_lost_after_seconds: number
   updated_at: string
 }
 

@@ -49,10 +49,19 @@ def wait_until_visible(access: SourceAccess, rel_path: str, expected_size: int) 
 
 def try_convert_remote(
     engine, job_id: str, item_id: str, access: SourceAccess, file_row, profile: dict, mode: str, profile_id: str,
-    *, min_size_reduction_percent: float, skip_processed: bool = True,
+    *, min_size_reduction_percent: float, skip_processed: bool = True, execution: str = "auto",
 ) -> dict | None:
+    """`execution`: `auto` = a worker when one is usable, else local; `local` =
+    never a worker; `remote` = a worker or the item fails (no local fallback)."""
+    if execution == "local":
+        return None
     lease, problems = remote_workers.acquire(engine, file_row.source_id)
     if lease is None:
+        if execution == "remote":
+            raise convert.ConversionError(
+                "This conversion is set to run on a remote worker only, but none is usable"
+                + (f" ({'; '.join(problems)})." if problems else " (none is enabled).")
+            )
         if problems:
             service.log_event(
                 engine, job_id, file_row.id, "warning", "job_item_progress",
@@ -82,6 +91,10 @@ def try_convert_remote(
                 source_id=file_row.source_id, skip_if_marked=skip_processed,
             )
         except remote_encode.RemoteUnavailable as exc:
+            if execution == "remote":
+                raise convert.ConversionError(
+                    f"Remote worker '{worker['name']}' unavailable ({exc}); this conversion is set to run on a worker only."
+                ) from exc
             log("warning", f"⚠️ Remote worker '{worker['name']}' unavailable ({exc}); encoding on this backend instead.")
             return None
         except remote_encode.RemoteAlreadyConverted as exc:

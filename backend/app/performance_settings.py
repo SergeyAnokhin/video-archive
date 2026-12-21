@@ -44,6 +44,18 @@ MIN_ETA_WINDOW_MINUTES = 1
 MAX_ETA_WINDOW_MINUTES = 180
 
 
+# Remote workers (`app/jobs/remote_encode.py`): how often the job asks a worker
+# for its task's state (the worker answers early the moment the task finishes,
+# so a long interval costs no latency), and how long a worker may stay
+# unreachable mid-task before the item is handed to the local encoder.
+DEFAULT_WORKER_POLL_SECONDS = 5
+MIN_WORKER_POLL_SECONDS = 1
+MAX_WORKER_POLL_SECONDS = 60
+DEFAULT_WORKER_LOST_AFTER_SECONDS = 60
+MIN_WORKER_LOST_AFTER_SECONDS = 10
+MAX_WORKER_LOST_AFTER_SECONDS = 600
+
+
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
@@ -53,6 +65,8 @@ def _row_to_dict(row) -> dict:
         "parallel_workers": row.parallel_workers,
         "convert_workers": row.convert_workers,
         "eta_window_minutes": row.eta_window_minutes,
+        "worker_poll_seconds": row.worker_poll_seconds,
+        "worker_lost_after_seconds": row.worker_lost_after_seconds,
         "updated_at": row.updated_at,
     }
 
@@ -81,18 +95,29 @@ def update_settings(engine, data: dict) -> dict:
         MIN_ETA_WINDOW_MINUTES,
         min(MAX_ETA_WINDOW_MINUTES, data.get("eta_window_minutes", current["eta_window_minutes"])),
     )
+    worker_poll_seconds = max(
+        MIN_WORKER_POLL_SECONDS,
+        min(MAX_WORKER_POLL_SECONDS, data.get("worker_poll_seconds", current["worker_poll_seconds"])),
+    )
+    worker_lost_after_seconds = max(
+        MIN_WORKER_LOST_AFTER_SECONDS,
+        min(MAX_WORKER_LOST_AFTER_SECONDS, data.get("worker_lost_after_seconds", current["worker_lost_after_seconds"])),
+    )
     now = _now()
     with engine.begin() as conn:
         conn.execute(
             text(
                 "UPDATE performance_settings SET parallel_workers = :workers, "
                 "convert_workers = :convert_workers, "
-                "eta_window_minutes = :eta_window, updated_at = :now WHERE id = 1"
+                "eta_window_minutes = :eta_window, worker_poll_seconds = :poll, "
+                "worker_lost_after_seconds = :lost_after, updated_at = :now WHERE id = 1"
             ),
             {
                 "workers": parallel_workers,
                 "convert_workers": convert_workers,
                 "eta_window": eta_window_minutes,
+                "poll": worker_poll_seconds,
+                "lost_after": worker_lost_after_seconds,
                 "now": now,
             },
         )

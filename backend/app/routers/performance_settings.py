@@ -27,6 +27,16 @@ class PerformanceSettingsRequest(BaseModel):
         ge=service.MIN_ETA_WINDOW_MINUTES,
         le=service.MAX_ETA_WINDOW_MINUTES,
     )
+    worker_poll_seconds: int = Field(
+        default=service.DEFAULT_WORKER_POLL_SECONDS,
+        ge=service.MIN_WORKER_POLL_SECONDS,
+        le=service.MAX_WORKER_POLL_SECONDS,
+    )
+    worker_lost_after_seconds: int = Field(
+        default=service.DEFAULT_WORKER_LOST_AFTER_SECONDS,
+        ge=service.MIN_WORKER_LOST_AFTER_SECONDS,
+        le=service.MAX_WORKER_LOST_AFTER_SECONDS,
+    )
 
 
 @router.get("/performance-settings")

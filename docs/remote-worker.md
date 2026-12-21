@@ -6,7 +6,7 @@ A small standalone service ([`backend/app/remote_worker/`](../backend/app/remote
 backend (k8s)                                   worker (laptop)
  convert / tune_preview item                     --root Z:\Video   (backend sees /mnt/video)
    |  POST /v1/tasks {source_rel, params, ...}-->  resolve under root, ffprobe, ffmpeg -> .name.convert-<id>.mp4
-   |  GET  /v1/tasks/{id}?since=N  (every 1 s) <-- percent + log lines (mirrored into the job log, prefixed 🖥️ [name])
+   |  GET  /v1/tasks/{id}?since=N&wait=S  (every worker_poll_seconds, long poll) <-- percent + log lines (mirrored into the job log, prefixed 🖥️ [name])
    |  sees the temp file on the share (same size)
    |  POST /v1/tasks/{id}/commit {target_rel}  -->  os.replace(temp, target)   (atomic)
    v  DB update as for a local conversion
@@ -33,7 +33,7 @@ Needs Node, Python, ffmpeg on `PATH`, and access to the same video folder. It pr
 
 ## What is offloaded, and fallbacks
 
-Offloaded: `convert` items (production and test mode) and `tune_preview` clips. Everything else (previews, tagging, hashing, scans) still runs on the backend. Per item the backend picks the least busy online worker (health cached 20 s, offline 30 s); with none usable, or if the worker vanishes mid-run (45 s without answer), the item is encoded locally and the log says why. A real encode failure on the worker fails the item like a local one. A worker cancels tasks nobody polls for 2 min and deletes uncommitted outputs after 1 h. The job log names the machine per item (`🖥️ Encoding on remote worker 'X'` / `💻 Encoding on this backend`). Raise *Parallel conversion* to give a worker several files at once.
+Offloaded: `convert` items (production and test mode) and `tune_preview` clips. Everything else (previews, tagging, hashing, scans) still runs on the backend. Per item the backend picks the least busy online worker (health cached 20 s, offline 30 s); with none usable, or if the worker vanishes mid-run (no answer for *Remote worker: treat as unavailable after*, default 60 s), the item is encoded locally and the log says why. Choose where an item runs per job in the convert/tune dialogs (shown only when a worker is enabled): `auto` (above), `local` (never a worker) or `remote` (worker only; the item fails instead of falling back) -- the job parameter `execution`. Disabling a worker in Settings sends everything back to this backend. A real encode failure on the worker fails the item like a local one. The state is asked every *Remote worker: how often to ask for task state* seconds (Settings -> Performance, default 5; the worker holds the request open and answers at once when the task ends, so completion is never delayed). A worker cancels tasks nobody asks about for the lost-after time plus a margin (sent per task, 2 min default otherwise) and deletes uncommitted outputs after 1 h. The worker prints the same lines (progress by 10 %, ffmpeg command, validation) on its own console as `[task] ...`. The job log names the machine per item (`🖥️ Encoding on remote worker 'X'` / `💻 Encoding on this backend`). Raise *Parallel conversion* to give a worker several files at once.
 
 ## Files
 

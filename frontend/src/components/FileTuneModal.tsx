@@ -9,6 +9,8 @@ import type { FileEntry, FileMediaInfo, JobItem, TunePreviewClip, VariantOverrid
 import { estimateFullSize, fragmentSeconds } from '../utils/sizeEstimate'
 import { loadTuneSettings, saveTuneSettings } from '../utils/tuneSettings'
 import { TunePreviewCompare, type TuneTileData } from './TunePreviewCompare'
+import { ExecutionTargetSelect } from './ExecutionTargetSelect'
+import { useExecutionTarget } from '../hooks/useExecutionTarget'
 import './ConvertDialog.css'
 
 interface FileTuneModalProps {
@@ -163,6 +165,8 @@ export function FileTuneModal({ file, onClose, onStarted }: FileTuneModalProps) 
     const fits = saved.clipStart && Number.isFinite(remembered) && remembered >= 0 && (!hasDuration || remembered < (file.duration_seconds as number))
     return fits ? (saved.clipStart as string) : fallback
   })
+  const { target: executionTarget, setTarget: setExecutionTarget, hasWorkers, effective: effectiveTarget } =
+    useExecutionTarget()
   const [clipLength, setClipLength] = useState(() => {
     const fallback = String(hasDuration ? Math.min(DEFAULT_CLIP_LENGTH, Math.floor(file.duration_seconds as number)) || 1 : DEFAULT_CLIP_LENGTH)
     const remembered = Number(saved.clipLength)
@@ -331,6 +335,7 @@ export function FileTuneModal({ file, onClose, onStarted }: FileTuneModalProps) 
         start_seconds: start,
         duration_seconds: length,
         reference_clip: reference,
+        execution: effectiveTarget,
       })
       const job = await api<{ id: string }>('/api/jobs/tune-preview', {
         method: 'POST',
@@ -819,6 +824,10 @@ export function FileTuneModal({ file, onClose, onStarted }: FileTuneModalProps) 
                     />
                   </label>
                 </div>
+              )}
+
+              {mode === 'preview' && hasWorkers && (
+                <ExecutionTargetSelect value={executionTarget} onChange={setExecutionTarget} />
               )}
 
               {mode === 'preview' && rows.length > MAX_PREVIEW_VARIANTS && (

@@ -50,9 +50,15 @@ class Task:
         self.created_at = time.monotonic()
         self.last_poll = self.created_at
         self.finished_at: float | None = None
+        self.idle_timeout_seconds: float | None = None  # None = the manager's default
+        self.finished_event = threading.Event()  # set on any terminal state; wakes long polls
         self.lock = threading.Lock()
+        self.label = f"{self.id[:6]} {job.source.name}"
 
     def log(self, level: str, message: str) -> None:
+        # The same lines the backend mirrors into its job log, also shown on this
+        # machine's console so the worker's operator can follow along.
+        logger.log(logging.WARNING if level in ("warning", "error") else logging.INFO, "[%s] %s", self.label, message)
         with self.lock:
             self.logs.append({"n": len(self.logs), "level": level, "message": message})
 
@@ -60,6 +66,7 @@ class Task:
         with self.lock:
             self.state = state
             self.finished_at = time.monotonic()
+        self.finished_event.set()
 
 
 class TaskManager:
@@ -99,8 +106,9 @@ class TaskManager:
 
     # -- operations --
 
-    def submit(self, job: EncodeJob) -> Task:
+    def submit(self, job: EncodeJob, idle_timeout_seconds: float | None = None) -> Task:
         task = Task(job)
+        task.idle_timeout_seconds = idle_timeout_seconds
         with self._lock:
             self._tasks[task.id] = task
         self._executor.submit(self._run, task)
@@ -113,9 +121,15 @@ class TaskManager:
             raise TaskNotFound(task_id)
         return task
 
-    def snapshot(self, task_id: str, since: int = 0) -> dict:
+    def snapshot(self, task_id: str, since: int = 0, wait: float = 0.0) -> dict:
+        """`wait` > 0 holds the answer until the task reaches a final state or
+        the time is up (long poll): the backend can ask rarely and still learn
+        of completion at once."""
         task = self._get(task_id)
         task.last_poll = time.monotonic()
+        if wait > 0 and not task.finished_event.is_set():
+            task.finished_event.wait(wait)
+            task.last_poll = time.monotonic()
         with task.lock:
             lines = [entry for entry in task.logs if entry["n"] >= since]
             return {
@@ -138,6 +152,7 @@ class TaskManager:
                 task.error = "Cancelled."
                 task.error_code = "cancelled"
                 task.finished_at = time.monotonic()
+                task.finished_event.set()
             return task.state
 
     def commit(self, task_id: str, target: Path) -> None:
@@ -176,7 +191,8 @@ class TaskManager:
             tasks = list(self._tasks.values())
         for task in tasks:
             idle = now - task.last_poll
-            if task.state in ("queued", "running") and idle > self.idle_timeout_seconds:
+            idle_limit = task.idle_timeout_seconds or self.idle_timeout_seconds
+            if task.state in ("queued", "running") and idle > idle_limit:
                 logger.warning("Task %s: no poll from the backend for %.0fs, cancelling", task.id, idle)
                 task.log("warning", f"No poll from the backend for {idle:.0f}s; cancelling.")
                 self.cancel(task.id)
@@ -202,8 +218,7 @@ class TaskManager:
             if task.state != "queued":
                 return
             task.state = "running"
-        label = task.job.source.name
-        logger.info("Task %s started: %s", task.id[:8], label)
+        task.log("info", "Task started")
 
         def on_progress(pct: float) -> None:
             task.percent = max(task.percent, pct)
@@ -220,16 +235,17 @@ class TaskManager:
             with task.lock:
                 task.result = result
                 task.percent = 100.0
+            task.log("info", "Task finished; waiting for the backend to commit the output")
             task.finish("done")
-            logger.info("Task %s done: %s", task.id[:8], label)
         except EncodeSkipped as exc:
             task.error, task.error_code, task.result = str(exc), exc.code, exc.result
+            task.log("info", f"Skipped: {exc}")
             task.finish("skipped")
         except EncodeFailed as exc:
             task.error, task.error_code = str(exc), exc.code
             self._delete_output(task)
+            task.log("warning", f"Task {'cancelled' if exc.code == 'cancelled' else 'failed'}: {exc}")
             task.finish("cancelled" if exc.code == "cancelled" else "failed")
-            logger.warning("Task %s failed: %s", task.id[:8], exc)
         except Exception as exc:  # noqa: BLE001 - reported to the backend, never raised into the pool
             task.error, task.error_code = f"{type(exc).__name__}: {exc}", "internal"
             self._delete_output(task)

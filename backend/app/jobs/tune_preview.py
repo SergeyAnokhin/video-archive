@@ -117,14 +117,21 @@ def _produce_clip(
 
 def _produce_clip_remote(
     engine, job_id: str, session_id: str, item_id: str, access: SourceAccess, row, profile: dict, overrides: dict,
-    suffix: str, start: float, duration: float,
+    suffix: str, start: float, duration: float, execution: str = "auto",
 ) -> str | None:
     """The clip encoded by a remote worker (see `jobs/convert_remote.py`), or
     `None` when no worker is online / it could not do it and the caller should
     encode here. Same landing rules as `_produce_clip`: a closed window never
     gets a clip, the path is registered before it is committed."""
-    lease, _problems = remote_workers.acquire(engine, row.source_id)
+    if execution == "local":
+        return None
+    lease, problems = remote_workers.acquire(engine, row.source_id)
     if lease is None:
+        if execution == "remote":
+            raise ConversionError(
+                "This preview is set to run on a remote worker only, but none is usable"
+                + (f" ({'; '.join(problems)})." if problems else " (none is enabled).")
+            )
         return None
     worker = lease.worker
     try:
@@ -142,6 +149,8 @@ def _produce_clip_remote(
                 source_id=row.source_id,
             )
         except remote_encode.RemoteUnavailable as exc:
+            if execution == "remote":
+                raise ConversionError(f"Remote worker '{worker['name']}' unavailable ({exc}).") from exc
             service.log_event(
                 engine, job_id, row.id, "warning", "job_item_progress",
                 f"⚠️ Remote worker '{worker['name']}' unavailable ({exc}); encoding this clip on this backend.",
@@ -276,8 +285,10 @@ def run_tune_preview_job(engine, job: dict) -> tuple[str, str]:
                 # A remote worker takes the clip when one is online; `None` = encode here.
                 clip_rel = _produce_clip_remote(
                     engine, job["id"], session_id, item_id, access, row, profile, variants[index], suffix, start,
-                    duration,
-                ) or _produce_here()
+                    duration, params.get("execution", "auto"),
+                )
+                if clip_rel is None:
+                    clip_rel = _produce_here()
                 service.complete_job_item(engine, item_id, output_ref=clip_rel, message="Clip produced.")
                 return True
             except Exception as exc:  # noqa: BLE001 - one clip's failure must not abort the others
