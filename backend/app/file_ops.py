@@ -147,17 +147,24 @@ def write_trash_meta(access, trash_dir: str, meta: dict) -> None:
         access.commit_new_file(local, f"{trash_dir}/{TRASH_META_NAME}")
 
 
-def move_to_trash(access, *, relative_path: str, size_bytes: int | None) -> dict:
+def move_to_trash(
+    access, *, relative_path: str, size_bytes: int | None, with_previews: bool = True, extra_meta: dict | None = None,
+    trash_id: str | None = None,
+) -> dict:
     """Moves a file -- and its sibling preview assets, so a restore brings the
     previews back -- into the source's own trash (`app/trash.py`) and records
     it in that entry's `__meta.json` (the trash has no database table). Only
     the source is touched; the caller drops the library rows
     (`delete_file_rows()`). A file already gone from the source is simply not
-    moved. Returns the trash entry (`trash.list_trashed()` shape)."""
+    moved. Returns the trash entry (`trash.list_trashed()` shape).
+
+    `with_previews=False` leaves the sibling collage/GIF where they are (a
+    converted file keeps the same stem, so they still belong to it);
+    `extra_meta` adds fields to the entry (`reason`, `replaced_by_relative_path`)."""
     path = PurePosixPath(relative_path)
     file_name = path.name
     extension = path.suffix.lstrip(".").lower()
-    trash_id = new_trash_id()
+    trash_id = trash_id or new_trash_id()
     trash_dir = f"{TRASH_DIR}/{trash_id}"
     trash_rel = f"{trash_dir}/{file_name}"
 
@@ -170,10 +177,13 @@ def move_to_trash(access, *, relative_path: str, size_bytes: int | None) -> dict
         "size_bytes": size_bytes,
         "is_video": extension in SUPPORTED_VIDEO_EXTENSIONS,
         "trashed_at": _now(),
+        **(extra_meta or {}),
     }
     write_trash_meta(access, trash_dir, {k: v for k, v in entry.items() if k != "id"})
     if access.exists(relative_path):
         access.remote_rename(relative_path, trash_rel)
+    if not with_previews:
+        return entry
     if _has_sibling_jpg_collage(extension):
         jpg_rel = str(path.with_suffix(".jpg"))
         if access.exists(jpg_rel):

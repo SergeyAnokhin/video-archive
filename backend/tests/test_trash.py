@@ -267,3 +267,120 @@ def test_move_keep_existing_sends_the_moved_file_to_the_trash(engine, source):
 
     assert [item["original_relative_path"] for item in trash.list_trashed(engine)] == ["a/x.jpg"]
     assert (root / "b" / "x.jpg").exists()
+
+
+# --- restore over an existing file ------------------------------------------
+
+
+def _trash_a_then_recreate_with_tag(engine, source):
+    file_id = _seed(engine, source)
+    entry = trash.trash_file(engine, file_id)
+    make_image(source["root"] / "clips" / "a.jpg", color=(1, 2, 3))
+    scan_source(engine, source["id"], source["root"])
+    existing_id = _file_id(engine, "clips/a.jpg")
+    tag = tags_service.create_tag(engine, {"display_name": "Beach"})
+    tags_service.assign_file_tag(engine, existing_id, tag["id"])
+    return entry, existing_id, tag
+
+
+def test_restore_conflict_names_the_file_in_the_way(engine, source):
+    entry, existing_id, _ = _trash_a_then_recreate_with_tag(engine, source)
+
+    with pytest.raises(FileOperationError) as err:
+        trash.restore_file(engine, entry["id"])
+
+    assert err.value.code == "destination_collision"
+    assert err.value.details["existing_file_id"] == existing_id
+    assert err.value.details["existing_relative_path"] == "clips/a.jpg"
+    assert err.value.details["existing_size_bytes"] > 0
+
+
+def test_restore_replace_trashes_the_existing_file_and_keeps_its_tags(engine, source):
+    entry, existing_id, tag = _trash_a_then_recreate_with_tag(engine, source)
+
+    result = trash.restore_file(engine, entry["id"], "replace")
+
+    assert result["relative_path"] == "clips/a.jpg"
+    restored_id = _file_id(engine, "clips/a.jpg")
+    assert restored_id != existing_id
+    with engine.connect() as conn:
+        tag_ids = [r.tag_id for r in conn.execute(text("SELECT tag_id FROM file_tags WHERE file_id = :id"), {"id": restored_id})]
+    assert tag_ids == [tag["id"]]  # the file it replaced passed its tags on
+    # What was replaced is still in the trash, restorable.
+    items = trash.list_trashed(engine)
+    assert len(items) == 1 and items[0]["original_relative_path"] == "clips/a.jpg"
+    assert items[0]["reason"] == "replaced_by_restore"
+
+
+def test_restore_keep_both_uses_a_free_name(engine, source):
+    entry, existing_id, _ = _trash_a_then_recreate_with_tag(engine, source)
+
+    result = trash.restore_file(engine, entry["id"], "keep_both")
+
+    assert result["relative_path"] == "clips/a_1.jpg"
+    assert (source["root"] / "clips" / "a.jpg").exists() and (source["root"] / "clips" / "a_1.jpg").exists()
+    assert _file_id(engine, "clips/a.jpg") == existing_id
+    assert trash.list_trashed(engine) == []
+
+
+def test_original_of_a_conversion_conflicts_with_its_converted_file_even_under_another_name(engine, source):
+    # `a.png` was converted to `a.jpg`: the original sits in the trash, the converted file next to where it was.
+    make_image(source["root"] / "clips" / "a.png", color=(10, 20, 30))
+    make_image(source["root"] / "clips" / "a.jpg", color=(40, 50, 60))
+    scan_source(engine, source["id"], source["root"])
+    from app.sources import get_source_access
+
+    with engine.connect() as conn:
+        src = conn.execute(text("SELECT * FROM sources WHERE id = :id"), {"id": source["id"]}).fetchone()
+    access = get_source_access(src)
+    trash_id = trash.stash_converted_original(
+        access, relative_path="clips/a.png", size_bytes=1, replaced_by_relative_path="clips/a.jpg"
+    )
+    assert not (source["root"] / "clips" / "a.png").exists()
+    # Previews stay put: the converted file has the same stem.
+    assert trash.list_trashed(engine)[0]["reason"] == "converted"
+
+    with pytest.raises(FileOperationError) as err:
+        trash.restore_file(engine, trash_id)
+    assert err.value.code == "destination_collision"
+    assert err.value.details["existing_relative_path"] == "clips/a.jpg"
+
+    trash.restore_file(engine, trash_id, "replace")
+    assert (source["root"] / "clips" / "a.png").exists()
+    assert not (source["root"] / "clips" / "a.jpg").exists()  # the converted file went to the trash
+    assert [i["original_relative_path"] for i in trash.list_trashed(engine)] == ["clips/a.jpg"]
+
+
+def test_undo_stash_puts_the_original_back(engine, source):
+    make_image(source["root"] / "clips" / "a.png", color=(10, 20, 30))
+    from app.sources import get_source_access
+
+    scan_source(engine, source["id"], source["root"])
+    with engine.connect() as conn:
+        access = get_source_access(conn.execute(text("SELECT * FROM sources WHERE id = :id"), {"id": source["id"]}).fetchone())
+    trash_id = trash.stash_converted_original(
+        access, relative_path="clips/a.png", size_bytes=1, replaced_by_relative_path="clips/a.jpg"
+    )
+
+    assert trash.undo_stash(access, trash_id, "clips/a.png") is True
+    assert (source["root"] / "clips" / "a.png").exists()
+    assert trash.list_trashed(engine) == []
+
+
+def test_trash_stream_and_restore_body_endpoints(engine, source):
+    from app.main import app
+
+    file_id = _seed(engine, source)
+    with TestClient(app) as client:
+        trash_id = client.delete(f"/api/files/{file_id}").json()["trash_id"]
+        streamed = client.get(f"/api/trash/{trash_id}/stream", headers={"Range": "bytes=0-9"})
+        assert streamed.status_code == 206 and len(streamed.content) == 10
+        assert client.get("/api/trash/nope/stream").status_code == 404
+        info = client.get(f"/api/trash/{trash_id}/media-info").json()
+        assert info["size_bytes"] > 0
+
+        make_image(source["root"] / "clips" / "a.jpg", color=(1, 2, 3))
+        collision = client.post(f"/api/trash/{trash_id}/restore")
+        assert collision.status_code == 409
+        assert collision.json()["detail"]["error"]["existing_relative_path"] == "clips/a.jpg"
+        assert client.post(f"/api/trash/{trash_id}/restore", json={"on_conflict": "keep_both"}).status_code == 200

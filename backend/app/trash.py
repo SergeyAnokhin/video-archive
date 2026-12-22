@@ -23,13 +23,23 @@ from __future__ import annotations
 import json
 import mimetypes
 import re
+import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import PurePosixPath
+from typing import Literal
 
 from sqlalchemy import text
 
-from app import directory_ops, directory_refresh
-from app.file_ops import TRASH_ID_TIME_FORMAT, FileOperationError, delete_file, write_trash_meta
+from app import conversion, directory_ops, directory_refresh
+from app.file_ops import (
+    TRASH_ID_TIME_FORMAT,
+    FileOperationError,
+    delete_file,
+    delete_file_rows,
+    move_to_trash,
+    new_trash_id,
+    write_trash_meta,
+)
 from app.media import (
     TRASH_COLLAGE_NAME,
     TRASH_DIR,
@@ -40,6 +50,13 @@ from app.media import (
 from app.sources import get_source_access
 
 RETENTION_DAYS = 30
+
+# What `restore_file()` does when the original place (or the file that replaced
+# the trashed one in a conversion) is taken: "ask" rejects with
+# `destination_collision` so the caller can show both files and ask; "replace"
+# trashes what is there (it stays recoverable) and restores in its place;
+# "keep_both" restores under a free `<stem>_<N>.<ext>` name.
+OnConflict = Literal["ask", "replace", "keep_both"]
 
 _ID_PATTERN = re.compile(r"[0-9A-Za-z-]+")
 
@@ -59,6 +76,10 @@ def _entry(trash_id: str, meta: dict) -> dict:
         "size_bytes": meta.get("size_bytes"),
         "is_video": bool(meta.get("is_video")),
         "trashed_at": meta["trashed_at"],
+        # "converted": the original of a conversion, whose converted file sits
+        # at `replaced_by_relative_path` (None for an ordinary deleted file).
+        "reason": meta.get("reason"),
+        "replaced_by_relative_path": meta.get("replaced_by_relative_path"),
     }
 
 
@@ -112,6 +133,44 @@ def trash_file(engine, file_id: str) -> dict:
     return delete_file(engine, file_id)
 
 
+def stash_converted_original(
+    access, *, relative_path: str, size_bytes: int | None, replaced_by_relative_path: str
+) -> str:
+    """Moves the original of a finished conversion into the trash (the video
+    only: its collage/GIF keep their place, the converted file has the same
+    stem) so the result can be undone for `RETENTION_DAYS`. Call it right
+    before the converted file takes its place; on any failure no trash entry is
+    left behind and the original stays where it is. Returns the trash id."""
+    trash_id = new_trash_id()
+    try:
+        move_to_trash(
+            access, relative_path=relative_path, size_bytes=size_bytes, with_previews=False, trash_id=trash_id,
+            extra_meta={"reason": "converted", "replaced_by_relative_path": replaced_by_relative_path},
+        )
+    except BaseException:
+        trash_rel = f"{TRASH_DIR}/{trash_id}/{PurePosixPath(relative_path).name}"
+        try:
+            if access.exists(trash_rel) and not access.exists(relative_path):
+                access.remote_rename(trash_rel, relative_path)
+        finally:
+            _erase_trash_folder(access, f"{TRASH_DIR}/{trash_id}")
+        raise
+    return trash_id
+
+
+def undo_stash(access, trash_id: str, relative_path: str) -> bool:
+    """Puts a stashed original back (the converted file could not be written).
+    False when something already sits at `relative_path`: the original then
+    stays in the trash, still restorable by hand."""
+    trash_dir = f"{TRASH_DIR}/{trash_id}"
+    trash_rel = f"{trash_dir}/{PurePosixPath(relative_path).name}"
+    if access.exists(relative_path) or not access.exists(trash_rel):
+        return False
+    access.remote_rename(trash_rel, relative_path)
+    _erase_trash_folder(access, trash_dir)
+    return True
+
+
 def list_trashed(engine) -> list[dict]:
     """Newest first, for the active source."""
     _, access = _active_access(engine)
@@ -155,11 +214,76 @@ def preview(engine, trash_id: str) -> tuple[bytes, str] | None:
     return None
 
 
-def restore_file(engine, trash_id: str) -> dict:
+def _size_or_none(access, rel_path: str) -> int | None:
+    try:
+        return access.stat_rel(rel_path).size
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _library_row_id(engine, source_id: str, rel_path: str) -> str | None:
+    with engine.connect() as conn:
+        row = conn.execute(
+            text("SELECT id FROM files WHERE source_id = :sid AND relative_path = :path"),
+            {"sid": source_id, "path": rel_path},
+        ).fetchone()
+    return row.id if row is not None else None
+
+
+def _free_restore_name(access, rel_path: str) -> str:
+    """`clip.mp4` -> the first free `clip_1.mp4`, `clip_2.mp4`, ... next to it."""
+    path = PurePosixPath(rel_path)
+    index = 1
+    while True:
+        candidate = str(path.with_name(f"{path.stem}_{index}{path.suffix}"))
+        if not access.exists(candidate) and not access.exists(str(PurePosixPath(candidate).with_suffix(".jpg"))):
+            return candidate
+        index += 1
+
+
+def _trash_existing(engine, source_id: str, access, paths: list[str], restored_stem: str) -> list[dict]:
+    """Moves the files in `paths` to the trash (recoverable like any delete),
+    drops their library rows, and returns the tags of the first one that had a
+    row, so the restored file can inherit them. A file with the restored
+    file's stem leaves its previews in place: they fit the restored one too."""
+    tags: list[dict] = []
+    for path in paths:
+        keeps_previews = PurePosixPath(path).stem == restored_stem
+        with engine.begin() as conn:
+            row = conn.execute(
+                text("SELECT id FROM files WHERE source_id = :sid AND relative_path = :path"),
+                {"sid": source_id, "path": path},
+            ).fetchone()
+            if row is not None and not tags:
+                tags = [
+                    dict(tag._mapping)
+                    for tag in conn.execute(
+                        text(
+                            "SELECT tag_id, score, provider_name, model_name, assigned_at "
+                            "FROM file_tags WHERE file_id = :id"
+                        ),
+                        {"id": row.id},
+                    )
+                ]
+            move_to_trash(
+                access, relative_path=path, size_bytes=_size_or_none(access, path),
+                with_previews=not keeps_previews, extra_meta={"reason": "replaced_by_restore"},
+            )
+            if row is not None:
+                delete_file_rows(conn, row.id)
+    return tags
+
+
+def restore_file(engine, trash_id: str, on_conflict: OnConflict = "ask") -> dict:
     """Puts a trashed file (and its previews) back where it came from,
     recreating missing folders, and re-reads that folder so the library shows
-    it again. A file of the same name already at the original place is a
-    `destination_collision`."""
+    it again.
+
+    A conflict is a file already at the original place, or -- for the original
+    of a conversion -- the converted file that replaced it (even when that has
+    another extension). `on_conflict` decides (see `OnConflict`); the default
+    raises `destination_collision` naming the file in the way. With "replace"
+    the restored file inherits the tags of the file it replaced."""
     source, access = _active_access(engine)
     if access is None:
         raise FileOperationError("trash_entry_not_found", f"Trash entry not found: {trash_id}")
@@ -168,38 +292,108 @@ def restore_file(engine, trash_id: str) -> dict:
     target = meta["original_relative_path"]
     trash_dir = f"{TRASH_DIR}/{trash_id}"
     trash_rel = _file_path(trash_id, meta)
-    if access.exists(target):
-        raise FileOperationError(
-            "destination_collision", "A file with this name already exists at the original location."
-        )
     if not access.exists(trash_rel):
         # Removed from the trash outside the app: drop what is left of the entry.
         _erase_trash_folder(access, trash_dir)
         raise FileOperationError("trash_entry_not_found", "The trashed file is no longer on the source.")
 
-    parent = str(PurePosixPath(target).parent)
+    replaced_by = meta.get("replaced_by_relative_path")
+    clashing = [path for path in dict.fromkeys([replaced_by, target]) if path and access.exists(path)]
+    dest = target
+    carried_tags: list[dict] = []
+    if clashing:
+        if on_conflict == "ask":
+            raise FileOperationError(
+                "destination_collision",
+                "A file with this name already exists at the original location.",
+                {
+                    "existing_file_id": _library_row_id(engine, source.id, clashing[0]),
+                    "existing_relative_path": clashing[0],
+                    "existing_size_bytes": _size_or_none(access, clashing[0]),
+                },
+            )
+        if on_conflict == "keep_both":
+            if access.exists(target):
+                dest = _free_restore_name(access, target)
+        else:
+            carried_tags = _trash_existing(
+                engine, source.id, access, clashing, restored_stem=PurePosixPath(target).stem
+            )
+
+    parent = str(PurePosixPath(dest).parent)
     parent = "" if parent == "." else parent
     walked = ""
     for segment in [part for part in parent.split("/") if part]:
         directory_ops.ensure_directory(engine, walked, segment)
         walked = f"{walked}/{segment}" if walked else segment
 
-    access.remote_rename(trash_rel, target)
+    access.remote_rename(trash_rel, dest)
 
     # Previews go back too, unless something already sits in their place.
     collage = f"{trash_dir}/{TRASH_COLLAGE_NAME}"
-    collage_target = str(PurePosixPath(target).with_suffix(".jpg"))
+    collage_target = str(PurePosixPath(dest).with_suffix(".jpg"))
     if access.exists(collage) and not access.exists(collage_target):
         access.remote_rename(collage, collage_target)
     gif = f"{trash_dir}/{TRASH_GIF_NAME}"
-    gif_target = preview_gif_relative_path(target)
+    gif_target = preview_gif_relative_path(dest)
     if access.exists(gif) and not access.exists(gif_target):
         access.ensure_dir(str(PurePosixPath(gif_target).parent))
         access.remote_rename(gif, gif_target)
 
     _erase_trash_folder(access, trash_dir)
     directory_refresh.refresh_directory(engine, source.id, access, parent)
-    return {"restored": True, "relative_path": target}
+    if carried_tags:
+        _give_tags(engine, source.id, dest, carried_tags)
+    return {"restored": True, "relative_path": dest}
+
+
+def _give_tags(engine, source_id: str, rel_path: str, tags: list[dict]) -> None:
+    new_id = _library_row_id(engine, source_id, rel_path)
+    if new_id is None:
+        return
+    with engine.begin() as conn:
+        for tag in tags:
+            conn.execute(
+                text(
+                    "INSERT INTO file_tags (id, file_id, tag_id, score, provider_name, model_name, assigned_at) "
+                    "VALUES (:id, :file_id, :tag_id, :score, :provider_name, :model_name, :assigned_at)"
+                ),
+                {"id": str(uuid.uuid4()), "file_id": new_id, **tag},
+            )
+
+
+def media_info(engine, trash_id: str) -> dict:
+    """Size and technical data of a trashed file, for the restore comparison.
+    Probed in place / over a ranged read, never downloaded whole."""
+    _, access = _active_access(engine)
+    if access is None:
+        raise FileOperationError("trash_entry_not_found", f"Trash entry not found: {trash_id}")
+    meta = _require_entry(access, trash_id)
+    rel = _file_path(trash_id, meta)
+    info = None
+    try:
+        with access.ranged_input(rel) as source:
+            info = conversion.probe_media(source)
+    except Exception:  # noqa: BLE001 - the comparison still shows the size
+        info = None
+    info = info or {}
+    return {
+        "size_bytes": _size_or_none(access, rel),
+        "width": info.get("width"),
+        "height": info.get("height"),
+        "video_codec": info.get("video_codec_name"),
+        "bit_rate": info.get("bit_rate"),
+        "duration": info.get("duration"),
+    }
+
+
+def stream_target(engine, trash_id: str):
+    """`(access, relative path in the trash, file name)` for streaming a trashed file."""
+    _, access = _active_access(engine)
+    if access is None:
+        raise FileOperationError("trash_entry_not_found", f"Trash entry not found: {trash_id}")
+    meta = _require_entry(access, trash_id)
+    return access, _file_path(trash_id, meta), meta["file_name"]
 
 
 def _erase_trash_folder(access, trash_dir: str) -> None:

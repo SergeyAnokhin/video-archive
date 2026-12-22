@@ -19,7 +19,7 @@ import time
 import uuid
 from pathlib import PurePosixPath
 
-from app import conversion_settings, remote_workers
+from app import conversion_settings, remote_workers, trash
 from app.jobs import convert, remote_encode, service
 from app.media import sibling_relative_path
 from app.sources import SourceAccess
@@ -130,14 +130,19 @@ def try_convert_remote(
 def _commit_production(engine, access, file_row, params, profile_id, outcome, final_name, log) -> dict:
     rel = file_row.relative_path
     final_rel = sibling_relative_path(rel, final_name)
+    # The original goes to the trash (restorable) instead of being erased.
+    trash_id = trash.stash_converted_original(
+        access, relative_path=rel, size_bytes=file_row.size_bytes, replaced_by_relative_path=final_rel
+    )
     try:
         outcome.commit(final_rel)
-    except remote_encode.RemoteEncodeFailed as exc:
-        outcome.discard()
-        raise convert.ConversionError(str(exc)) from exc
-    if final_rel != rel:
-        access.remote_remove(rel)
-    log("info", f"Replaced source with {final_name}")
+    except BaseException as exc:
+        trash.undo_stash(access, trash_id, rel)
+        if isinstance(exc, remote_encode.RemoteEncodeFailed):
+            outcome.discard()
+            raise convert.ConversionError(str(exc)) from exc
+        raise
+    log("info", f"Replaced source with {final_name}; the original is in the trash for {trash.RETENTION_DAYS} days")
     return convert._record_production(
         engine, access, file_row, params, outcome.result, final_rel, final_name, profile_id
     )

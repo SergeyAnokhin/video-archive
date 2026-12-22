@@ -1350,7 +1350,7 @@
   },
   "trash": {
     "title": "Trash",
-    "hint": "Deleted files wait here with their previews for {{days}} days, then are erased for good. Restored files come back without tags.",
+    "hint": "Deleted files wait here with their previews for {{days}} days, then are erased for good. Restored files come back without tags. Originals replaced by a conversion are kept here too: restore one if you do not like the result.",
     "empty": "The trash is empty.",
     "restore": "Restore",
     "deleteForever": "Delete for good",
@@ -1359,6 +1359,15 @@
     "daysLeft": "{{count}} day(s) left",
     "restoreFailed": "Could not restore: {{message}}",
     "restored": "Restored.",
+    "convertedOriginal": "Original before conversion (replaced by {{name}})",
+    "compareTitle": "Restore over an existing file",
+    "compareHint": "This folder already has a file: {{path}}. Compare both and pick the one to keep.",
+    "compareConvertedNote": "Left is the original before conversion, right is the conversion result.",
+    "compareTrashed": "From the trash",
+    "compareExisting": "Now in the folder",
+    "replace": "Restore and replace",
+    "replaceHint": "The file in the folder goes to the trash (recoverable too) and passes its tags on to the restored one",
+    "keepBoth": "Keep both",
     "close": "Close"
   },
   "modelRating": {

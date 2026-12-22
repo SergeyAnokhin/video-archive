@@ -59,6 +59,7 @@ from app import (
     media_probe,
     performance_settings,
     remote_workers,
+    trash,
 )
 from app.jobs import service
 from app.jobs.copy_progress import format_size as _format_size, make_copy_progress_reporter
@@ -494,11 +495,21 @@ def _replace_production(
 
         final_name = f"{stem}.{params['container']}"
         final_rel = sibling_relative_path(file_row.relative_path, final_name)
-        access.commit_new_file(temp_path, final_rel, allow_direct=allow_direct)
-        if final_rel != file_row.relative_path:
-            access.remote_remove(file_row.relative_path, allow_direct=allow_direct)
+        # The original is not erased: it moves into the source's trash (30 days,
+        # restorable with a side-by-side comparison) right before the converted
+        # file takes its place, and goes back if that fails.
+        trash_id = trash.stash_converted_original(
+            access, relative_path=file_row.relative_path, size_bytes=file_row.size_bytes,
+            replaced_by_relative_path=final_rel,
+        )
+        try:
+            access.commit_new_file(temp_path, final_rel, allow_direct=allow_direct)
+        except BaseException:
+            trash.undo_stash(access, trash_id, file_row.relative_path)
+            raise
         service.log_event(
-            engine, job_id, file_row.id, "info", "job_item_progress", f"Replaced source with {final_name}"
+            engine, job_id, file_row.id, "info", "job_item_progress",
+            f"Replaced source with {final_name}; the original is in the trash for {trash.RETENTION_DAYS} days",
         )
 
     return _record_production(engine, access, file_row, params, encode_result, final_rel, final_name, profile_id)

@@ -237,6 +237,74 @@ def test_production_mode_replaces_file(engine, source):
     assert row.id == file_row.id  # same logical file, just renamed/re-encoded in place
 
 
+def test_production_mode_moves_the_original_to_the_trash_and_it_can_be_restored(engine, source):
+    from app import trash
+
+    make_video(source["root"] / "clips" / "movie.avi")
+    scan_source(engine, source["id"], source["root"])
+    profile = _make_profile(engine)
+    file_row = _file_row(engine, "clips/movie.avi")
+
+    job = _run_job(
+        engine, "file", file_row.id,
+        {"file_id": file_row.id, "profile_id": profile["id"], "mode": "production"},
+    )
+    assert job["status"] == "completed"
+
+    # Not erased: kept in the trash with where it was and what replaced it.
+    items = trash.list_trashed(engine)
+    assert len(items) == 1
+    assert items[0]["original_relative_path"] == "clips/movie.avi"
+    assert items[0]["replaced_by_relative_path"] == "clips/movie.mp4"
+    assert items[0]["reason"] == "converted"
+    assert not (source["root"] / "clips" / "movie.avi").exists()
+
+    # Restoring it asks first: the converted file (another extension) is in the way.
+    import pytest
+    from app.file_ops import FileOperationError
+
+    with pytest.raises(FileOperationError) as err:
+        trash.restore_file(engine, items[0]["id"])
+    assert err.value.details["existing_file_id"] == file_row.id
+
+    trash.restore_file(engine, items[0]["id"], "replace")
+    assert (source["root"] / "clips" / "movie.avi").exists()
+    assert not (source["root"] / "clips" / "movie.mp4").exists()
+
+
+def test_production_mode_same_container_overwrites_in_place_and_keeps_original_in_trash(engine, source):
+    import subprocess
+
+    from app import trash
+
+    # A near-lossless mp4, so the h265 re-encode is clearly smaller and really replaces it.
+    heavy = source["root"] / "clips" / "same.mp4"
+    heavy.parent.mkdir(parents=True, exist_ok=True)
+    subprocess.run(
+        ["ffmpeg", "-y", "-f", "lavfi", "-i", "testsrc=duration=2:size=320x240:rate=10", "-c:v", "libx264",
+         "-crf", "3", "-preset", "ultrafast", "-pix_fmt", "yuv420p", str(heavy)],
+        capture_output=True, timeout=60, check=True,
+    )
+    scan_source(engine, source["id"], source["root"])
+    profile = _make_profile(engine)
+    file_row = _file_row(engine, "clips/same.mp4")
+    original_size = heavy.stat().st_size
+
+    job = _run_job(
+        engine, "file", file_row.id,
+        {"file_id": file_row.id, "profile_id": profile["id"], "mode": "production"},
+    )
+
+    assert job["status"] == "completed"
+    assert heavy.stat().st_size < original_size  # replaced in place
+    items = trash.list_trashed(engine)
+    assert len(items) == 1
+    assert items[0]["size_bytes"] == original_size  # the untouched original, kept
+    assert items[0]["original_relative_path"] == items[0]["replaced_by_relative_path"] == "clips/same.mp4"
+    stored = list((source["root"] / ".video-archive" / "trash").glob("*/same.mp4"))
+    assert len(stored) == 1 and stored[0].stat().st_size == original_size
+
+
 def test_convert_job_logs_per_stage_progress_events(engine, source):
     """User request: same "what is it doing right now" visibility as
     preview jobs (see `test_preview.py`'s per-stage progress test) -- a

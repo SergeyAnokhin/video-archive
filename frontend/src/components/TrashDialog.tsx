@@ -4,17 +4,11 @@ import { useTranslation } from 'react-i18next'
 import { api, ApiError, tryApi } from '../api/client'
 import { useEscapeClose } from '../hooks/useEscapeClose'
 import { formatSize } from '../utils/format'
+import { getRestoreConflict, TrashRestoreDialog, type RestoreConflict, type TrashRestoreItem } from './TrashRestoreDialog'
 import './ConvertDialog.css'
 import './TrashDialog.css'
 
-interface TrashItem {
-  id: string
-  original_relative_path: string
-  file_name: string
-  size_bytes: number | null
-  is_video: boolean
-  trashed_at: string
-}
+type TrashItem = TrashRestoreItem
 
 interface TrashResponse {
   items: TrashItem[]
@@ -37,6 +31,8 @@ export function TrashDialog({ onClose, onRestored }: TrashDialogProps) {
   const [busyId, setBusyId] = useState<string | null>(null)
   const [brokenPreviews, setBrokenPreviews] = useState<Set<string>>(new Set())
   const [message, setMessage] = useState<{ text: string; error?: boolean } | null>(null)
+  // A restore that hit an existing file waits here for the user's choice (side-by-side comparison).
+  const [conflict, setConflict] = useState<{ item: TrashItem; conflict: RestoreConflict } | null>(null)
 
   async function load() {
     const loaded = await tryApi<TrashResponse>('/api/trash')
@@ -57,8 +53,13 @@ export function TrashDialog({ onClose, onRestored }: TrashDialogProps) {
       setMessage({ text: t('trash.restored') })
       onRestored()
     } catch (err) {
-      const text = err instanceof ApiError || err instanceof Error ? err.message : String(err)
-      setMessage({ text: t('trash.restoreFailed', { message: text }), error: true })
+      const found = getRestoreConflict(err)
+      if (found) {
+        setConflict({ item, conflict: found })
+      } else {
+        const text = err instanceof ApiError || err instanceof Error ? err.message : String(err)
+        setMessage({ text: t('trash.restoreFailed', { message: text }), error: true })
+      }
     } finally {
       setBusyId(null)
       await load()
@@ -120,6 +121,11 @@ export function TrashDialog({ onClose, onRestored }: TrashDialogProps) {
                   <span className="trash-dialog__path" title={item.original_relative_path}>
                     {item.original_relative_path}
                   </span>
+                  {item.reason === 'converted' && (
+                    <span className="convert-dialog__hint">
+                      🔄 {t('trash.convertedOriginal', { name: (item.replaced_by_relative_path ?? '').split('/').pop() })}
+                    </span>
+                  )}
                   <span className="convert-dialog__hint">
                     {item.size_bytes !== null ? `${formatSize(item.size_bytes)} · ` : ''}
                     {new Date(item.trashed_at).toLocaleString()} · {t('trash.daysLeft', { count: daysLeft })}
@@ -169,6 +175,19 @@ export function TrashDialog({ onClose, onRestored }: TrashDialogProps) {
           </button>
         </div>
       </div>
+      {conflict && (
+        <TrashRestoreDialog
+          item={conflict.item}
+          conflict={conflict.conflict}
+          onCancel={() => setConflict(null)}
+          onResolved={() => {
+            setConflict(null)
+            setMessage({ text: t('trash.restored') })
+            onRestored()
+            void load()
+          }}
+        />
+      )}
     </div>
   )
 }
