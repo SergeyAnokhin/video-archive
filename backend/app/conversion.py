@@ -103,6 +103,7 @@ def probe_media(path: Path) -> dict | None:
         "width": video_stream.get("width") if video_stream else None,
         "height": video_stream.get("height") if video_stream else None,
         "video_codec_name": video_stream.get("codec_name") if video_stream else None,
+        "pix_fmt": video_stream.get("pix_fmt") if video_stream else None,
         "format_name": fmt.get("format_name"),
         "duration": float(fmt["duration"]) if fmt.get("duration") else None,
         # The video stream's own length: the container's is that of its longest
@@ -207,6 +208,7 @@ def build_ffmpeg_command(
     extra_encoder_args: list[str] | None = None,
     hardware_accel: str = "off",
     decode_hw: bool = True,
+    source_pix_fmt: str | None = None,
     preset: str | None = None,
     clip_start: float | None = None,
     clip_duration: float | None = None,
@@ -228,13 +230,15 @@ def build_ffmpeg_command(
     bit-identical to software decode, so there's nothing to trade off.
     `decode_hw=False` is for `app/jobs/convert.py::_encode_and_validate`'s
     software-encoder retry after a hardware encode failure -- ruling out
-    hardware decode as a variable too on that second attempt."""
+    hardware decode as a variable too on that second attempt.
+    `source_pix_fmt` (`probe_media()["pix_fmt"]`) picks the format decoded
+    frames are downloaded in, see `hardware_decode.download_format()`."""
     # Local import: `app.hardware_decode` imports `ffmpeg_path` from this
     # module, so a module-level import here would be circular.
     from app import hardware_decode as hw_decode
 
     encoder = resolve_encoder(video_codec, hardware_accel)
-    decode_backend = hw_decode.decode_backend() if decode_hw else None
+    decode_backend = hw_decode.decode_backend_for(source_pix_fmt) if decode_hw else None
 
     args = [ffmpeg_path() or "ffmpeg", "-y", *hw_decode.hwaccel_input_args(decode_backend)]
     if clip_start:
@@ -257,7 +261,7 @@ def build_ffmpeg_command(
         # format that no downstream filter or software encoder can consume
         # directly without this download step first (verified there against
         # a real file: identical pixel output to software decode).
-        filters.append("hwdownload,format=nv12")
+        filters.append(f"hwdownload,format={hw_decode.download_format(source_pix_fmt)}")
     if max_dimension:
         # Shrink only the larger side, preserve aspect ratio, keep both
         # dimensions even (required by libx265/libx264 4:2:0 encoding).
@@ -308,13 +312,13 @@ def is_crash_exit_code(returncode: int | None) -> bool:
     """True when `returncode` indicates ffmpeg was killed by an unhandled
     exception/signal rather than exiting on its own -- Windows unhandled SEH
     exceptions (e.g. `STATUS_DLL_INIT_FAILED`, 0xC0000142, seen crashing a
-    QSV hardware-decode attempt) come back as NTSTATUS values with the top
-    bit set (>= 0x80000000, since `Popen.returncode` reports the raw
+    QSV hardware-decode attempt) come back as NTSTATUS values (0xC000xxxx,
+    or 0x8000xxxx for a breakpoint; `Popen.returncode` reports the raw
     `GetExitCodeProcess` DWORD unsigned); POSIX reports death-by-signal as a
-    negative returncode. Ordinary ffmpeg exit codes (0, 1, 69, ...) never
-    reach either range, so this can't misfire on a normal ffmpeg-level
-    failure -- only a real process crash."""
-    return returncode is not None and (returncode < 0 or returncode >= 0x80000000)
+    negative returncode. The top bit alone is not enough: on an ordinary
+    failure recent ffmpeg versions exit with their negative error code, which
+    Windows reports as e.g. 0xFFFFFFEA (-22, invalid argument)."""
+    return returncode is not None and (returncode < 0 or returncode >> 16 in (0x8000, 0xC000))
 
 
 def run_ffmpeg(

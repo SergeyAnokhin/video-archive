@@ -117,6 +117,26 @@ def test_extract_clip_frames_falls_back_to_software_when_hw_decode_fails(tmp_pat
     assert "-hwaccel" not in calls[1]
 
 
+@pytest.mark.parametrize("pix_fmt,download", [("yuv420p10le", "p010le"), ("yuv422p10le", None)])
+def test_extract_clip_frames_downloads_hw_frames_in_the_sources_bit_depth(tmp_path, monkeypatch, pix_fmt, download):
+    monkeypatch.setattr(preview_frames, "_decode_hwaccel_backend", lambda: "qsv")
+    calls = []
+
+    def fake_run(args, **kwargs):
+        calls.append(args)
+        return subprocess.CompletedProcess(args, returncode=1, stdout=b"", stderr=b"")
+
+    monkeypatch.setattr(preview_frames.subprocess, "run", fake_run)
+
+    preview_frames.extract_clip_frames(tmp_path / "movie.mp4", 1.0, 0.5, pix_fmt=pix_fmt)
+    filters = calls[0][calls[0].index("-vf") + 1]
+    if download:
+        assert "-hwaccel" in calls[0] and filters.startswith(f"hwdownload,format={download},")
+    else:
+        assert len(calls) == 1
+        assert "-hwaccel" not in calls[0] and "hwdownload" not in filters
+
+
 def _capture_ffmpeg_args(monkeypatch):
     real_run = subprocess.run
     calls = []

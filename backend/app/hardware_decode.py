@@ -155,6 +155,26 @@ def decode_backend() -> str | None:
     return None
 
 
+def download_format(pix_fmt: str | None) -> str | None:
+    """The format a hardware-decoded frame of a `pix_fmt` source (ffprobe's
+    name) is copied to system memory in: `hwdownload` only accepts the
+    surface's own layout, `nv12` for 8-bit video and `p010le` for 10-bit
+    4:2:0. `None` for the other high-bit-depth formats (4:2:2, 4:4:4,
+    12-bit), whose layout and support differ between GPUs. Only formats
+    wider than 8 bits carry an endianness suffix."""
+    if pix_fmt in ("yuv420p10le", "p010le"):
+        return "p010le"
+    if pix_fmt and pix_fmt.endswith(("le", "be")):
+        return None
+    return "nv12"
+
+
+def decode_backend_for(pix_fmt: str | None) -> str | None:
+    """`decode_backend()`, or `None` (decode in software) for a source whose
+    hardware frames could not be downloaded."""
+    return decode_backend() if download_format(pix_fmt) else None
+
+
 def hwaccel_input_args(backend: str | None) -> list[str]:
     """`-hwaccel` flags go *before* `-i` (unlike an encoder's `-c:v`, which
     goes after) -- they configure how the input is decoded, not how the

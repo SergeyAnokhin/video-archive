@@ -279,7 +279,8 @@ def _encode_and_validate(
     # that determined `check_hardware_decode()` only verified a synthetic
     # h264 clip) is just as much a reason for the runtime retry below as an
     # encoder failure is.
-    hw_decode_backend = hardware_decode.decode_backend()
+    source_pix_fmt = source_info.get("pix_fmt") if source_info else None
+    hw_decode_backend = hardware_decode.decode_backend_for(source_pix_fmt)
     decode_backend_used = hw_decode_backend is not None
 
     args = conversion.build_ffmpeg_command(
@@ -291,6 +292,7 @@ def _encode_and_validate(
         max_dimension=max_dim,
         extra_encoder_args=params["extra_encoder_args"],
         hardware_accel=effective_hw,
+        source_pix_fmt=source_pix_fmt,
         preset=params["preset"],
         clip_start=clip_start,
         clip_duration=clip_duration,

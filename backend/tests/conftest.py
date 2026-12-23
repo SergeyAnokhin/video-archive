@@ -495,6 +495,21 @@ def make_video(path: Path, *, size: str = "160x120", duration: float = 0.5) -> N
         raise RuntimeError(f"Failed to generate test video: {result.stderr[-500:]}")
 
 
+def make_10bit_video(path: Path, *, duration: float = 1.0) -> None:
+    """A 10-bit HEVC (Main 10) video, what phones and cameras record as HDR."""
+    import subprocess
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    subprocess.run(
+        [
+            "ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", f"testsrc2=duration={duration}:size=640x360:rate=25",
+            "-pix_fmt", "yuv420p10le", "-c:v", "libx265", "-preset", "ultrafast", "-crf", "5",
+            "-x265-params", "log-level=error", str(path),
+        ],
+        check=True, timeout=30,
+    )
+
+
 SHOT_AT = "2019-07-14T10:20:30.000000Z"
 SHOT_AT_TIMESTAMP = 1563099630.0
 

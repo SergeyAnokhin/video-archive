@@ -55,16 +55,16 @@ def _hwaccel_input_args(backend: str | None) -> list[str]:
     return hardware_decode.hwaccel_input_args(backend)
 
 
-def _hwaccel_download_filter(backend: str | None) -> str | None:
+def _hwaccel_download_filter(backend: str | None, pix_fmt: str | None = None) -> str | None:
     """Hardware decode hands back frames in a GPU-specific surface format
     (`qsv`/`vaapi` pixel format) that the mjpeg encoder can't consume
     directly -- without this, ffmpeg fails with "Impossible to convert
-    between the formats" and writes nothing. `hwdownload,format=nv12` copies
+    between the formats" and writes nothing. `hwdownload` copies
     the decoded frame into normal system memory first (verified against a
     real file: identical pixel output to software decode, just faster)."""
     if backend is None:
         return None
-    return "hwdownload,format=nv12"
+    return f"hwdownload,format={hardware_decode.download_format(pix_fmt)}"
 
 
 def extract_frame_image(
@@ -125,6 +125,7 @@ def extract_clip_frames(
     max_frames: int = CLIP_MAX_FRAMES,
     seek_mode: str = "accurate",
     max_width: int | None = None,
+    pix_fmt: str | None = None,
 ) -> list:
     """Sample a burst of frames from a short video segment starting at
     `start_timestamp` ("clip" animated-preview source mode, user request):
@@ -134,12 +135,13 @@ def extract_clip_frames(
     Returns as many decoded frames as ffmpeg produced (possibly fewer than
     expected near the end of the video, possibly empty on failure) --
     callers must tolerate a short/empty result. `seek_mode`/`max_width`: see
-    `extract_frame_image()`."""
+    `extract_frame_image()`. `pix_fmt`: the source's, from `probe_media()`,
+    see `hardware_decode.download_format()`."""
     ffmpeg_bin = conversion.ffmpeg_path()
     if not ffmpeg_bin:
         return []
 
-    hw_backend = _decode_hwaccel_backend()
+    hw_backend = _decode_hwaccel_backend() if hardware_decode.download_format(pix_fmt) else None
     backends_to_try = [hw_backend, None] if hw_backend else [None]
 
     tmp_dir = video_path.parent / f".{video_path.stem}.preview-clip-{uuid.uuid4().hex[:8]}"
@@ -153,7 +155,7 @@ def extract_clip_frames(
             args += ["-i", str(video_path)]
             args += ["-t", f"{max(0.05, duration_seconds):.3f}"]
             filters = []
-            download_filter = _hwaccel_download_filter(backend)
+            download_filter = _hwaccel_download_filter(backend, pix_fmt)
             if download_filter:
                 filters.append(download_filter)
             filters.append(f"fps={fps}")

@@ -160,7 +160,8 @@ def run_encode(
             )
             effective_hw = "off"
 
-    decode_backend = hardware_decode.decode_backend()
+    source_pix_fmt = source_info.get("pix_fmt")
+    decode_backend = hardware_decode.decode_backend_for(source_pix_fmt)
     decode_backend_used = decode_backend is not None
 
     def build(hw: str, decode_hw: bool) -> list[str]:
@@ -174,6 +175,7 @@ def run_encode(
             extra_encoder_args=params["extra_encoder_args"],
             hardware_accel=hw,
             decode_hw=decode_hw,
+            source_pix_fmt=source_pix_fmt,
             preset=params["preset"],
             clip_start=clip_start,
             clip_duration=clip_duration,

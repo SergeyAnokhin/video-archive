@@ -26,7 +26,14 @@ from app import (
 from app.jobs import convert, service
 from app.scan import scan_source
 
-from .conftest import SHOT_AT, SHOT_AT_TIMESTAMP, make_dated_video, make_truncated_video, make_video
+from .conftest import (
+    SHOT_AT,
+    SHOT_AT_TIMESTAMP,
+    make_10bit_video,
+    make_dated_video,
+    make_truncated_video,
+    make_video,
+)
 
 pytestmark = pytest.mark.skipif(
     shutil.which("ffmpeg") is None or shutil.which("ffprobe") is None,
@@ -471,6 +478,11 @@ def test_run_ffmpeg_reports_progress(source):
         (-11, True),  # POSIX: killed by SIGSEGV
         (3221225794, True),  # Windows: STATUS_DLL_INIT_FAILED (0xC0000142)
         (0x80000003, True),  # Windows: STATUS_BREAKPOINT
+        (0xC0000005, True),  # Windows: STATUS_ACCESS_VIOLATION
+        # Windows: ffmpeg's own negative error codes, an ordinary failure.
+        (0xFFFFFFEA, False),  # AVERROR(EINVAL)
+        (0xFFFFFFD8, False),  # AVERROR(ENOSYS)
+        (0xBEBBB1B7, False),  # AVERROR_INVALIDDATA
     ],
 )
 def test_is_crash_exit_code(returncode, expected):
@@ -937,6 +949,29 @@ def test_convert_job_disables_hw_decode_after_crash_and_keeps_converting(engine,
         assert sum("Hardware acceleration active" in message for message in messages) == 1
     finally:
         hardware_decode.reset_cache()
+
+
+def test_convert_job_hw_decodes_10bit_source_on_the_first_attempt(engine, source):
+    if not hardware_decode.check_hardware_decode().any_available:
+        pytest.skip("No hardware decode backend available on this host")
+    make_10bit_video(source["root"] / "clips" / "a.mp4")
+    scan_source(engine, source["id"], source["root"])
+    profile = _make_profile(engine)
+
+    job = _run_job(
+        engine, "directory", "clips", {"path": "clips", "profile_id": profile["id"], "mode": "production"},
+    )
+
+    assert job["status"] == "completed"
+    with engine.connect() as conn:
+        messages = [
+            row.message
+            for row in conn.execute(text("SELECT message FROM app_events WHERE job_id = :id"), {"id": job["id"]}).all()
+        ]
+    assert any("Hardware acceleration active" in message for message in messages)
+    assert not any("retrying this file" in message for message in messages)
+    assert conversion.probe_media(source["root"] / "clips" / "a.mp4")["pix_fmt"] == "yuv420p10le"
+    assert hardware_decode.decode_backend() is not None
 
 
 def test_convert_job_no_hw_mapping_falls_back_silently_logged(engine, source):

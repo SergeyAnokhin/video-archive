@@ -199,6 +199,34 @@ def test_build_ffmpeg_command_shape(monkeypatch):
     assert args[args.index("-c:a") + 1] == "copy"
 
 
+@pytest.mark.parametrize(
+    "pix_fmt,download",
+    [
+        (None, "nv12"),  # not probed
+        ("yuv420p", "nv12"),
+        ("yuvj422p", "nv12"),
+        ("yuv420p10le", "p010le"),
+        # No download format that works across GPUs: decoded in software.
+        ("yuv422p10le", None),
+        ("yuv444p10le", None),
+        ("yuv420p12le", None),
+    ],
+)
+def test_build_ffmpeg_command_downloads_hw_frames_in_the_sources_bit_depth(monkeypatch, pix_fmt, download):
+    monkeypatch.setattr(hardware_decode, "decode_backend", lambda: "qsv")
+    args = build_ffmpeg_command(
+        Path("in.mp4"), Path("out.mp4"), video_codec="h265", crf=28, drop_audio=True, max_dimension=1280,
+        source_pix_fmt=pix_fmt,
+    )
+    filters = args[args.index("-vf") + 1]
+    if download:
+        assert "-hwaccel" in args
+        assert filters.startswith(f"hwdownload,format={download},scale=")
+    else:
+        assert "-hwaccel" not in args
+        assert filters.startswith("scale=")
+
+
 def test_build_ffmpeg_command_scale_audio_and_extra_args(monkeypatch):
     # See test_build_ffmpeg_command_shape: keep the scale-filter shape
     # deterministic regardless of the host machine's real hardware.

@@ -207,7 +207,7 @@ def generate_file_preview(
         if animated_source_mode == "clip":
             # Once per file, not once per segment: every `extract_clip_frames()`
             # call re-checks this same (cached) backend on its own.
-            hw_backend = hardware_decode.decode_backend()
+            hw_backend = hardware_decode.decode_backend_for(info.get("pix_fmt"))
             if hw_backend:
                 stage(f"🚀 Hardware decode active ({hw_backend.upper()}) for clip segments")
             stage(f"Extracting animated preview clip segments at {len(timestamps)} position(s)")
@@ -220,7 +220,7 @@ def generate_file_preview(
                 timestamp, fallback = pair
                 burst = preview_frames.extract_clip_frames(
                     video_path, timestamp, animated_segment_seconds,
-                    seek_mode=frame_seek_mode, max_width=EXTRACT_MAX_WIDTH,
+                    seek_mode=frame_seek_mode, max_width=EXTRACT_MAX_WIDTH, pix_fmt=info.get("pix_fmt"),
                 )
                 return burst if burst else ([fallback] if fallback is not None else [])
 
@@ -335,8 +335,8 @@ def diverse_video_frame_plan(video_paths: list[str], frame_count: int) -> list[s
     return plan
 
 
-def _pick_representative_frame_and_timestamp(video_path: Path, candidate_count: int = 3):
-    info = conversion.probe_media(video_path)
+def _pick_representative_frame_and_timestamp(video_path: Path, candidate_count: int = 3, *, info: dict | None = None):
+    info = info or conversion.probe_media(video_path)
     if info is None or not info.get("duration"):
         return None, None
 
@@ -424,25 +424,30 @@ def pick_representative_segments(
     if count <= 0:
         return []
 
+    info = conversion.probe_media(video_path)
+    if info is None or not info.get("duration"):
+        return []
+    pix_fmt = info.get("pix_fmt")
+
     if count == 1:
-        timestamp, frame = _pick_representative_frame_and_timestamp(video_path)
+        timestamp, frame = _pick_representative_frame_and_timestamp(video_path, info=info)
         if timestamp is None:
             return []
         if mode == "clip":
-            burst = preview_frames.extract_clip_frames(video_path, timestamp, segment_seconds, seek_mode=seek_mode)
+            burst = preview_frames.extract_clip_frames(
+                video_path, timestamp, segment_seconds, seek_mode=seek_mode, pix_fmt=pix_fmt
+            )
             if burst:
                 return [burst]
         return [[frame]] if frame is not None else []
 
-    info = conversion.probe_media(video_path)
-    if info is None or not info.get("duration"):
-        return []
     timestamps = sample_interior_timestamps(info["duration"], count)
     segments: list[list] = []
     for timestamp in timestamps:
         if mode == "clip":
             burst = preview_frames.extract_clip_frames(
-                video_path, timestamp, segment_seconds, seek_mode=seek_mode, max_width=EXTRACT_MAX_WIDTH
+                video_path, timestamp, segment_seconds, seek_mode=seek_mode, max_width=EXTRACT_MAX_WIDTH,
+                pix_fmt=pix_fmt,
             )
             if burst:
                 segments.append(burst)

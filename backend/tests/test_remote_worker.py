@@ -10,11 +10,19 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
+from app import hardware_decode
 from app.remote_worker.paths import PathRejected, require_temp_output_name, resolve_under_root
 from app.remote_worker.security import is_allowed_address, parse_networks, token_matches
 from app.remote_worker.server import WorkerConfig, create_app
 
-from .conftest import SHOT_AT, SHOT_AT_TIMESTAMP, make_dated_video, make_truncated_video, make_video
+from .conftest import (
+    SHOT_AT,
+    SHOT_AT_TIMESTAMP,
+    make_10bit_video,
+    make_dated_video,
+    make_truncated_video,
+    make_video,
+)
 
 needs_ffmpeg = pytest.mark.skipif(
     shutil.which("ffmpeg") is None or shutil.which("ffprobe") is None, reason="ffmpeg/ffprobe not on PATH"
@@ -201,6 +209,21 @@ def test_a_cut_off_source_fails_and_removes_the_output(worker):
     assert snap["state"] == "failed" and snap["error_code"] == "validation_failed"
     assert "shorter than the source" in snap["error"]
     assert not list((root / "clips").glob(".clip.convert-*"))
+
+
+@needs_ffmpeg
+def test_a_10bit_source_is_hw_decoded_on_the_first_attempt(worker):
+    if not hardware_decode.check_hardware_decode().any_available:
+        pytest.skip("No hardware decode backend available on this host")
+    client, root = worker
+    make_10bit_video(root / "clips" / "clip.mp4")
+    created = client.post("/v1/tasks", headers=AUTH, json=_task_body())
+    snap = _wait(client, created.json()["task_id"])
+
+    assert snap["state"] == "done", snap
+    messages = [line["message"] for line in snap["log"]]
+    assert any("Hardware acceleration active" in message for message in messages)
+    assert not any("retrying this file" in message for message in messages)
 
 
 @needs_ffmpeg
