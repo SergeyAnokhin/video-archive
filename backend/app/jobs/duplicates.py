@@ -3,7 +3,7 @@
 Duplicates screen shows.
 
 Two job items: `signatures` (hash every new/changed file -- the only slow
-phase, reading a small GIF preview per video and the picture itself per image,
+phase, reading a small animated preview per video and the picture itself per image,
 parallel like the other bulk jobs -- and probe a video's duration/resolution
 when it was never probed) and `compare` (exact copies by size + sampled hash,
 similar ones by hash distance). The search scope is a folder's files (or the
@@ -27,7 +27,7 @@ from sqlalchemy import text
 
 from app import duplicates, media_probe, performance_settings
 from app.jobs import service
-from app.media import preview_gif_relative_path
+from app.media import preview_gif_relative_path, preview_mp4_relative_path
 from app.sources import get_source_access
 from app.sources.errors import is_not_found
 
@@ -197,16 +197,22 @@ def _prepare(engine, access, candidate, bases: dict[str, str]) -> None:
     probes a video's duration/resolution when it was never probed."""
     if bases.get(candidate.id) != candidate.basis:
         if candidate.kind == "video":
-            # No preview (or no GIF on the source yet): no signature, counted
+            # No preview (or none on the source yet): no signature, counted
             # later as "skipped" -- generating previews is what fixes it.
             if candidate.has_preview_asset:
-                try:
-                    data = access.read_bytes(preview_gif_relative_path(candidate.relative_path))
-                except Exception as exc:  # noqa: BLE001
-                    if not is_not_found(exc):
-                        raise  # a dropped connection is not "no preview": let the job notice
-                    data = None
-                hashes = duplicates.signature_from_gif(data) if data else None
+                hashes = None
+                for path_for, read_signature in (
+                    (preview_mp4_relative_path, duplicates.signature_from_mp4),
+                    (preview_gif_relative_path, duplicates.signature_from_gif),
+                ):
+                    try:
+                        data = access.read_bytes(path_for(candidate.relative_path))
+                    except Exception as exc:  # noqa: BLE001
+                        if not is_not_found(exc):
+                            raise  # a dropped connection is not "no preview": let the job notice
+                        continue
+                    hashes = read_signature(data)
+                    break
                 if hashes is not None:
                     duplicates.store_signature(engine, candidate.id, candidate.basis, hashes)
         else:

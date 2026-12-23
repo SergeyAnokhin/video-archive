@@ -18,6 +18,7 @@ from app.remote_worker.encoder import (
     EncodeSkipped,
     check_source,
     conversion_command_text,
+    keep_source_date,
 )
 
 
@@ -51,7 +52,11 @@ def run_remux(
 
     context = job.remux or {}
     args = remux.build_command(
-        job.source, job.output, conversion_marker.metadata_args(context.get("marker_text"), context.get("tags_value"))
+        job.source, job.output,
+        [
+            *conversion_marker.metadata_args(context.get("marker_text"), context.get("tags_value")),
+            *conversion.source_date_args(source_info),
+        ],
     )
     log("info", f"Source: {format_size(source_size)}")
     log("info", f"ffmpeg command: {conversion_command_text(args)}")
@@ -73,6 +78,7 @@ def run_remux(
         discard_output()
         raise EncodeFailed(f"Validation failed: {problem}", "validation_failed")
     log("info", f"Validated output ({format_size(source_size)} -> {format_size(output_size)})")
+    keep_source_date(job, log)
 
     return {
         "duration": source_info.get("duration"),

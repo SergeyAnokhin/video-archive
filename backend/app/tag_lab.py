@@ -86,7 +86,7 @@ def _file_with_active_source(conn, file_id: str):
     return conn.execute(
         text(
             """
-            SELECT f.relative_path, f.is_video_supported, s.*
+            SELECT f.relative_path, f.is_video_supported, f.has_preview_asset, s.*
             FROM files f
             JOIN sources s ON s.id = f.source_id
             WHERE f.id = :id AND s.is_active = 1
@@ -129,11 +129,13 @@ def _images_and_prompt(engine, file_id: str, row) -> tuple[list[bytes], str, lis
         images = cached["images"]
     else:
         try:
-            with access.local_copy(row.relative_path) as local_path:
-                images = tagging.build_tagging_images_for_file(
-                    local_path, is_video,
-                    settings["sample_frame_count"], settings["combine_into_collage"], settings["image_resolution"],
-                )
+            images = tagging.load_ready_collage(access, row)
+            if images is None:
+                with access.local_copy(row.relative_path) as local_path:
+                    images = tagging.build_tagging_images_for_file(
+                        local_path, is_video,
+                        settings["sample_frame_count"], settings["combine_into_collage"], settings["image_resolution"],
+                    )
         except tagging.TaggingInputError as exc:
             raise TagLabError("tag_lab_failed", str(exc)) from exc
         _image_cache[file_id] = {"signature": signature, "images": images}

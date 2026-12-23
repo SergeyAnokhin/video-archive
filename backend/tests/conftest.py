@@ -169,6 +169,11 @@ class FakeSMBFS:
         src_rel, dst_rel = self._to_rel(src_unc), self._to_rel(dst_unc)
         self.files[dst_rel] = self.files.pop(src_rel)
 
+    def utime(self, unc_path: str, times=None, **kwargs) -> None:
+        self._maybe_fail()
+        rel_path = self._to_rel(unc_path)
+        self.files[rel_path] = (self.files[rel_path][0], times[1])
+
     def remove(self, unc_path: str, **kwargs) -> None:
         self._maybe_fail()
         del self.files[self._to_rel(unc_path)]
@@ -268,6 +273,7 @@ def fake_smb(monkeypatch):
     monkeypatch.setattr(smbclient, "stat", fs.stat)
     monkeypatch.setattr(smbclient, "open_file", fs.open_file)
     monkeypatch.setattr(smbclient, "rename", fs.rename)
+    monkeypatch.setattr(smbclient, "utime", fs.utime)
     monkeypatch.setattr(smbclient, "remove", fs.remove)
     monkeypatch.setattr(smbclient, "mkdir", fs.mkdir)
     monkeypatch.setattr(smbclient, "makedirs", fs.makedirs)
@@ -343,7 +349,9 @@ class FakeWebDAVFS:
         if method == "GET":
             return self._get(request, rel_path)
         if method == "PUT":
-            self.files[rel_path] = (request.content, datetime.now(timezone.utc).timestamp())
+            # Like Nextcloud/ownCloud: a client may state the file's own date.
+            mtime = float(request.headers.get("X-OC-Mtime") or datetime.now(timezone.utc).timestamp())
+            self.files[rel_path] = (request.content, mtime)
             return httpx.Response(201, request=request)
         if method == "MKCOL":
             parent = str(PurePosixPath(rel_path).parent)
@@ -485,6 +493,43 @@ def make_video(path: Path, *, size: str = "160x120", duration: float = 0.5) -> N
     )
     if result.returncode != 0:
         raise RuntimeError(f"Failed to generate test video: {result.stderr[-500:]}")
+
+
+SHOT_AT = "2019-07-14T10:20:30.000000Z"
+SHOT_AT_TIMESTAMP = 1563099630.0
+
+
+def make_dated_video(path: Path, *, duration: float = 1.0) -> None:
+    """A video shot in 2019: `creation_time` in the container, matching mtime."""
+    import os
+    import subprocess
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    subprocess.run(
+        [
+            "ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", f"testsrc=duration={duration}:size=320x240:rate=5",
+            "-pix_fmt", "yuv420p", "-preset", "ultrafast", "-crf", "5", "-metadata", f"creation_time={SHOT_AT}", str(path),
+        ],
+        check=True, timeout=30,
+    )
+    os.utime(path, (SHOT_AT_TIMESTAMP, SHOT_AT_TIMESTAMP))
+
+
+def make_truncated_video(path: Path) -> None:
+    """A 12 s video of which only the first half was copied: the header (at the
+    front) still promises 12 s, and ffmpeg encodes what is there without an error."""
+    import subprocess
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    subprocess.run(
+        [
+            "ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=duration=12:size=320x240:rate=5",
+            "-pix_fmt", "yuv420p", "-g", "5", "-movflags", "+faststart", str(path),
+        ],
+        check=True, timeout=30,
+    )
+    data = path.read_bytes()
+    path.write_bytes(data[: len(data) // 2])
 
 
 def make_image(path: Path, *, size: tuple[int, int] = (160, 120), color: tuple[int, int, int] = (0, 0, 0)) -> None:

@@ -2,7 +2,7 @@ import { tryApi } from '../api/client'
 import type { PreviewLayoutPreset } from '../types/api'
 
 // Library cards take the default layout preset's collage shape (its canvas
-// width / height), so the collage and the animated GIF -- cropped to the
+// width / height), so the collage and the animated preview -- cropped to the
 // same shape -- fill a card without letterboxing. Exposed as the
 // `--collage-aspect` CSS variable on the document root; the last value is
 // remembered so a reload doesn't flash the fallback shape first.

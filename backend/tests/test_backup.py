@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 import uuid
 import zipfile
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import pytest
 from sqlalchemy import text
@@ -18,6 +18,7 @@ import app.db as db_module
 from app import (
     backup,
     backup_settings,
+    conversion,
     conversion_profiles,
     interface_settings,
     machine_id,
@@ -27,12 +28,12 @@ from app import (
 from app import secrets_store as secrets_store_module
 from app import tags as tags_service
 from app.jobs import service
-from app.jobs.backup import run_backup_job
+from app.jobs.backup import queue_automatic_backup, run_backup_job
 from app.jobs.cleanup import run_cleanup_job
-from app.jobs.migrate_legacy_previews import _legacy_preview_gif_relative_path, run_migrate_legacy_previews_job
+from app.jobs.migrate_legacy_previews import _flat_gif_relative_path, run_migrate_legacy_previews_job
 from app.jobs.optimize_db import run_optimize_db_job
 from app.jobs.restore import run_restore_job
-from app.media import preview_gif_relative_path
+from app.media import folder_gif_relative_path, folder_mp4_relative_path, preview_gif_relative_path, preview_mp4_relative_path
 from app.sources import get_source_access
 
 from .conftest import make_files
@@ -447,6 +448,50 @@ def test_backup_and_restore_job_handlers(engine, source):
     assert count == 1
 
 
+def _age_last_backup(engine, source_id: str, days: float) -> None:
+    then = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+    with engine.begin() as conn:
+        conn.execute(text("UPDATE sources SET last_backup_at = :then WHERE id = :id"), {"then": then, "id": source_id})
+        conn.execute(text("UPDATE jobs SET created_at = :then"), {"then": then})
+
+
+def test_automatic_backup_runs_once_per_interval(engine, source):
+    assert queue_automatic_backup(engine) is None  # nothing scanned yet
+    _seed_library(engine, source["id"])
+
+    job_id = queue_automatic_backup(engine)
+    assert job_id is not None
+    assert queue_automatic_backup(engine) is None  # already queued
+
+    status, _message = run_backup_job(engine, service.get_job(engine, job_id))
+    service.finish_job(engine, job_id, status, "")
+    assert len(backup.list_backups(get_source_access(_source_row(engine, source["id"])))) == 1
+
+    _age_last_backup(engine, source["id"], 6.9)
+    assert queue_automatic_backup(engine) is None
+    _age_last_backup(engine, source["id"], 7.1)
+    assert queue_automatic_backup(engine) is not None
+
+
+def test_automatic_backup_can_be_turned_off(engine, source):
+    _seed_library(engine, source["id"])
+    backup_settings.update_settings(engine, {"auto_backup_interval_days": 0})
+    assert queue_automatic_backup(engine) is None
+
+
+def test_failed_automatic_backup_is_not_retried_right_away(engine, source):
+    _seed_library(engine, source["id"])
+    job_id = queue_automatic_backup(engine)
+    service.start_job(engine, job_id)
+    service.finish_job(engine, job_id, "failed", "source offline")
+    assert queue_automatic_backup(engine) is None
+
+    earlier = (datetime.now(timezone.utc) - timedelta(hours=7)).isoformat()
+    with engine.begin() as conn:
+        conn.execute(text("UPDATE jobs SET created_at = :then"), {"then": earlier})
+    assert queue_automatic_backup(engine) is not None
+
+
 def test_restore_job_reports_failure_for_unknown_backup(engine, source):
     job = service.create_job(engine, "restore", "maintenance", "nope", {"backup_id": "nope"})
     status, message = run_restore_job(engine, job)
@@ -495,26 +540,50 @@ def test_optimize_db_job_runs(engine):
     assert status == "completed"
 
 
-def test_migrate_legacy_previews_job_renames_flat_gif_to_hierarchical(engine, source):
-    _dir_id, file_id = _seed_library(engine, source["id"])
+def _write_gif(path) -> None:
+    from PIL import Image
 
-    legacy_gif = source["root"] / _legacy_preview_gif_relative_path("clips/clip_0000.mp4")
-    legacy_gif.parent.mkdir(parents=True, exist_ok=True)
-    legacy_gif.write_bytes(b"legacy gif bytes")
+    # An odd size: H.264 cannot store it as is.
+    frames = [Image.new("RGB", (161, 91), color) for color in ("red", "lime", "blue")]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    frames[0].save(path, save_all=True, append_images=frames[1:], duration=[400, 200, 400], loop=0)
+
+
+def test_migrate_legacy_previews_job_converts_gifs_to_mp4(engine, source):
+    _dir_id, file_id = _seed_library(engine, source["id"])
+    gifs = [
+        source["root"] / preview_gif_relative_path("clips/clip_0000.mp4"),
+        source["root"] / folder_gif_relative_path("clips"),
+    ]
+    for gif in gifs:
+        _write_gif(gif)
 
     job = service.create_job(engine, "migrate_legacy_previews", "maintenance", None, {})
     status, message = run_migrate_legacy_previews_job(engine, job)
 
     assert status == "completed"
-    assert "Migrated 1 of 1" in message
-    assert not legacy_gif.exists()
-    new_gif = source["root"] / preview_gif_relative_path("clips/clip_0000.mp4")
-    assert new_gif.read_bytes() == b"legacy gif bytes"
+    assert "Converted 2 GIF" in message
+    assert not any(gif.exists() for gif in gifs)
+    assert (source["root"] / folder_mp4_relative_path("clips")).exists()
+    info = conversion.probe_media(source["root"] / preview_mp4_relative_path("clips/clip_0000.mp4"))
+    assert (info["video_codec_name"], info["width"], info["height"]) == ("h264", 160, 90)
+    assert info["duration"] == pytest.approx(1.0, abs=0.1)
 
-    items = service.get_job_items(engine, job["id"])
-    assert len(items) == 1
-    assert items[0]["file_id"] == file_id
-    assert items[0]["status"] == "completed"
+    completed = [item for item in service.get_job_items(engine, job["id"]) if item["status"] == "completed"]
+    assert {item["file_id"] for item in completed} == {file_id, None}
+
+
+def test_migrate_legacy_previews_job_picks_up_the_flat_layout(engine, source):
+    _seed_library(engine, source["id"])
+    flat_gif = source["root"] / _flat_gif_relative_path("clips/clip_0000.mp4")
+    _write_gif(flat_gif)
+
+    job = service.create_job(engine, "migrate_legacy_previews", "maintenance", None, {})
+    status, _message = run_migrate_legacy_previews_job(engine, job)
+
+    assert status == "completed"
+    assert not flat_gif.exists()
+    assert (source["root"] / preview_mp4_relative_path("clips/clip_0000.mp4")).exists()
 
 
 def test_migrate_legacy_previews_job_skips_when_nothing_to_migrate(engine, source):
@@ -524,25 +593,34 @@ def test_migrate_legacy_previews_job_skips_when_nothing_to_migrate(engine, sourc
     status, message = run_migrate_legacy_previews_job(engine, job)
 
     assert status == "completed"
-    assert "Migrated 0 of 1" in message
-    assert "1 skipped" in message
+    assert "Converted 0 GIF" in message
 
 
-def test_migrate_legacy_previews_job_never_overwrites_existing_new_gif(engine, source):
+def test_migrate_legacy_previews_job_keeps_an_unreadable_gif(engine, source):
     _seed_library(engine, source["id"])
+    gif = source["root"] / preview_gif_relative_path("clips/clip_0000.mp4")
+    gif.parent.mkdir(parents=True, exist_ok=True)
+    gif.write_bytes(b"not a gif")
 
-    legacy_gif = source["root"] / _legacy_preview_gif_relative_path("clips/clip_0000.mp4")
-    legacy_gif.parent.mkdir(parents=True, exist_ok=True)
-    legacy_gif.write_bytes(b"stale legacy bytes")
+    job = service.create_job(engine, "migrate_legacy_previews", "maintenance", None, {})
+    status, message = run_migrate_legacy_previews_job(engine, job)
 
-    new_gif = source["root"] / preview_gif_relative_path("clips/clip_0000.mp4")
-    new_gif.parent.mkdir(parents=True, exist_ok=True)
-    new_gif.write_bytes(b"already regenerated bytes")
+    assert status == "failed"
+    assert "1 failed" in message
+    assert gif.read_bytes() == b"not a gif"
+    assert not (source["root"] / preview_mp4_relative_path("clips/clip_0000.mp4")).exists()
+
+
+def test_migrate_legacy_previews_job_never_overwrites_an_existing_mp4(engine, source):
+    _seed_library(engine, source["id"])
+    _write_gif(source["root"] / _flat_gif_relative_path("clips/clip_0000.mp4"))
+    mp4 = source["root"] / preview_mp4_relative_path("clips/clip_0000.mp4")
+    mp4.parent.mkdir(parents=True, exist_ok=True)
+    mp4.write_bytes(b"already regenerated bytes")
 
     job = service.create_job(engine, "migrate_legacy_previews", "maintenance", None, {})
     status, message = run_migrate_legacy_previews_job(engine, job)
 
     assert status == "completed"
-    assert "Migrated 0 of 1" in message
-    assert legacy_gif.exists()
-    assert new_gif.read_bytes() == b"already regenerated bytes"
+    assert "Converted 0 GIF" in message
+    assert mp4.read_bytes() == b"already regenerated bytes"

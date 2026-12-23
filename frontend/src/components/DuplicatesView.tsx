@@ -22,7 +22,8 @@ import {
 } from '../utils/duplicates'
 import { basename, dirname, formatDuration, formatSize } from '../utils/format'
 import { isTypingTarget, matchesHotkey, withHotkey } from '../utils/hotkeys'
-import { fileCollageUrl, fileGifUrl } from '../utils/previewUrl'
+import { fileAnimatedUrls, fileCollageUrl } from '../utils/previewUrl'
+import { AnimatedPreview, RetryingImage } from './AnimatedPreview'
 import { DuplicateCompareModal } from './DuplicateCompareModal'
 import './DuplicatesView.css'
 
@@ -473,20 +474,18 @@ interface SideCardProps {
 }
 
 function Thumbnail({ file }: { file: DuplicateSide }) {
-  const [broken, setBroken] = useState(0)
   if (file.kind === 'image') {
     return <img src={`/api/files/${file.id}/stream`} alt="" className="duplicates__thumb-img" loading="lazy" />
   }
-  if (!file.has_preview_asset || broken >= 2) {
-    return <Film size={36} />
+  const icon = <Film size={36} />
+  if (!file.has_preview_asset) {
+    return icon
   }
   return (
-    <img
-      src={broken === 0 ? fileGifUrl(file) : fileCollageUrl(file)}
-      alt=""
+    <AnimatedPreview
+      urls={fileAnimatedUrls(file)}
       className="duplicates__thumb-img"
-      loading="lazy"
-      onError={() => setBroken((value) => value + 1)}
+      fallback={<RetryingImage url={fileCollageUrl(file)} className="duplicates__thumb-img" fallback={icon} />}
     />
   )
 }

@@ -78,7 +78,9 @@ class LocalBackend:
         directory.mkdir(parents=True, exist_ok=True)
         yield directory
 
-    def commit_new_file(self, local_path: Path, dest_rel_path: str, *, allow_direct: bool = False) -> None:
+    def commit_new_file(
+        self, local_path: Path, dest_rel_path: str, *, allow_direct: bool = False, mtime: float | None = None
+    ) -> None:
         # `allow_direct` only distinguishes SMB's fast path from its
         # smbclient-upload fallback -- a local source is already a direct
         # filesystem move either way, so the flag has nothing to switch on.
@@ -86,6 +88,8 @@ class LocalBackend:
         if local_path == dest:
             return
         dest.parent.mkdir(parents=True, exist_ok=True)
+        if mtime is not None:
+            os.utime(local_path, (mtime, mtime))  # travels with the rename
         os.replace(local_path, dest)
 
     def remote_rename(self, rel_path: str, new_rel_path: str, *, allow_direct: bool = False) -> None:

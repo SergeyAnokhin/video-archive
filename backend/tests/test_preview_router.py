@@ -10,12 +10,18 @@ from __future__ import annotations
 import uuid
 from datetime import datetime, timezone
 
+import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import text
 
 import app.db as db_module
 from app.main import app
-from app.media import folder_gif_relative_path, preview_gif_relative_path
+from app.media import (
+    folder_gif_relative_path,
+    folder_mp4_relative_path,
+    preview_gif_relative_path,
+    preview_mp4_relative_path,
+)
 
 
 def _insert_source_and_folder(engine, root):
@@ -138,18 +144,16 @@ def test_preview_settings_get_and_put(tmp_path, monkeypatch):
         assert r.status_code == 200
         assert r.json()["folder_preview_frame_count"] == 4
         assert r.json()["gif_max_width"] == 640
-        assert r.json()["gif_colors"] == 64
         assert r.json()["frame_seek_mode"] == "keyframe"
 
         r = client.put(
             "/api/preview-settings",
-            json={"folder_preview_frame_count": 6, "gif_max_width": 320, "gif_colors": 32,
+            json={"folder_preview_frame_count": 6, "gif_max_width": 320,
                   "frame_seek_mode": "accurate"},
         )
         assert r.status_code == 200
         assert r.json()["folder_preview_frame_count"] == 6
         assert r.json()["gif_max_width"] == 320
-        assert r.json()["gif_colors"] == 32
         assert r.json()["frame_seek_mode"] == "accurate"
 
         assert "aspect_ratio" not in r.json()
@@ -245,7 +249,11 @@ def test_file_preview_image_serving(tmp_path, monkeypatch):
         assert r.json()["has_preview_asset"] is True
 
 
-def test_file_preview_gif_serving(tmp_path, monkeypatch):
+FORMATS = {"mp4": "video/mp4", "gif": "image/gif"}
+
+
+@pytest.mark.parametrize("extension", FORMATS)
+def test_file_animated_preview_serving(tmp_path, monkeypatch, extension):
     monkeypatch.setattr(db_module, "DATABASE_PATH", tmp_path / "test.db")
     monkeypatch.setattr(db_module, "_engine", None)
 
@@ -254,20 +262,22 @@ def test_file_preview_gif_serving(tmp_path, monkeypatch):
         source_root = tmp_path / "source"
         _source_id, file_id = _insert_source_and_folder(engine, source_root)
 
-        r = client.get(f"/api/files/{file_id}/preview.gif")
+        r = client.get(f"/api/files/{file_id}/preview.{extension}")
         assert r.status_code == 404
 
-        gif_path = source_root / preview_gif_relative_path("clip_0.mp4")
-        gif_path.parent.mkdir(parents=True, exist_ok=True)
-        gif_path.write_bytes(b"GIF89a")
+        path_for = {"mp4": preview_mp4_relative_path, "gif": preview_gif_relative_path}[extension]
+        animated = source_root / path_for("clip_0.mp4")
+        animated.parent.mkdir(parents=True, exist_ok=True)
+        animated.write_bytes(b"0123456789")
 
-        r = client.get(f"/api/files/{file_id}/preview.gif")
+        r = client.get(f"/api/files/{file_id}/preview.{extension}")
         assert r.status_code == 200
-        assert r.headers["content-type"] == "image/gif"
+        assert r.headers["content-type"] == FORMATS[extension]
         assert r.headers["cache-control"] == "no-cache"
 
 
-def test_directory_preview_image_serving(tmp_path, monkeypatch):
+@pytest.mark.parametrize("extension", FORMATS)
+def test_directory_preview_serving(tmp_path, monkeypatch, extension):
     monkeypatch.setattr(db_module, "DATABASE_PATH", tmp_path / "test.db")
     monkeypatch.setattr(db_module, "_engine", None)
 
@@ -276,16 +286,43 @@ def test_directory_preview_image_serving(tmp_path, monkeypatch):
         source_root = tmp_path / "source"
         _source_id, _file_id = _insert_source_and_folder(engine, source_root)
 
-        r = client.get("/api/directories/preview.gif", params={"path": ""})
+        r = client.get(f"/api/directories/preview.{extension}", params={"path": ""})
         assert r.status_code == 404
 
-        folder_gif = source_root / folder_gif_relative_path("")
-        folder_gif.parent.mkdir(parents=True, exist_ok=True)
-        folder_gif.write_bytes(b"GIF89a")
-        r = client.get("/api/directories/preview.gif", params={"path": ""})
+        path_for = {"mp4": folder_mp4_relative_path, "gif": folder_gif_relative_path}[extension]
+        animated = source_root / path_for("")
+        animated.parent.mkdir(parents=True, exist_ok=True)
+        animated.write_bytes(b"0123456789")
+        r = client.get(f"/api/directories/preview.{extension}", params={"path": ""})
         assert r.status_code == 200
-        assert r.headers["content-type"] == "image/gif"
+        assert r.headers["content-type"] == FORMATS[extension]
         assert r.headers["cache-control"] == "no-cache"
+
+
+def test_animated_preview_answers_range_requests(tmp_path, monkeypatch):
+    """`<video>` asks for ranges; Safari refuses to play without them."""
+    monkeypatch.setattr(db_module, "DATABASE_PATH", tmp_path / "test.db")
+    monkeypatch.setattr(db_module, "_engine", None)
+
+    with TestClient(app) as client:
+        source_root = tmp_path / "source"
+        _source_id, file_id = _insert_source_and_folder(db_module.get_engine(), source_root)
+        animated = source_root / preview_mp4_relative_path("clip_0.mp4")
+        animated.parent.mkdir(parents=True, exist_ok=True)
+        animated.write_bytes(b"0123456789")
+
+        def ask(value):
+            return client.get(f"/api/files/{file_id}/preview.mp4", headers={"Range": value})
+
+        for value, body, content_range in (
+            ("bytes=0-1", b"01", "bytes 0-1/10"),
+            ("bytes=0-", b"0123456789", "bytes 0-9/10"),
+            ("bytes=7-99", b"789", "bytes 7-9/10"),
+        ):
+            r = ask(value)
+            assert (r.status_code, r.content, r.headers["content-range"]) == (206, body, content_range)
+            assert r.headers["etag"]
+        assert ask("bytes=50-").status_code == 200
 
 
 def _insert_image_file(engine, root, name="pic.png"):

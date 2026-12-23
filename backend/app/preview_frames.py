@@ -1,9 +1,9 @@
 """ffmpeg frame extraction for previews, tagging, and similarity signatures.
 
 One ffmpeg invocation per sampled timestamp (`extract_frame_image()`) or per
-short segment (`extract_clip_frames()`), automatically using hardware decode
-when `app/hardware_decode.py` finds it available and silently falling back to
-software per call otherwise. Rendering lives in `app/preview_render.py`;
+short segment (`extract_clip_frames()`). Segments use hardware decode when
+`app/hardware_decode.py` finds it available, silently falling back to software
+per call otherwise; single frames never do. Rendering lives in `app/preview_render.py`;
 frame ranking and preview orchestration in `app/preview.py`.
 """
 
@@ -29,7 +29,7 @@ CLIP_MAX_FRAMES = 24
 # Downscale target for collage/animated-preview frame extraction (user
 # request, chat 2026-07-25 -- slow preview generation on underpowered
 # hardware): >= a small tile's width on a preset's canvas and
-# `gif_max_width`'s default, so small collage tiles, GIF frames and
+# `gif_max_width`'s default, so small collage tiles, animated-preview frames and
 # face/person detection lose no visible resolution (an enlarged tile on a
 # very wide canvas, e.g. 4000px, is upscaled from this). Only applied where extraction is
 # explicitly passed `max_width=` (collage/animated-preview call sites) --
@@ -80,51 +80,37 @@ def extract_frame_image(
     collage/animated-preview callers only, see `EXTRACT_MAX_WIDTH`) scales
     the frame down during ffmpeg's own decode instead of after, which is
     also what makes the downstream JPEG encode/decode and face/person
-    detection cheaper."""
+    detection cheaper.
+
+    Always decodes in software: opening a QSV session costs more than decoding
+    the few frames up to the wanted one (measured 0.45-0.6 s against
+    0.17-0.45 s, from 1080p H.264 to 4K HEVC)."""
     ffmpeg_bin = conversion.ffmpeg_path()
     if not ffmpeg_bin:
         return None
 
-    hw_backend = _decode_hwaccel_backend()
-    backends_to_try = [hw_backend, None] if hw_backend else [None]
-
     tmp_path = video_path.parent / f".{video_path.stem}.preview-frame-{uuid.uuid4().hex[:8]}.jpg"
+    args = [ffmpeg_bin, "-y", "-ss", f"{timestamp:.3f}"]
+    if seek_mode == "keyframe":
+        args += ["-noaccurate_seek"]
+    args += ["-i", str(video_path)]
+    if max_width:
+        args += ["-vf", f"scale='min(iw,{max_width})':-2"]
+    args += ["-frames:v", "1", "-q:v", "2", str(tmp_path)]
     try:
-        for backend in backends_to_try:
-            args = [ffmpeg_bin, "-y", *_hwaccel_input_args(backend)]
-            args += ["-ss", f"{timestamp:.3f}"]
-            if seek_mode == "keyframe":
-                args += ["-noaccurate_seek"]
-            args += ["-i", str(video_path)]
-            filters = []
-            download_filter = _hwaccel_download_filter(backend)
-            if download_filter:
-                filters.append(download_filter)
-            if max_width:
-                filters.append(f"scale='min(iw,{max_width})':-2")
-            if filters:
-                args += ["-vf", ",".join(filters)]
-            args += ["-frames:v", "1", "-q:v", "2", str(tmp_path)]
-            # A hardware-decode attempt failing (unsupported codec, driver
-            # hiccup, GPU contention) falls through to software silently --
-            # no log per call, see `app/hardware_decode.py`'s module docstring
-            # for why this needs no per-profile setting like encode has.
-            try:
-                result = subprocess.run(args, capture_output=True, timeout=30, check=False)
-            except (OSError, subprocess.SubprocessError):
-                continue
-            if result.returncode != 0 or not tmp_path.exists():
-                continue
-            # cv2.imread() silently fails (returns None) on Windows when the
-            # path contains non-ASCII characters (e.g. Cyrillic folder
-            # names) -- it shells out to an fopen()-style API that mangles
-            # them. Reading the bytes via Python's own (Unicode-safe) file
-            # I/O and decoding them in memory sidesteps that.
-            data = np.fromfile(str(tmp_path), dtype=np.uint8)
-            image = cv2.imdecode(data, cv2.IMREAD_COLOR)
-            if image is not None:
-                return image
-        return None
+        try:
+            result = subprocess.run(args, capture_output=True, timeout=30, check=False)
+        except (OSError, subprocess.SubprocessError):
+            return None
+        if result.returncode != 0 or not tmp_path.exists():
+            return None
+        # cv2.imread() silently fails (returns None) on Windows when the
+        # path contains non-ASCII characters (e.g. Cyrillic folder
+        # names) -- it shells out to an fopen()-style API that mangles
+        # them. Reading the bytes via Python's own (Unicode-safe) file
+        # I/O and decoding them in memory sidesteps that.
+        data = np.fromfile(str(tmp_path), dtype=np.uint8)
+        return cv2.imdecode(data, cv2.IMREAD_COLOR)
     finally:
         if tmp_path.exists():
             tmp_path.unlink()
@@ -261,7 +247,7 @@ def shrink_frame(image_bgr, max_width: int):
     aspect ratio (post-V1, user request): used when a frame is going to be
     cached in memory across several downstream uses (folder-preview frame
     reuse across ancestor directories, `app/jobs/preview.py`) instead of
-    consumed once and discarded, so the cache holds GIF-sized frames instead
+    consumed once and discarded, so the cache holds preview-sized frames instead
     of full source-resolution ones. A no-op (returns the same array) when
     the frame is already at or below `max_width` -- never upscales."""
     if image_bgr is None:

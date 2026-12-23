@@ -33,16 +33,19 @@ SUPPORTED_IMAGE_EXTENSIONS = frozenset(
 # Technical folder excluded from scanning (Specification §5.3).
 TECHNICAL_FOLDER_NAME = ".video-archive"
 
-# Fixed folder-preview file name (Specification §9.5). An animated GIF
+# Fixed folder-preview file name (Specification §9.5). An animated loop
 # (user request) rather than a static collage, so it can cycle through
 # frames sampled from different videos/subfolders for diversity.
-FOLDER_PREVIEW_FILENAME = "folder-preview.gif"
+FOLDER_PREVIEW_FILENAME = "folder-preview.mp4"
+# What it was called while animated previews were GIFs. Such previews stay
+# valid (see `animated_preview_relative_paths()`).
+FOLDER_PREVIEW_GIF_FILENAME = "folder-preview.gif"
 
-# Sub-folder of the technical folder holding animated GIF preview loops
-# (grid/list-view hover animation, user request). Kept off to the side
-# instead of next to the video like `<name>.jpg`, since a GIF is a UI asset
-# rather than archived library content.
-PREVIEW_GIF_DIR = f"{TECHNICAL_FOLDER_NAME}/previews"
+# Sub-folder of the technical folder holding the animated preview loops
+# (library tiles, user request). Kept off to the side instead of next to the
+# video like `<name>.jpg`, since a loop is a UI asset rather than archived
+# library content.
+ANIMATED_PREVIEW_DIR = f"{TECHNICAL_FOLDER_NAME}/previews"
 
 # Sub-folder of the technical folder holding files the user moved to the
 # source's own trash (`app/trash.py`): each trashed file sits in its own
@@ -51,6 +54,7 @@ TRASH_DIR = f"{TECHNICAL_FOLDER_NAME}/trash"
 # A trashed file's preview assets travel with it under these names, so a
 # restore brings the previews back instead of regenerating them.
 TRASH_COLLAGE_NAME = "__collage.jpg"
+TRASH_MP4_NAME = "__preview.mp4"
 TRASH_GIF_NAME = "__preview.gif"
 # What the trash knows about an entry (original path, size, trashed-at): the
 # trash has no database table, the entry folder carries its own record.
@@ -69,22 +73,37 @@ def preview_cache_headers(version: str | None) -> dict:
     return {"Cache-Control": "no-cache"}
 
 
+def _mirrored(rel_path: str, extension: str) -> str:
+    return f"{ANIMATED_PREVIEW_DIR}/{PurePosixPath(rel_path).with_suffix(extension).as_posix()}"
+
+
+def preview_mp4_relative_path(rel_path: str) -> str:
+    """Deterministic path for `rel_path`'s animated preview, mirrored under
+    `ANIMATED_PREVIEW_DIR` at the same subfolder depth as the source video
+    (same layout as `folder_mp4_relative_path()`)."""
+    return _mirrored(rel_path, ".mp4")
+
+
 def preview_gif_relative_path(rel_path: str) -> str:
-    """Deterministic path for `rel_path`'s animated GIF preview, mirrored
-    under `PREVIEW_GIF_DIR` at the same subfolder depth as the source video
-    (same layout as `folder_gif_relative_path()`), so per-video previews are
-    organized the same way folder previews already are instead of being
-    dumped flat into one directory."""
-    mirrored = PurePosixPath(rel_path).with_suffix(".gif").as_posix()
-    return f"{PREVIEW_GIF_DIR}/{mirrored}"
+    """Where `rel_path`'s animated preview is if it was made as a GIF."""
+    return _mirrored(rel_path, ".gif")
+
+
+def animated_preview_relative_paths(rel_path: str) -> tuple[str, str]:
+    """Every place `rel_path`'s animated preview can be, current format
+    first. A file has one of them: writing the MP4 removes the GIF."""
+    return preview_mp4_relative_path(rel_path), preview_gif_relative_path(rel_path)
+
+
+def folder_mp4_relative_path(directory_relative_path: str) -> str:
+    """Deterministic path for a directory's animated preview, mirrored under
+    `ANIMATED_PREVIEW_DIR` rather than written into the directory itself."""
+    return str(PurePosixPath(ANIMATED_PREVIEW_DIR, directory_relative_path, FOLDER_PREVIEW_FILENAME))
 
 
 def folder_gif_relative_path(directory_relative_path: str) -> str:
-    """Deterministic path for a directory's animated `folder-preview.gif`,
-    mirrored under `PREVIEW_GIF_DIR` rather than written into the directory
-    itself."""
-    base = f"{PREVIEW_GIF_DIR}/{directory_relative_path}" if directory_relative_path else PREVIEW_GIF_DIR
-    return f"{base}/{FOLDER_PREVIEW_FILENAME}"
+    """Where a directory's animated preview is if it was made as a GIF."""
+    return str(PurePosixPath(ANIMATED_PREVIEW_DIR, directory_relative_path, FOLDER_PREVIEW_GIF_FILENAME))
 
 
 def file_row_to_dict(row, **extra) -> dict:
@@ -179,7 +198,7 @@ def resolve_variant_preview_flags(rows: list[tuple[str, str, str, bool]]) -> dic
     was tuned from -- so it borrows its original sibling's flag whenever
     that sibling is present in `rows` (same directory, matching base stem);
     `routers/files.py`'s `_preview_source_row` already serves the borrowed
-    asset itself when `/preview.jpg`/`/preview.gif` is requested, this just
+    asset itself when `/preview.jpg`/`/preview.mp4` is requested, this just
     lets listing endpoints know a thumbnail is actually available so they
     render it instead of a fallback icon. Non-variant files and variants
     that do have their own generated preview pass their own flag through

@@ -71,8 +71,10 @@ or a \\\\host\\share UNC path). Requires ffmpeg and ffprobe on PATH.
 
 Safe-replace guarantee (matches the app's production-mode conversion):
 encodes to a temporary file next to the source first, only replaces the
-source once ffmpeg exits successfully and the temp file is non-empty; on
-failure the temp file is discarded and the source is left untouched.
+source once ffmpeg exits successfully and the temp file is non-empty and not
+shorter than the source (a damaged source encodes "successfully" up to the
+damage); on failure the temp file is discarded and the source is left
+untouched. The converted file keeps the source's file date and recording date.
 
 A converted file is marked: the conversion profile and its parameters are
 written into the file's own metadata (key {conversion_marker.MARKER_KEY}), and a file that
@@ -94,6 +96,13 @@ $DropAudio = ${"true" if params["drop_audio"] else "false"}
 $Container = {_ps_string(container)}
 $ExtraEncoderArgs = @({extra_args_block})
 $MarkerPrefix = {_ps_string(marker_prefix)}
+
+function Get-VideoSeconds([string]$Path) {{
+    $Probe = (& ffprobe -v error -print_format json -show_format -show_streams -select_streams v:0 -- $Path | Out-String) | ConvertFrom-Json
+    $Seconds = $Probe.streams | Select-Object -First 1 | ForEach-Object {{ $_.duration }}
+    if (-not $Seconds) {{ $Seconds = $Probe.format.duration }}
+    if ($Seconds) {{ [double]$Seconds }} else {{ 0.0 }}
+}}
 
 function Convert-OneFile([string]$RelativePath) {{
     $InputPath = Join-Path $Root $RelativePath
@@ -138,6 +147,10 @@ function Convert-OneFile([string]$RelativePath) {{
     $FfmpegArgs += $ExtraEncoderArgs
     $MarkerAt = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ").Replace(':', '%3A')
     $FfmpegArgs += @('-metadata', "{conversion_marker.MARKER_KEY}=$MarkerPrefix;at=$MarkerAt")
+    $RecordedAt = & ffprobe -v error -show_entries format_tags=creation_time -of default=noprint_wrappers=1:nokey=1 -- $InputPath
+    if ($RecordedAt) {{
+        $FfmpegArgs += @('-metadata', "creation_time=$RecordedAt")
+    }}
     if ($Container -eq 'mp4') {{
         $FfmpegArgs += @('-movflags', '+faststart+use_metadata_tags')
     }}
@@ -154,6 +167,15 @@ function Convert-OneFile([string]$RelativePath) {{
         }}
         return
     }}
+
+    $SourceSeconds = Get-VideoSeconds $InputPath
+    $OutputSeconds = Get-VideoSeconds $TempPath
+    if ($SourceSeconds - $OutputSeconds -gt [Math]::Max({conversion.MAX_SHORTFALL_SECONDS}, $SourceSeconds * {conversion.MAX_SHORTFALL_RATIO})) {{
+        Write-Warning "Output is shorter than the source ($OutputSeconds s instead of $SourceSeconds s), original left untouched: $RelativePath"
+        Remove-Item -LiteralPath $TempPath -Force
+        return
+    }}
+    (Get-Item -LiteralPath $TempPath -Force).LastWriteTimeUtc = (Get-Item -LiteralPath $InputPath).LastWriteTimeUtc
 
     $FinalPath = Join-Path $Dir "$Stem.$Container"
     if ($FinalPath -eq $InputPath) {{

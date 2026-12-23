@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from fastapi import APIRouter
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app import backup_settings as service
 from app.db import get_engine
@@ -13,6 +13,7 @@ router = APIRouter()
 
 class BackupSettingsRequest(BaseModel):
     retention_count: int = service.DEFAULT_RETENTION_COUNT
+    auto_backup_interval_days: int = Field(default=service.DEFAULT_AUTO_BACKUP_INTERVAL_DAYS, ge=0, le=365)
 
 
 @router.get("/backup-settings")

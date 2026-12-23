@@ -85,18 +85,20 @@ def run_batch(
         try:
             if not access.exists(row.relative_path):
                 raise RuntimeError("Source file no longer exists on the source.")
-            with access.local_copy(
-                row.relative_path,
-                on_copy_progress=make_copy_progress_reporter(
-                    lambda message, _row_id=row.id: service.log_event(
-                        engine, job["id"], _row_id, "info", "job_item_progress", message
+            images = tagging.load_ready_collage(access, row)
+            if images is None:
+                with access.local_copy(
+                    row.relative_path,
+                    on_copy_progress=make_copy_progress_reporter(
+                        lambda message, _row_id=row.id: service.log_event(
+                            engine, job["id"], _row_id, "info", "job_item_progress", message
+                        )
+                    ),
+                ) as local_path:
+                    images = tagging.build_tagging_images_for_file(
+                        local_path, bool(row.is_video_supported),
+                        settings["sample_frame_count"], settings["combine_into_collage"], settings["image_resolution"],
                     )
-                ),
-            ) as local_path:
-                images = tagging.build_tagging_images_for_file(
-                    local_path, bool(row.is_video_supported),
-                    settings["sample_frame_count"], settings["combine_into_collage"], settings["image_resolution"],
-                )
             items.append((row.id, images))
             keyed_rows[row.id] = (row, item_id)
         except Exception as exc:  # noqa: BLE001 - this file just falls back to the per-file loop

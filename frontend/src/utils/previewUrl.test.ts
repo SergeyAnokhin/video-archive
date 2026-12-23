@@ -28,18 +28,22 @@ beforeEach(() => {
 
 describe('preview URLs', () => {
   it('leaves an unversioned URL untouched', async () => {
-    const { fileCollageUrl, folderGifUrl } = await load()
+    const { fileCollageUrl, folderAnimatedUrls } = await load()
     expect(fileCollageUrl({ id: 'a' })).toBe('/api/files/a/preview.jpg')
-    expect(folderGifUrl({ path: 'x y' })).toBe('/api/directories/preview.gif?path=x%20y')
+    expect(folderAnimatedUrls({ path: 'x y' })).toEqual([
+      '/api/directories/preview.mp4?path=x%20y',
+      '/api/directories/preview.gif?path=x%20y',
+    ])
   })
 
   it('versions URLs by generation timestamp', async () => {
-    const { fileGifUrl, folderGifUrl } = await load()
-    expect(fileGifUrl({ id: 'a', preview_generated_at: '2026-01-01T00:00:00+00:00' })).toBe(
+    const { fileAnimatedUrls, folderAnimatedUrls } = await load()
+    expect(fileAnimatedUrls({ id: 'a', preview_generated_at: '2026-01-01T00:00:00+00:00' })).toEqual([
+      '/api/files/a/preview.mp4?v=2026-01-01T00%3A00%3A00%2B00%3A00',
       '/api/files/a/preview.gif?v=2026-01-01T00%3A00%3A00%2B00%3A00',
-    )
-    expect(folderGifUrl({ path: 'x', folder_preview_generated_at: 't1' })).toBe(
-      '/api/directories/preview.gif?path=x&v=t1',
+    ])
+    expect(folderAnimatedUrls({ path: 'x', folder_preview_generated_at: 't1' })[0]).toBe(
+      '/api/directories/preview.mp4?path=x&v=t1',
     )
   })
 
@@ -53,10 +57,10 @@ describe('preview URLs', () => {
     const first = await load()
     first.refreshPreviewCache({ fileIds: ['a'], folderPaths: ['x'] })
 
-    const { fileCollageUrl, folderGifUrl } = await load()
+    const { fileCollageUrl, folderAnimatedUrls } = await load()
     expect(fileCollageUrl({ id: 'a', preview_generated_at: 't1' })).toBe('/api/files/a/preview.jpg?v=t1&r=1000')
     expect(fileCollageUrl({ id: 'b', preview_generated_at: 't1' })).toBe('/api/files/b/preview.jpg?v=t1')
-    expect(folderGifUrl({ path: 'x' })).toBe('/api/directories/preview.gif?path=x&r=1000')
+    expect(folderAnimatedUrls({ path: 'x' })[0]).toBe('/api/directories/preview.mp4?path=x&r=1000')
     vi.restoreAllMocks()
   })
 

@@ -15,6 +15,7 @@ import uuid
 from datetime import datetime, timezone
 
 from fastapi.testclient import TestClient
+from PIL import Image
 from sqlalchemy import text
 
 import app.db as db_module
@@ -172,8 +173,8 @@ def test_migrate_legacy_previews_job_lifecycle_over_http(tmp_path, monkeypatch):
 
         legacy_gif = tmp_path / "source" / ".video-archive" / "previews" / "clips__clip_0.gif"
         legacy_gif.parent.mkdir(parents=True, exist_ok=True)
-        legacy_gif.write_bytes(b"legacy gif bytes")
-        new_gif = tmp_path / "source" / ".video-archive" / "previews" / "clips" / "clip_0.gif"
+        Image.new("RGB", (160, 90), "red").save(legacy_gif)
+        new_mp4 = tmp_path / "source" / ".video-archive" / "previews" / "clips" / "clip_0.mp4"
 
         r = client.post("/api/jobs/migrate-legacy-previews")
         assert r.status_code == 200
@@ -193,4 +194,4 @@ def test_migrate_legacy_previews_job_lifecycle_over_http(tmp_path, monkeypatch):
             raise AssertionError("job did not finish via HTTP in time")
         assert r.json()["status"] == "completed"
         assert not legacy_gif.exists()
-        assert new_gif.read_bytes() == b"legacy gif bytes"
+        assert new_mp4.exists()

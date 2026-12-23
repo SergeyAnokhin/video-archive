@@ -2,7 +2,7 @@
 
 Holds the settings that are explicitly *not* part of a layout preset (Data
 Model §5 notes): everything governing the animated preview (folder-preview
-frame count, GIF size/quality, source mode, segment duration, transition).
+frame count, width, source mode, segment duration, transition).
 Everything else configurable on the Preview Settings page (canvas size in
 pixels, grid, enlarged tiles, timeline flow, identity diversity) lives on
 the selected
@@ -10,9 +10,9 @@ the selected
 
 Two distinct preview kinds share this module (user request, to stop
 conflating them in the UI and in naming): the **collage** (a static JPEG
-grid saved next to each video, governed by the selected layout preset) and the **animated preview** (a small looping GIF
-shown on file/folder tiles for a quick at-a-glance sense of content --
-`folder_preview_frame_count`, `gif_max_width`, `gif_colors`,
+grid saved next to each video, governed by the selected layout preset) and
+the **animated preview** (a small looping MP4 shown on file/folder tiles for a quick at-a-glance sense of content --
+`folder_preview_frame_count`, `gif_max_width`,
 `animated_source_mode`, `animated_segment_seconds`, `animated_transition`).
 """
 
@@ -23,11 +23,11 @@ from datetime import datetime, timezone
 from sqlalchemy import text
 
 DEFAULT_FOLDER_PREVIEW_FRAME_COUNT = 4
-# Animated-GIF preview size/quality (user request): GIFs are only ever shown
-# small (grid/list-view hover thumbnails), so they default well below the
-# full collage width/color depth to stay fast to load.
+# Animated preview width (user request): it is only ever shown small (library
+# tiles), so it defaults well below the full collage width to stay fast to
+# load. The name dates from when the preview was a GIF; so does the table's
+# `gif_colors` column, which nothing reads any more.
 DEFAULT_GIF_MAX_WIDTH = 640
-DEFAULT_GIF_COLORS = 64
 
 # Animated preview source mode (user request): "frame" reproduces the prior
 # behavior (one still frame per position); "clip" instead samples a short
@@ -66,7 +66,6 @@ def _row_to_dict(row) -> dict:
     return {
         "folder_preview_frame_count": row.folder_preview_frame_count,
         "gif_max_width": row.gif_max_width,
-        "gif_colors": row.gif_colors,
         "animated_source_mode": row.animated_source_mode,
         "animated_segment_seconds": row.animated_segment_seconds,
         "animated_transition": row.animated_transition,
@@ -91,7 +90,6 @@ def update_settings(engine, data: dict) -> dict:
                 UPDATE preview_settings
                 SET folder_preview_frame_count = :frame_count,
                     gif_max_width = :gif_max_width,
-                    gif_colors = :gif_colors,
                     animated_source_mode = :animated_source_mode,
                     animated_segment_seconds = :animated_segment_seconds,
                     animated_transition = :animated_transition,
@@ -104,7 +102,6 @@ def update_settings(engine, data: dict) -> dict:
             {
                 "frame_count": data.get("folder_preview_frame_count", DEFAULT_FOLDER_PREVIEW_FRAME_COUNT),
                 "gif_max_width": data.get("gif_max_width", DEFAULT_GIF_MAX_WIDTH),
-                "gif_colors": data.get("gif_colors", DEFAULT_GIF_COLORS),
                 "animated_source_mode": data.get("animated_source_mode", DEFAULT_ANIMATED_SOURCE_MODE),
                 "animated_segment_seconds": data.get("animated_segment_seconds", DEFAULT_ANIMATED_SEGMENT_SECONDS),
                 "animated_transition": data.get("animated_transition", DEFAULT_ANIMATED_TRANSITION),

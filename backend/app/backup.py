@@ -211,6 +211,10 @@ def create_backup(engine, access, source_row, include_secrets: bool = False) -> 
                 zf.write(secrets_store.SECRETS_PATH, SECRETS_NAME)
         access.commit_new_file(local_zip, f"{BACKUP_DIR}/{filename}")
 
+    with engine.begin() as conn:
+        conn.execute(
+            text("UPDATE sources SET last_backup_at = :now WHERE id = :id"), {"now": now.isoformat(), "id": source_row.id}
+        )
     removed = _enforce_retention(engine, access)
     return {**manifest, "filename": filename, "removed_old_backups": removed}
 

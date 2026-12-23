@@ -1,7 +1,7 @@
 """Preview generation: frame ranking, tile assignment, and the orchestration
-that turns one video (or one folder) into its JPEG collage and animated GIF.
+that turns one video (or one folder) into its JPEG collage and animated preview.
 
-Frames come from `app/preview_frames.py`; the collage/GIF are drawn by
+Frames come from `app/preview_frames.py`; both are drawn by
 `app/preview_render.py`. Detection (`app/detection.py`) is always best-effort
 and never blocks a preview from being produced -- a frame is picked by blur
 score alone when no face/person model is available.
@@ -20,7 +20,7 @@ import numpy as np
 from app import conversion, detection, hardware_decode, preview_frames, preview_render
 from app.preview_frames import EXTRACT_MAX_WIDTH
 from app.preview_layouts import canvas_aspect_ratio, compute_layout_tiles
-from app.preview_render import GIF_DEFAULT_COLORS, GIF_DEFAULT_SEGMENT_SECONDS, GIF_MAX_WIDTH
+from app.preview_render import ANIMATED_DEFAULT_SEGMENT_SECONDS, ANIMATED_MAX_WIDTH
 from app.sampling import sample_interior_timestamps
 
 class PreviewError(Exception):
@@ -124,11 +124,10 @@ def generate_file_preview(
     dest_path: Path,
     *,
     layout: dict,
-    gif_dest_path: Path | None = None,
-    gif_max_width: int = GIF_MAX_WIDTH,
-    gif_colors: int = GIF_DEFAULT_COLORS,
+    animated_dest_path: Path | None = None,
+    animated_max_width: int = ANIMATED_MAX_WIDTH,
     animated_source_mode: str = "frame",
-    animated_segment_seconds: float = GIF_DEFAULT_SEGMENT_SECONDS,
+    animated_segment_seconds: float = ANIMATED_DEFAULT_SEGMENT_SECONDS,
     animated_transition: str = "cut",
     frame_seek_mode: str = "keyframe",
     collage_timestamp_size: int = 0,
@@ -175,7 +174,7 @@ def generate_file_preview(
             on_stage(message)
 
     tiles = compute_layout_tiles(layout["grid_rows"], layout["grid_cols"], layout["layout_definition"])
-    # The GIF is cover-cropped to the collage's own shape, so both preview
+    # The animation is cover-cropped to the collage's own shape, so both preview
     # kinds (and the library cards showing them) share one aspect ratio.
     aspect_ratio = canvas_aspect_ratio(layout)
 
@@ -184,15 +183,6 @@ def generate_file_preview(
     if info is None or not info.get("has_video_stream") or not info.get("duration"):
         raise PreviewError("Source is not a probeable video with a video stream and duration.")
     stage(f"Probed source ({info['duration']:.1f}s video) in {time.monotonic() - t0:.2f}s")
-
-    # Once per file, not once per sampled frame (post-V1, user request "make
-    # it visible when hardware acceleration is actually used"): every
-    # `preview_frames.extract_frame_image()`/`preview_frames.extract_clip_frames()` call below re-checks
-    # this same (cached) backend on its own, so logging it here once already
-    # reflects what the whole file's extraction will use.
-    hw_backend = hardware_decode.decode_backend()
-    if hw_backend:
-        stage(f"🚀 Hardware decode active ({hw_backend.upper()}) for frame extraction")
 
     t0 = time.monotonic()
     stage(f"Extracting {len(tiles)} collage frame(s)")
@@ -212,9 +202,14 @@ def generate_file_preview(
         images = preview_frames.redo_duplicate_frames(video_path, timestamps, images, max_width=EXTRACT_MAX_WIDTH)
     stage(f"Extracted {len(tiles)} collage frame(s) in {time.monotonic() - t0:.2f}s")
 
-    if gif_dest_path is not None:
+    if animated_dest_path is not None:
         t0 = time.monotonic()
         if animated_source_mode == "clip":
+            # Once per file, not once per segment: every `extract_clip_frames()`
+            # call re-checks this same (cached) backend on its own.
+            hw_backend = hardware_decode.decode_backend()
+            if hw_backend:
+                stage(f"🚀 Hardware decode active ({hw_backend.upper()}) for clip segments")
             stage(f"Extracting animated preview clip segments at {len(timestamps)} position(s)")
 
             # Same sample timestamps as the collage (user request: "clip"
@@ -229,26 +224,26 @@ def generate_file_preview(
                 )
                 return burst if burst else ([fallback] if fallback is not None else [])
 
-            gif_images: list = []
-            gif_segment_sizes: list[int] = []
+            clip_images: list = []
+            segment_sizes: list[int] = []
             for segment in preview_frames._map_parallel(_extract_segment, list(zip(timestamps, images)), max_workers):
-                gif_images.extend(segment)
-                gif_segment_sizes.append(len(segment))
-            stage(f"Extracted {len(gif_images)} animated preview frame(s) in {time.monotonic() - t0:.2f}s")
+                clip_images.extend(segment)
+                segment_sizes.append(len(segment))
+            stage(f"Extracted {len(clip_images)} animated preview frame(s) in {time.monotonic() - t0:.2f}s")
 
             t0 = time.monotonic()
-            preview_render.render_gif(
-                gif_images, gif_dest_path, aspect_ratio, max_width=gif_max_width, colors=gif_colors,
+            preview_render.render_animation(
+                clip_images, animated_dest_path, aspect_ratio, max_width=animated_max_width,
                 segment_seconds=animated_segment_seconds, transition=animated_transition,
-                segment_sizes=gif_segment_sizes,
+                segment_sizes=segment_sizes,
             )
         else:
             stage("Reusing collage frames for animated preview")
-            preview_render.render_gif(
-                images, gif_dest_path, aspect_ratio, max_width=gif_max_width, colors=gif_colors,
+            preview_render.render_animation(
+                images, animated_dest_path, aspect_ratio, max_width=animated_max_width,
                 segment_seconds=animated_segment_seconds, transition=animated_transition,
             )
-        stage(f"Rendered animated preview GIF in {time.monotonic() - t0:.2f}s")
+        stage(f"Rendered animated preview in {time.monotonic() - t0:.2f}s")
 
     t0 = time.monotonic()
     stage("Scoring and selecting frames for the collage layout")
@@ -270,7 +265,7 @@ def generate_file_preview(
     return info, images
 
 
-# --- folder preview (animated GIF, diverse across videos/images/subfolders) -
+# --- folder preview (animated, diverse across videos/images/subfolders) -
 
 
 def evenly_spaced_sample(items: list, count: int) -> list:
@@ -285,7 +280,7 @@ def evenly_spaced_sample(items: list, count: int) -> list:
 def _spread_with_repeats(items: list, count: int) -> list:
     """Like `evenly_spaced_sample`, but when `count` exceeds `len(items)` it
     round-robins through `items` instead of returning fewer than `count`
-    entries — used to fill a folder GIF's frame budget when a folder (or
+    entries — used to fill a folder preview's frame budget when a folder (or
     subfolder share of it) has fewer distinct videos than frames needed."""
     if not items:
         return []
@@ -309,7 +304,7 @@ def _group_by_next_path_segment(rel_paths: list[str]) -> dict[str, list[str]]:
 
 def diverse_video_frame_plan(video_paths: list[str], frame_count: int) -> list[str]:
     """Choose `frame_count` candidate files -- videos and/or standalone
-    images (relative paths, repeats allowed) -- for a folder's animated GIF
+    images (relative paths, repeats allowed) -- for a folder's animated preview
     preview (user request): recursively split the frame budget evenly across
     sibling subfolders before splitting across sibling files, so the
     animation mixes frames from different subfolders/videos/images instead
@@ -370,7 +365,7 @@ def pick_representative_frames(video_path: Path, count: int) -> list:
     """Extract `count` frames from the interior of `video_path` (never the
     very first frame, Specification §9.4 sampling rule). For `count == 1`
     this reuses `_pick_representative_frame`'s face/person/blur best-of-3
-    selection; for `count > 1` (a video repeated across a folder GIF's
+    selection; for `count > 1` (a video repeated across a folder preview's
     frame plan, Specification §9.5) it instead spreads `count` interior
     timestamps evenly, since the goal is temporal variety, not a single
     "best" frame repeated with itself."""
@@ -390,11 +385,11 @@ def pick_representative_frames(video_path: Path, count: int) -> list:
 def pick_image_segments(image_path: Path, count: int) -> list[list]:
     """Like `pick_representative_segments()`, but for a standalone image file
     (folder-preview candidate, user request: image-only folders previously
-    got no folder-preview.gif at all since candidate selection was
+    got no folder preview at all since candidate selection was
     video-only). A photo has no timestamps or motion to sample, so every
     position in the plan simply repeats the same decoded frame -- the
     surrounding video segments (or other images) in the plan are what give
-    the GIF its variety. Same Windows non-ASCII-path-safe decode as
+    the loop its variety. Same Windows non-ASCII-path-safe decode as
     `preview_frames.extract_frame_image()` (`cv2.imread()` silently fails on paths with
     non-ASCII characters)."""
     if count <= 0:
@@ -411,7 +406,7 @@ def pick_representative_segments(
     count: int,
     *,
     mode: str = "frame",
-    segment_seconds: float = GIF_DEFAULT_SEGMENT_SECONDS,
+    segment_seconds: float = ANIMATED_DEFAULT_SEGMENT_SECONDS,
     seek_mode: str = "keyframe",
 ) -> list[list]:
     """Like `pick_representative_frames`, but returns one *segment* (a list

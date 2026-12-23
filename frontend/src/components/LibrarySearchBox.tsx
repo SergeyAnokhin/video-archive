@@ -132,7 +132,6 @@ export function LibrarySearchBox({ activeSearch, onSearch, onClear, onOpenDirect
   function openDirectory(dir: DirectoryEntry) {
     setOpen(false)
     setValue('')
-    onClear()
     onOpenDirectory(dir.path)
   }
 

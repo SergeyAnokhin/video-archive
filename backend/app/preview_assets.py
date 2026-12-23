@@ -1,6 +1,6 @@
-"""Operations on the animated GIF preview assets (per-file gif, folder gif)
+"""Operations on the animated preview assets (per file and per folder)
 living in the active source's own technical folder (`app/media.py`'s
-`PREVIEW_GIF_DIR`, `.video-archive/previews/`) -- written there via
+`ANIMATED_PREVIEW_DIR`, `.video-archive/previews/`) -- written there via
 `SourceAccess.commit_new_file()` by `app/jobs/preview.py`, same as the JPEG
 collage. Only ever meaningful for the active source: computing stats or
 clearing requires a live `SourceAccess`, so callers must not invoke these for
@@ -9,14 +9,14 @@ an inactive saved source (`app/routers/sources.py`).
 
 from __future__ import annotations
 
-from app.media import PREVIEW_GIF_DIR
+from app.media import ANIMATED_PREVIEW_DIR
 from app.sources import SourceAccess
 
 
 def stats_for_active_source(access: SourceAccess) -> dict:
     size_bytes = 0
     file_count = 0
-    for _dir_rel, _parent_rel, entries in access.walk(PREVIEW_GIF_DIR):
+    for _dir_rel, _parent_rel, entries in access.walk(ANIMATED_PREVIEW_DIR):
         for entry in entries:
             if not entry.is_dir:
                 size_bytes += entry.stat.size
@@ -26,7 +26,7 @@ def stats_for_active_source(access: SourceAccess) -> dict:
 
 def clear_for_active_source(access: SourceAccess) -> None:
     dirs_found: list[str] = []
-    for dir_rel, _parent_rel, entries in access.walk(PREVIEW_GIF_DIR):
+    for dir_rel, _parent_rel, entries in access.walk(ANIMATED_PREVIEW_DIR):
         dirs_found.append(dir_rel)
         for entry in entries:
             if not entry.is_dir:

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from contextlib import contextmanager
+from datetime import datetime
 from pathlib import Path
 from typing import Iterator
 
@@ -85,6 +86,11 @@ class SourceAccess:
         ) as path:
             yield path
 
+    def reads_in_place(self, rel_path: str) -> bool:
+        """True when `local_copy()` hands out the file itself instead of
+        downloading it first (local source, SMB direct access)."""
+        return self.protocol == "local" or (self.protocol == "smb" and self._backend.reads_in_place(rel_path))
+
     @contextmanager
     def ranged_input(self, rel_path: str) -> Iterator[Path | str]:
         """An ffmpeg/ffprobe input that does not need the whole file on disk:
@@ -95,8 +101,7 @@ class SourceAccess:
         Callers must treat a `str` result as "not a local file" (no `stat()`,
         no sibling output) and may fall back to `local_copy()` if reading it
         fails."""
-        in_place = self.protocol == "local" or (self.protocol == "smb" and self._backend.reads_in_place(rel_path))
-        if in_place:
+        if self.reads_in_place(rel_path):
             with self.local_copy(rel_path) as path:
                 yield path
             return
@@ -110,8 +115,14 @@ class SourceAccess:
         with self._backend.stage_output_dir(rel_dir) as path:
             yield path
 
-    def commit_new_file(self, local_path: Path, dest_rel_path: str, *, allow_direct: bool = False) -> None:
-        self._backend.commit_new_file(local_path, dest_rel_path, allow_direct=allow_direct)
+    def commit_new_file(
+        self, local_path: Path, dest_rel_path: str, *, allow_direct: bool = False, modified_at: str | None = None
+    ) -> None:
+        """`modified_at` (as in `EntryStat`) is the file date to give it: a
+        converted file keeps its original's. Best effort -- some WebDAV
+        servers always stamp the upload time."""
+        mtime = datetime.fromisoformat(modified_at).timestamp() if modified_at else None
+        self._backend.commit_new_file(local_path, dest_rel_path, allow_direct=allow_direct, mtime=mtime)
 
     def remote_rename(self, rel_path: str, new_rel_path: str, *, allow_direct: bool = False) -> None:
         self._backend.remote_rename(rel_path, new_rel_path, allow_direct=allow_direct)

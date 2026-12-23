@@ -19,8 +19,9 @@ from pathlib import Path
 from sqlalchemy import Engine, text
 
 from app.media import (
+    ANIMATED_PREVIEW_DIR,
     FOLDER_PREVIEW_FILENAME,
-    PREVIEW_GIF_DIR,
+    FOLDER_PREVIEW_GIF_FILENAME,
     SUPPORTED_IMAGE_EXTENSIONS,
     SUPPORTED_VIDEO_EXTENSIONS,
 )
@@ -70,20 +71,21 @@ class DiscoveryProgress:
 
 def discover_folder_previews(access: SourceAccess, subtree_rel: str = "") -> set[str]:
     """Directories (paths relative to the source root, within `subtree_rel`)
-    that already have a `folder-preview.gif` on the source.
+    that already have a folder preview (MP4 or an older GIF) on the source.
 
-    The GIF lives in the mirrored tree under `PREVIEW_GIF_DIR`
-    (`media.folder_gif_relative_path()`), which the main walk never enters, so
+    It lives in the mirrored tree under `ANIMATED_PREVIEW_DIR`
+    (`media.folder_mp4_relative_path()`), which the main walk never enters, so
     it is found by walking that mirror instead. This is what lets a rescan --
     or a different backend instance pointed at the same source -- adopt
     folder previews generated elsewhere instead of resetting the DB flag."""
     subtree_rel = subtree_rel.strip("/")
-    mirror_root = f"{PREVIEW_GIF_DIR}/{subtree_rel}" if subtree_rel else PREVIEW_GIF_DIR
-    prefix = f"{PREVIEW_GIF_DIR}/"
+    mirror_root = f"{ANIMATED_PREVIEW_DIR}/{subtree_rel}" if subtree_rel else ANIMATED_PREVIEW_DIR
+    prefix = f"{ANIMATED_PREVIEW_DIR}/"
     found: set[str] = set()
     for mirror_dir, _parent, entries in access.walk(mirror_root):
-        if any(not e.is_dir and e.name.lower() == FOLDER_PREVIEW_FILENAME for e in entries):
-            found.add(mirror_dir[len(prefix):] if mirror_dir != PREVIEW_GIF_DIR else "")
+        names = {e.name.lower() for e in entries if not e.is_dir}
+        if names & {FOLDER_PREVIEW_FILENAME, FOLDER_PREVIEW_GIF_FILENAME}:
+            found.add(mirror_dir[len(prefix):] if mirror_dir != ANIMATED_PREVIEW_DIR else "")
     return found
 
 
@@ -105,7 +107,7 @@ def file_attrs_for_listing(rel_dir: str, entries: list[Entry]) -> dict[str, dict
         if entry.is_dir:
             continue
         filename = entry.name
-        if filename.lower() == FOLDER_PREVIEW_FILENAME:
+        if filename.lower() == FOLDER_PREVIEW_GIF_FILENAME:
             continue
         ext = _extension_of(filename)
         stem = _stem_of(filename)

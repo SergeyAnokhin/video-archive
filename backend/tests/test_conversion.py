@@ -9,6 +9,7 @@ make_video() (skipped automatically if ffmpeg/ffprobe aren't on PATH).
 from __future__ import annotations
 
 import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -25,7 +26,7 @@ from app import (
 from app.jobs import convert, service
 from app.scan import scan_source
 
-from .conftest import make_video
+from .conftest import SHOT_AT, SHOT_AT_TIMESTAMP, make_dated_video, make_truncated_video, make_video
 
 pytestmark = pytest.mark.skipif(
     shutil.which("ffmpeg") is None or shutil.which("ffprobe") is None,
@@ -545,6 +546,71 @@ def test_invalid_conversion_never_deletes_original(engine, source, monkeypatch):
 
     leftovers = list((source["root"] / "clips").glob(".movie.convert-*"))
     assert leftovers == []
+
+
+def test_cut_off_source_is_not_replaced_by_its_readable_part(engine, source):
+    path = source["root"] / "clips" / "movie.mp4"
+    make_truncated_video(path)
+    original_bytes = path.read_bytes()
+    scan_source(engine, source["id"], source["root"])
+    profile = _make_profile(engine)
+    file_row = _file_row(engine, "clips/movie.mp4")
+
+    job = _run_job(
+        engine, "file", file_row.id,
+        {"file_id": file_row.id, "profile_id": profile["id"], "mode": "production"},
+    )
+
+    assert job["status"] == "failed"
+    with engine.connect() as conn:
+        assert "shorter than the source" in conn.execute(
+            text("SELECT message FROM job_items WHERE job_id = :id"), {"id": job["id"]}
+        ).scalar_one()
+    assert path.read_bytes() == original_bytes
+    assert not list(path.parent.glob(".movie.convert-*"))
+    assert _file_row(engine, "clips/movie.mp4").converted_at is None
+
+
+def test_sound_running_longer_than_the_picture_is_not_a_cut_off_output(engine, source):
+    path = source["root"] / "clips" / "movie.mp4"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    subprocess.run(
+        [
+            "ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=duration=1:size=320x240:rate=5",
+            "-f", "lavfi", "-i", "sine=duration=8", "-pix_fmt", "yuv420p", str(path),
+        ],
+        check=True,
+    )
+    scan_source(engine, source["id"], source["root"])
+    profile = _make_profile(engine)  # drops the audio, so the output is only as long as the picture
+    file_row = _file_row(engine, "clips/movie.mp4")
+
+    job = _run_job(
+        engine, "file", file_row.id,
+        {"file_id": file_row.id, "profile_id": profile["id"], "mode": "production"},
+    )
+
+    assert job["status"] == "completed", job["message"]
+
+
+@pytest.mark.parametrize("mode", ["production", "test"])
+def test_converted_file_keeps_the_recording_date(engine, source, mode):
+    path = source["root"] / "clips" / "movie.mp4"
+    make_dated_video(path)
+    scan_source(engine, source["id"], source["root"])
+    profile = _make_profile(engine)
+    file_row = _file_row(engine, "clips/movie.mp4")
+
+    job = _run_job(
+        engine, "file", file_row.id, {"file_id": file_row.id, "profile_id": profile["id"], "mode": mode}
+    )
+
+    assert job["status"] == "completed", job["message"]
+    info = conversion.probe_media(path)
+    assert info["video_codec_name"] == "hevc"
+    assert info["tags"]["creation_time"] == SHOT_AT
+    assert path.stat().st_mtime == SHOT_AT_TIMESTAMP
+    assert _file_row(engine, "clips/movie.mp4").modified_at == file_row.modified_at
 
 
 def test_production_mode_skips_when_output_larger_than_source(engine, source, monkeypatch):

@@ -19,7 +19,7 @@ from app.scan import scan_source
 from app.sources import SourceAccess
 from app.sources.local_backend import LocalBackend
 
-from .conftest import make_video
+from .conftest import SHOT_AT, SHOT_AT_TIMESTAMP, make_dated_video, make_video
 
 needs_ffmpeg = pytest.mark.skipif(
     shutil.which("ffmpeg") is None or shutil.which("ffprobe") is None,
@@ -257,6 +257,22 @@ def test_embed_metadata_job_stamps_known_converted_files_without_reencoding(engi
 
 
 @needs_ffmpeg
+def test_embed_metadata_keeps_the_recording_date(engine, source):
+    path = source["root"] / "clips" / "old.mp4"
+    make_dated_video(path)
+    scan_source(engine, source["id"], source["root"])
+    with engine.begin() as conn:
+        conn.execute(text("UPDATE files SET converted_at = '2026-01-01T00:00:00+00:00'"))
+
+    job = _run(engine, "embed_metadata", embed_metadata.run_embed_metadata_job, "source", None, {"path": ""})
+
+    assert job["status"] == "completed"
+    info = conversion.probe_media(path)
+    assert conversion_marker.read_marker(info) is not None
+    assert info["tags"]["creation_time"] == SHOT_AT
+    assert path.stat().st_mtime == SHOT_AT_TIMESTAMP
+
+
 def test_embed_metadata_does_not_download_an_already_marked_file(engine, source, monkeypatch):
     make_video(source["root"] / "clips" / "clip.mp4", size="480x360", duration=1.0)
     scan_source(engine, source["id"], source["root"])

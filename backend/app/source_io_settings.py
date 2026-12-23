@@ -9,7 +9,7 @@ behavior:
 
 * `smb_pool_size` -- how many independent SMB connections the backend may use
   at once (1 = the single shared connection that has always been used).
-* `preview_cache_*` -- keep a local on-disk copy of the preview GIF/JPEG files
+* `preview_cache_*` -- keep a local on-disk copy of the preview MP4/JPEG files
   already read from the source, so a second visit to a folder doesn't touch
   the network at all (`app/preview_cache.py`).
 

@@ -187,7 +187,10 @@ def rewrite_local(
     source_size = Path(source_path).stat().st_size
     with _resolve_output_directory(access, source_path, direct_write_enabled) as (directory, allow_direct):
         temp_path = _temp_output_path(directory, Path(row.file_name).stem, row.extension)
-        args = remux.build_command(source_path, temp_path, conversion_marker.metadata_args(marker_text, tags_value))
+        args = remux.build_command(
+            source_path, temp_path,
+            [*conversion_marker.metadata_args(marker_text, tags_value), *conversion.source_date_args(source_info)],
+        )
         progress(f"ffmpeg command: {_format_command_for_log(args)}")
         t0 = time.monotonic()
         timeout = conversion_settings.get_settings(engine)["ffmpeg_timeout_seconds"]
@@ -207,7 +210,10 @@ def rewrite_local(
             temp_path.unlink(missing_ok=True)
             raise ConversionError(f"Validation failed: {problem}")
 
-        access.commit_new_file(temp_path, row.relative_path, allow_direct=allow_direct)
+        access.commit_new_file(
+            temp_path, row.relative_path, allow_direct=allow_direct,
+            modified_at=access.stat_rel(row.relative_path).modified_at,
+        )
         progress(f"Replaced file ({format_size(source_size)} -> {format_size(output_size)})")
 
     _record_rewritten(engine, access, row, (output_info or {}).get("bit_rate"), marker_text)

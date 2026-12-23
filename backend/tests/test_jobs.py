@@ -552,3 +552,29 @@ def test_cpu_and_network_jobs_run_concurrently(engine, source, monkeypatch):
 
     assert convert_result["status"] == "completed"
     assert tag_result["status"] == "completed"
+
+
+def test_worker_looks_into_the_trash_once_not_on_every_sweep(engine, source, monkeypatch):
+    calls = {"sweep": 0, "trash": 0, "backup": 0}
+
+    def count(name):
+        return lambda _engine: calls.__setitem__(name, calls[name] + 1)
+
+    monkeypatch.setattr(worker_module, "_POLL_INTERVAL_SECONDS", 0.01)
+    monkeypatch.setattr(worker_module, "_RETENTION_INTERVAL_SECONDS", 0.0)
+    monkeypatch.setattr(worker_module, "_AUTO_BACKUP_CHECK_SECONDS", 0.0)
+    monkeypatch.setattr(service, "run_retention_sweep", count("sweep"))
+    monkeypatch.setattr(worker_module.trash, "purge_expired", count("trash"))
+    monkeypatch.setattr(worker_module, "queue_automatic_backup", count("backup"))
+
+    worker = JobWorker()
+    worker.start()
+    try:
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline and min(calls["sweep"], calls["backup"]) < 3:
+            time.sleep(0.01)
+    finally:
+        worker.stop()
+
+    assert calls["sweep"] >= 3 and calls["backup"] >= 3
+    assert calls["trash"] == 1

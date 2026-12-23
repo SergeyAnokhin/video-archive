@@ -1,5 +1,5 @@
 import { Settings } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { TopBar } from './TopBar'
 import { NavTools } from './NavTools'
@@ -10,9 +10,9 @@ import { DirectoryTree } from './DirectoryTree'
 import { LibraryView } from './LibraryView'
 import { BackendStatusPanel } from './BackendStatusPanel'
 import { DEFAULT_LARGEST, type LargestMode } from '../utils/largestFiles'
-import type { ActiveSearch } from '../utils/searchQuery'
 import { isTypingTarget, matchesHotkey, modalCount } from '../utils/hotkeys'
 import { useSource } from '../context/SourceContext'
+import { useAppLocation } from '../hooks/useAppLocation'
 import './AppLayout.css'
 
 export function AppLayout() {
@@ -23,21 +23,31 @@ export function AppLayout() {
   const [settingsTab, setSettingsTab] = useState<TabId>('source')
   const [jobsOpen, setJobsOpen] = useState(false)
   const [duplicatesOpen, setDuplicatesOpen] = useState(false)
-  // The library grid lists the largest files instead of a folder; the chosen filters outlive closing it.
-  const [largestOpen, setLargestOpen] = useState(false)
+  // The folder, search or largest-files list on screen; Back / Forward walk through it.
+  const [{ path: selectedPath, search: activeSearch, largest: largestOpen }, navigate] = useAppLocation()
+  // The largest-files filters outlive closing that list.
   const [largestMode, setLargestMode] = useState<LargestMode>(DEFAULT_LARGEST)
-  const [selectedPath, setSelectedPath] = useState('')
-  const [activeSearch, setActiveSearch] = useState<ActiveSearch | null>(null)
   // Bumped by "Home" so the library also drops what lives inside it (quick filter, selection).
   const [homeTick, setHomeTick] = useState(0)
 
+  function openFolder(path: string) {
+    navigate({ path, search: null, largest: false })
+    setNavOpen(false)
+  }
+
+  // Another source has other folders: start from its root.
+  const lastSourceIdRef = useRef<string | undefined>(undefined)
+  useEffect(() => {
+    if (lastSourceIdRef.current && source && source.id !== lastSourceIdRef.current) {
+      navigate({ path: '', search: null, largest: false })
+    }
+    lastSourceIdRef.current = source?.id ?? lastSourceIdRef.current
+  }, [source, navigate])
+
   // "Home": leave every special mode (largest files, duplicates, search) and show the source root.
   function goHome() {
-    setLargestOpen(false)
     setDuplicatesOpen(false)
-    setActiveSearch(null)
-    setSelectedPath('')
-    setNavOpen(false)
+    openFolder('')
     setHomeTick((tick) => tick + 1)
   }
 
@@ -69,12 +79,6 @@ export function AppLayout() {
     return () => document.removeEventListener('keydown', handleKeyDown)
   }, [settingsOpen, jobsOpen])
 
-  function handleSelectPath(path: string) {
-    setLargestOpen(false)
-    setSelectedPath(path)
-    setNavOpen(false)
-  }
-
   return (
     <div className="app-shell">
       <TopBar
@@ -90,11 +94,11 @@ export function AppLayout() {
         }}
         onJobsToggle={() => setJobsOpen((open) => !open)}
         onDuplicatesToggle={() => setDuplicatesOpen((open) => !open)}
-        onLargestFilesToggle={() => setLargestOpen((open) => !open)}
+        onLargestFilesToggle={() => navigate({ largest: !largestOpen })}
         activeSearch={activeSearch}
-        onSearch={setActiveSearch}
-        onClearSearch={() => setActiveSearch(null)}
-        onOpenDirectory={handleSelectPath}
+        onSearch={(search) => navigate({ search })}
+        onClearSearch={() => navigate({ search: null })}
+        onOpenDirectory={openFolder}
       />
       <div className="app-body">
         <nav
@@ -108,12 +112,12 @@ export function AppLayout() {
             }}
             onOpenLargestFiles={() => {
               setNavOpen(false)
-              setLargestOpen(true)
+              navigate({ largest: true })
             }}
           />
           <h2 className="app-nav__title">{t('sidebar.title')}</h2>
           {source ? (
-            <DirectoryTree selectedPath={selectedPath} onSelect={handleSelectPath} />
+            <DirectoryTree selectedPath={selectedPath} onSelect={openFolder} />
           ) : (
             <p className="app-nav__placeholder">{t('sidebar.noSource')}</p>
           )}
@@ -141,13 +145,13 @@ export function AppLayout() {
           {source && (
             <LibraryView
               path={selectedPath}
-              onNavigate={setSelectedPath}
+              onNavigate={openFolder}
               activeSearch={activeSearch}
-              onSearch={setActiveSearch}
-              onClearSearch={() => setActiveSearch(null)}
+              onSearch={(search) => navigate({ search })}
+              onClearSearch={() => navigate({ search: null })}
               largest={largestOpen ? largestMode : null}
               onLargestChange={setLargestMode}
-              onCloseLargest={() => setLargestOpen(false)}
+              onCloseLargest={() => navigate({ largest: false })}
               homeTick={homeTick}
             />
           )}
@@ -156,7 +160,7 @@ export function AppLayout() {
 
       {settingsOpen && <SettingsModal key={settingsTab} initialTab={settingsTab} onClose={() => setSettingsOpen(false)} />}
       {jobsOpen && (
-        <JobsModal onClose={() => setJobsOpen(false)} onNavigate={handleSelectPath} />
+        <JobsModal onClose={() => setJobsOpen(false)} onNavigate={openFolder} />
       )}
       {duplicatesOpen && source && <DuplicatesView path={selectedPath} onClose={() => setDuplicatesOpen(false)} onHome={goHome} />}
     </div>

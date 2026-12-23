@@ -1,6 +1,6 @@
 """Preview layout preset CRUD and grid geometry (Data Model §5, Specification
 §9.2, §10). A preset also fixes the collage's exact pixel size
-(`canvas_width` x `canvas_height`), whose shape the animated GIFs and the
+(`canvas_width` x `canvas_height`), whose shape the animated previews and the
 library cards share. A layout preset only stores enlarged-tile placements; the small
 tiles that fill the rest of the grid are always derived by
 `compute_layout_tiles()` so the grid stays fully covered by construction

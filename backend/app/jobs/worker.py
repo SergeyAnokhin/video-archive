@@ -49,7 +49,7 @@ import time
 from app import trash
 from app.db import get_engine
 from app.jobs import service
-from app.jobs.backup import run_backup_job
+from app.jobs.backup import queue_automatic_backup, run_backup_job
 from app.jobs.cleanup import run_cleanup_job
 from app.jobs.convert import run_convert_job
 from app.jobs.duplicates import run_duplicates_job
@@ -67,6 +67,10 @@ logger = logging.getLogger(__name__)
 
 _POLL_INTERVAL_SECONDS = 0.3
 _RETENTION_INTERVAL_SECONDS = 60.0
+# Expiry is counted in days, and looking into the trash wakes up the source's
+# disks: once at startup, then once a day.
+_TRASH_INTERVAL_SECONDS = 24 * 3600.0
+_AUTO_BACKUP_CHECK_SECONDS = 600.0
 _ABANDON_CHECK_SECONDS = 0.5
 
 _HANDLERS = {
@@ -121,6 +125,8 @@ class _Lane:
     def _run(self) -> None:
         engine = get_engine()
         last_retention = 0.0
+        last_trash_purge: float | None = None
+        last_backup_check = time.monotonic()  # not in the first minutes after a start
 
         while not self._stop_event.is_set():
             job = service.claim_next_queued_job(engine, job_types=self._job_types)
@@ -135,11 +141,19 @@ class _Lane:
                 now = time.monotonic()
                 if now - last_retention > _RETENTION_INTERVAL_SECONDS:
                     service.run_retention_sweep(engine)
+                    last_retention = now
+                if last_trash_purge is None or now - last_trash_purge > _TRASH_INTERVAL_SECONDS:
                     try:
                         trash.purge_expired(engine)
                     except Exception:  # noqa: BLE001 - an unreachable source must not stop the sweep
                         logger.warning("Trash expiry sweep failed", exc_info=True)
-                    last_retention = now
+                    last_trash_purge = now
+                if now - last_backup_check > _AUTO_BACKUP_CHECK_SECONDS:
+                    try:
+                        queue_automatic_backup(engine)
+                    except Exception:  # noqa: BLE001 - a failed check must not stop the lane
+                        logger.warning("Automatic backup check failed", exc_info=True)
+                    last_backup_check = now
 
     def _execute(self, engine, job: dict) -> None:
         job_id = job["id"]

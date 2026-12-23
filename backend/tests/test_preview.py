@@ -19,6 +19,7 @@ from PIL import Image
 from sqlalchemy import text
 
 from app import (
+    conversion,
     performance_settings,
     preview,
     preview_frames,
@@ -28,7 +29,12 @@ from app import (
 )
 from app.jobs import preview as preview_job
 from app.jobs import service
-from app.media import folder_gif_relative_path, preview_gif_relative_path
+from app.media import (
+    folder_gif_relative_path,
+    folder_mp4_relative_path,
+    preview_gif_relative_path,
+    preview_mp4_relative_path,
+)
 from app.sampling import sample_interior_timestamps
 from app.scan import scan_source
 
@@ -74,32 +80,17 @@ def test_extract_frame_image_handles_non_ascii_path(tmp_path):
     assert image.shape[:2] == (240, 320)
 
 
-def test_extract_frame_image_falls_back_to_software_when_hw_decode_fails(tmp_path, monkeypatch):
-    """Hardware decode is tried first when available (app/hardware_decode.py)
-    but must never lose a frame -- a failed hw attempt (bad driver, GPU
-    contention, unsupported codec) has to fall through to software silently."""
+def test_extract_frame_image_never_uses_hardware_decode(tmp_path, monkeypatch):
+    """A hardware session costs more to open than the one frame it decodes."""
     video_path = tmp_path / "movie.mp4"
     make_video(video_path, duration=2.0, size="320x240")
-
     monkeypatch.setattr(preview_frames, "_decode_hwaccel_backend", lambda: "qsv")
-
-    real_run = subprocess.run
-    calls = []
-
-    def fake_run(args, **kwargs):
-        calls.append(args)
-        if "-hwaccel" in args:
-            return subprocess.CompletedProcess(args, returncode=1, stdout=b"", stderr=b"simulated hw failure")
-        return real_run(args, **kwargs)
-
-    monkeypatch.setattr(preview_frames.subprocess, "run", fake_run)
+    calls = _capture_ffmpeg_args(monkeypatch)
 
     image = preview_frames.extract_frame_image(video_path, 1.0)
-    assert image is not None
-    assert image.shape[:2] == (240, 320)
-    assert len(calls) == 2
-    assert "-hwaccel" in calls[0]
-    assert "-hwaccel" not in calls[1]
+    assert image is not None and image.shape[:2] == (240, 320)
+    assert len(calls) == 1
+    assert "-hwaccel" not in calls[0]
 
 
 def test_extract_clip_frames_falls_back_to_software_when_hw_decode_fails(tmp_path, monkeypatch):
@@ -185,9 +176,10 @@ def test_extract_clip_frames_keyframe_mode_and_max_width(tmp_path, monkeypatch):
     frames = preview_frames.extract_clip_frames(video_path, 0.5, 1.5, fps=8.0, seek_mode="keyframe", max_width=320)
     assert len(frames) >= 2
     assert all(frame.shape[1] <= 320 for frame in frames)
-    assert "-noaccurate_seek" in calls[0]
-    vf_index = calls[0].index("-vf")
-    assert "scale=" in calls[0][vf_index + 1]
+    # The last call: the first ones may be the hardware-decode probe.
+    assert "-noaccurate_seek" in calls[-1]
+    vf_index = calls[-1].index("-vf")
+    assert "scale=" in calls[-1][vf_index + 1]
 
 
 def test_redo_duplicate_frames_reextracts_only_the_collapsed_timestamp(monkeypatch):
@@ -350,53 +342,52 @@ def test_generate_file_preview_writes_jpeg_next_to_video(tmp_path):
     # The collage is rendered at exactly the preset's canvas size.
     layout = {**_layout_from_preset(preview_layouts._BUILTIN_PRESETS[0]), "canvas_width": 1200, "canvas_height": 600}
     dest_path = tmp_path / "movie.jpg"
-    gif_path = tmp_path / "movie.preview.gif"
-    preview.generate_file_preview(video_path, dest_path, layout=layout, gif_dest_path=gif_path)
+    animated_path = tmp_path / "movie.preview.mp4"
+    preview.generate_file_preview(video_path, dest_path, layout=layout, animated_dest_path=animated_path)
 
     assert dest_path.exists()
     with Image.open(dest_path) as img:
         assert img.format == "JPEG"
         assert img.size == (1200, 600)
-    # The GIF shares the collage's shape.
-    with Image.open(gif_path) as img:
-        assert abs(img.size[0] / img.size[1] - 2.0) < 0.02
+    # The animation shares the collage's shape.
+    info = conversion.probe_media(animated_path)
+    assert abs(info["width"] / info["height"] - 2.0) < 0.02
 
 
-def test_generate_file_preview_also_writes_gif_when_requested(tmp_path):
+def test_generate_file_preview_animation_plays_in_a_browser(tmp_path):
     video_path = tmp_path / "movie.mp4"
     make_video(video_path, duration=3.0, size="320x240")
 
     layout = _layout_from_preset(preview_layouts._BUILTIN_PRESETS[0])
-    dest_path = tmp_path / "movie.jpg"
-    gif_path = tmp_path / "movie.preview.gif"
+    animated_path = tmp_path / "movie.preview.mp4"
     preview.generate_file_preview(
-        video_path, dest_path, layout=layout, gif_dest_path=gif_path
+        video_path, tmp_path / "movie.jpg", layout=layout, animated_dest_path=animated_path
     )
 
-    assert dest_path.exists()
-    assert gif_path.exists()
-    with Image.open(gif_path) as img:
-        assert img.format == "GIF"
-        assert img.is_animated
-        assert img.width <= preview_render.GIF_MAX_WIDTH
+    info = conversion.probe_media(animated_path)
+    assert info["video_codec_name"] == "h264"
+    assert info["width"] == preview_render.ANIMATED_MAX_WIDTH
+    # One still per collage tile, each held for the default time.
+    tiles = preview.compute_layout_tiles(layout["grid_rows"], layout["grid_cols"], layout["layout_definition"])
+    assert info["duration"] == pytest.approx(len(tiles) * preview_render.ANIMATED_DEFAULT_SEGMENT_SECONDS, abs=0.05)
+    # The index comes first, so playback starts before the file has loaded.
+    data = animated_path.read_bytes()
+    assert data.index(b"moov") < data.index(b"mdat")
 
 
-def test_generate_file_preview_honors_custom_gif_max_width(tmp_path):
-    # User request: GIF size/quality is configurable (Preview Settings),
-    # independent of the JPEG collage's own canvas size.
+def test_generate_file_preview_honors_custom_animated_width(tmp_path):
+    # User request: the size is configurable (Preview Settings), independent
+    # of the JPEG collage's own canvas size. H.264 needs an even width.
     video_path = tmp_path / "movie.mp4"
     make_video(video_path, duration=3.0, size="320x240")
 
     layout = _layout_from_preset(preview_layouts._BUILTIN_PRESETS[0])
-    dest_path = tmp_path / "movie.jpg"
-    gif_path = tmp_path / "movie.preview.gif"
+    animated_path = tmp_path / "movie.preview.mp4"
     preview.generate_file_preview(
-        video_path, dest_path, layout=layout, gif_dest_path=gif_path,
-        gif_max_width=240, gif_colors=16,
+        video_path, tmp_path / "movie.jpg", layout=layout, animated_dest_path=animated_path, animated_max_width=241
     )
 
-    with Image.open(gif_path) as img:
-        assert img.width == 240
+    assert conversion.probe_media(animated_path)["width"] == 240
 
 
 def test_generate_file_preview_rejects_non_video(tmp_path):
@@ -448,42 +439,6 @@ def test_pick_representative_frames_multi_spreads_across_interior(tmp_path):
     assert len(frames) == 3
 
 
-def test_build_shared_gif_palette_limits_color_count():
-    frames = [Image.new("RGB", (40, 40), color) for color in [(255, 0, 0), (0, 255, 0), (0, 0, 255), (255, 255, 0)]]
-    palette_image = preview_render._build_shared_gif_palette(frames, colors=8)
-    assert palette_image.mode == "P"
-    assert len(palette_image.getpalette()) // 3 <= 8
-
-
-def test_render_gif_many_frames_uses_shared_palette(tmp_path, monkeypatch):
-    # Regression guard for the per-frame-palette cost this replaced (user
-    # request, chat 2026-07-25): `_build_shared_gif_palette()` should be
-    # called once regardless of frame count, and every frame quantized
-    # against its result -- not a separate ADAPTIVE search per frame.
-    import numpy as np
-
-    colors_bgr = [(0, 0, 255), (0, 255, 0), (255, 0, 0)] * 20
-    frames = [np.full((40, 40, 3), color, dtype=np.uint8) for color in colors_bgr]
-
-    build_calls = []
-    real_build = preview_render._build_shared_gif_palette
-
-    def spy(frames_arg, colors_arg):
-        build_calls.append(len(frames_arg))
-        return real_build(frames_arg, colors_arg)
-
-    monkeypatch.setattr(preview_render, "_build_shared_gif_palette", spy)
-
-    dest_path = tmp_path / "many.gif"
-    preview_render.render_gif(frames, dest_path, 4 / 3, colors=16)
-
-    assert dest_path.exists()
-    assert build_calls == [len(frames)]
-    with Image.open(dest_path) as img:
-        assert img.is_animated
-        assert img.n_frames >= 2
-
-
 def test_generate_file_preview_passes_frame_seek_mode_through(tmp_path, monkeypatch):
     video_path = tmp_path / "movie.mp4"
     make_video(video_path, duration=3.0, size="320x240")
@@ -508,18 +463,41 @@ def test_generate_file_preview_passes_frame_seek_mode_through(tmp_path, monkeypa
     assert all(mode == "accurate" for mode in seen_modes)
 
 
-def test_render_gif_crops_frames_to_aspect_ratio(tmp_path):
-    video_path = tmp_path / "movie.mp4"
-    make_video(video_path, duration=2.0, size="320x240")
-    images = [img for img in (preview_frames.extract_frame_image(video_path, 1.0),) if img is not None]
+def _solid_frame(color_bgr, size=(120, 160)):
+    import numpy as np
 
-    dest_path = tmp_path / "folder-preview.gif"
-    preview_render.render_gif(images, dest_path, 19.5 / 9)
+    return np.full((*size, 3), color_bgr, dtype=np.uint8)
 
-    assert dest_path.exists()
-    with Image.open(dest_path) as img:
-        assert img.format == "GIF"
-        assert abs(img.size[0] / img.size[1] - 19.5 / 9) < 0.02
+
+def _read_frames(path: Path):
+    """Decoded by ffmpeg, which (unlike OpenCV) honours the colour matrix
+    stated in the file."""
+    import numpy as np
+
+    info = conversion.probe_media(path)
+    raw = subprocess.run(
+        ["ffmpeg", "-loglevel", "error", "-i", str(path), "-f", "rawvideo", "-pix_fmt", "bgr24", "-"],
+        capture_output=True, check=True,
+    ).stdout
+    return np.frombuffer(raw, dtype=np.uint8).reshape(-1, info["height"], info["width"], 3)
+
+
+def test_render_animation_crops_frames_to_aspect_ratio_and_keeps_colours(tmp_path):
+    dest_path = tmp_path / "folder-preview.mp4"
+    preview_render.render_animation([_solid_frame((40, 90, 200))], dest_path, 19.5 / 9)
+
+    frames = _read_frames(dest_path)
+    height, width = frames[0].shape[:2]
+    assert abs(width / height - 19.5 / 9) < 0.02
+    assert abs(frames[0][height // 2, width // 2].astype(int) - [40, 90, 200]).max() <= 6
+
+
+def test_render_animation_reports_why_ffmpeg_failed(tmp_path, monkeypatch):
+    monkeypatch.setattr(preview_render, "ANIMATED_CRF", "nonsense")
+    dest_path = tmp_path / "broken.mp4"
+    with pytest.raises(RuntimeError, match="nonsense"):
+        preview_render.render_animation([_solid_frame((0, 0, 0))] * 5, dest_path, 4 / 3)
+    assert not dest_path.exists()
 
 
 # --- animated preview: clip source mode + crossfade transition ------------
@@ -553,47 +531,31 @@ def test_pick_representative_segments_clip_mode_returns_bursts(tmp_path):
     assert all(len(segment) >= 1 for segment in segments)
 
 
-def test_render_gif_clip_segments_hold_for_configured_duration(tmp_path):
-    video_path = tmp_path / "movie.mp4"
-    make_video(video_path, duration=3.0, size="320x240")
+def test_render_animation_segments_hold_for_configured_duration(tmp_path):
+    red, blue = _solid_frame((0, 0, 255)), _solid_frame((255, 0, 0))
 
-    burst_a = preview_frames.extract_clip_frames(video_path, 0.5, 0.4)
-    burst_b = preview_frames.extract_clip_frames(video_path, 2.0, 0.4)
-    images = burst_a + burst_b
-    segment_sizes = [len(burst_a), len(burst_b)]
+    dest_path = tmp_path / "clip-preview.mp4"
+    preview_render.render_animation(
+        [red] * 7 + [blue] * 3, dest_path, 4 / 3, segment_seconds=0.4, segment_sizes=[7, 3]
+    )
 
-    dest_path = tmp_path / "clip-preview.gif"
-    preview_render.render_gif(images, dest_path, 4 / 3, segment_seconds=0.4, segment_sizes=segment_sizes)
-
-    assert dest_path.exists()
-    with Image.open(dest_path) as img:
-        assert img.is_animated
-        # The synthetic test source repeats frames when sampled faster than
-        # its own low framerate, so this only checks that more than one
-        # frame survived -- i.e. the clip burst produced motion, not a
-        # single static image.
-        assert img.n_frames >= 2
+    # 0.4 s each at 25 fps, however many frames a segment was sampled with.
+    is_red = [frame[60, 80, 2] > 128 for frame in _read_frames(dest_path)]
+    assert is_red == [True] * 10 + [False] * 10
 
 
-def test_render_gif_crossfade_inserts_blended_frames(tmp_path):
-    video_path = tmp_path / "movie.mp4"
-    make_video(video_path, duration=3.0, size="320x240")
-    images = [
-        preview_frames.extract_frame_image(video_path, 0.5),
-        preview_frames.extract_frame_image(video_path, 2.5),
-    ]
+def test_render_animation_crossfade_inserts_blended_frames(tmp_path):
+    images = [_solid_frame((0, 0, 0)), _solid_frame((255, 255, 255))]
 
-    dest_cut = tmp_path / "cut.gif"
-    preview_render.render_gif(images, dest_cut, 4 / 3, transition="cut")
-    dest_crossfade = tmp_path / "crossfade.gif"
-    preview_render.render_gif(images, dest_crossfade, 4 / 3, transition="crossfade")
+    dest_cut = tmp_path / "cut.mp4"
+    preview_render.render_animation(images, dest_cut, 4 / 3, segment_seconds=0.4, transition="cut")
+    dest_crossfade = tmp_path / "crossfade.mp4"
+    preview_render.render_animation(images, dest_crossfade, 4 / 3, segment_seconds=0.4, transition="crossfade")
 
-    with Image.open(dest_cut) as img:
-        cut_frame_count = img.n_frames
-    with Image.open(dest_crossfade) as img:
-        crossfade_frame_count = img.n_frames
-
-    assert crossfade_frame_count == cut_frame_count + preview_render.CROSSFADE_STEPS
+    cut, crossfade = _read_frames(dest_cut), _read_frames(dest_crossfade)
+    assert len(crossfade) == len(cut) + preview_render.CROSSFADE_STEPS
+    blended = [int(frame[60, 80, 0]) for frame in crossfade[10:15]]
+    assert blended == sorted(blended) and 20 < blended[0] and blended[-1] < 235
 
 
 # --- preview job: file scope -----------------------------------------------
@@ -611,10 +573,10 @@ def test_preview_job_file_scope_marks_file_previewed(engine, source):
     status, _message = preview_job.run_preview_job(engine, job)
 
     assert status == "completed"
-    # Collage lands next to the video on the source; GIF lands in the
+    # Collage lands next to the video on the source; the MP4 lands in the
     # source's technical folder alongside it (`app/media.py`).
     assert (source["root"] / "clips" / "movie.jpg").exists()
-    assert (source["root"] / preview_gif_relative_path("clips/movie.mp4")).exists()
+    assert (source["root"] / preview_mp4_relative_path("clips/movie.mp4")).exists()
 
     with engine.connect() as conn:
         updated = conn.execute(text("SELECT * FROM files WHERE id = :id"), {"id": file_row.id}).fetchone()
@@ -637,9 +599,9 @@ def test_preview_job_directory_scope_recursive_with_folder_previews(engine, sour
     assert status == "completed"
     assert (source["root"] / "clips" / "a.jpg").exists()
     assert (source["root"] / "clips" / "nested" / "b.jpg").exists()
-    assert (source["root"] / folder_gif_relative_path("")).exists()
-    assert (source["root"] / folder_gif_relative_path("clips")).exists()
-    assert (source["root"] / folder_gif_relative_path("clips/nested")).exists()
+    assert (source["root"] / folder_mp4_relative_path("")).exists()
+    assert (source["root"] / folder_mp4_relative_path("clips")).exists()
+    assert (source["root"] / folder_mp4_relative_path("clips/nested")).exists()
 
     with engine.connect() as conn:
         directories = {
@@ -653,7 +615,7 @@ def test_preview_job_directory_scope_recursive_with_folder_previews(engine, sour
 
 def test_preview_job_directory_scope_generates_folder_preview_for_images_only(engine, source):
     """User report: a folder containing only standalone images (no videos)
-    never got a folder-preview.gif at all -- candidate selection was
+    never got a folder preview at all -- candidate selection was
     filtered to `is_video_supported = 1` only."""
     make_image(source["root"] / "photos" / "a.jpg", color=(200, 0, 0))
     make_image(source["root"] / "photos" / "b.jpg", color=(0, 200, 0))
@@ -664,7 +626,7 @@ def test_preview_job_directory_scope_generates_folder_preview_for_images_only(en
     status, message = preview_job.run_preview_job(engine, job)
 
     assert status == "completed"
-    assert (source["root"] / folder_gif_relative_path("photos")).exists()
+    assert (source["root"] / folder_mp4_relative_path("photos")).exists()
 
     with engine.connect() as conn:
         has_preview = conn.execute(
@@ -693,11 +655,12 @@ def test_preview_job_skip_processed_rule(engine, source):
     assert collage.stat().st_mtime == first_mtime
 
 
-def test_preview_job_skip_processed_adopts_untracked_existing_assets(engine, source):
-    """User report: a collage+GIF already sitting on the source (e.g. a
+@pytest.mark.parametrize("path_for", [preview_mp4_relative_path, preview_gif_relative_path])
+def test_preview_job_skip_processed_adopts_untracked_existing_assets(engine, source, path_for):
+    """User report: a collage+animation already sitting on the source (e.g. a
     prior run interrupted after writing the files but before recording it in
     the DB) must be adopted -- flag backfilled -- instead of paid for
-    again."""
+    again. One made while animated previews were GIFs counts as well."""
     video_path = source["root"] / "clips" / "movie.mp4"
     make_video(video_path, duration=2.0, size="320x240")
     scan_source(engine, source["id"], source["root"])
@@ -706,9 +669,9 @@ def test_preview_job_skip_processed_adopts_untracked_existing_assets(engine, sou
     collage.write_bytes(b"not a real jpeg, just needs to exist")
     stray_mtime = collage.stat().st_mtime
 
-    gif = source["root"] / preview_gif_relative_path("clips/movie.mp4")
-    gif.parent.mkdir(parents=True, exist_ok=True)
-    gif.write_bytes(b"not a real gif, just needs to exist")
+    animated = source["root"] / path_for("clips/movie.mp4")
+    animated.parent.mkdir(parents=True, exist_ok=True)
+    animated.write_bytes(b"not a real animation, just needs to exist")
 
     with engine.connect() as conn:
         file_row = conn.execute(text("SELECT * FROM files WHERE relative_path = 'clips/movie.mp4'")).fetchone()
@@ -727,12 +690,11 @@ def test_preview_job_skip_processed_adopts_untracked_existing_assets(engine, sou
     assert updated.has_preview_asset == 1
 
 
-def test_preview_job_skip_processed_regenerates_when_gif_missing(engine, source):
-    """A file with a collage but no GIF (e.g. left over from the
-    flat-to-hierarchical GIF path migration, or a GIF deleted independently
-    of the collage) must not be skipped -- `_process_preview_file()` always
+def test_preview_job_skip_processed_regenerates_when_animation_missing(engine, source):
+    """A file with a collage but no animation (e.g. deleted independently of
+    the collage) must not be skipped -- `_process_preview_file()` always
     regenerates both assets together, so a file missing either one gets both
-    rewritten rather than permanently leaving the GIF missing."""
+    rewritten rather than permanently leaving the animation missing."""
     video_path = source["root"] / "clips" / "movie.mp4"
     make_video(video_path, duration=2.0, size="320x240")
     scan_source(engine, source["id"], source["root"])
@@ -748,31 +710,49 @@ def test_preview_job_skip_processed_regenerates_when_gif_missing(engine, source)
     assert status == "completed"
     assert "1 of 1" in message
     assert collage.stat().st_mtime != stray_mtime
-    assert (source["root"] / preview_gif_relative_path("clips/movie.mp4")).exists()
+    assert (source["root"] / preview_mp4_relative_path("clips/movie.mp4")).exists()
+
+
+def test_preview_job_replaces_an_old_gif_with_the_mp4(engine, source):
+    make_video(source["root"] / "clips" / "movie.mp4", duration=2.0, size="320x240")
+    scan_source(engine, source["id"], source["root"])
+    old_gifs = [source["root"] / preview_gif_relative_path("clips/movie.mp4"), source["root"] / folder_gif_relative_path("clips")]
+    for gif in old_gifs:
+        gif.parent.mkdir(parents=True, exist_ok=True)
+        gif.write_bytes(b"gif")
+
+    job = service.create_job(engine, "preview", "source", None, {"path": "", "skip_processed": False})
+    service.start_job(engine, job["id"])
+    status, _message = preview_job.run_preview_job(engine, job)
+
+    assert status == "completed"
+    assert not any(gif.exists() for gif in old_gifs)
+    assert (source["root"] / preview_mp4_relative_path("clips/movie.mp4")).exists()
+    assert (source["root"] / folder_mp4_relative_path("clips")).exists()
 
 
 def test_preview_job_skip_processed_leaves_existing_folder_previews_alone(engine, source):
-    """User report: re-running a preview job regenerated every folder GIF
+    """User report: re-running a preview job regenerated every folder preview
     even though they already existed (and the DB flag had been reset by a
-    rescan). With skip-processed on, an existing GIF is kept and the flag
-    adopted; with it off, the GIF is rewritten."""
+    rescan). With skip-processed on, an existing one is kept and the flag
+    adopted; with it off, it is rewritten."""
     make_video(source["root"] / "clips" / "movie.mp4", duration=2.0, size="320x240")
     scan_source(engine, source["id"], source["root"])
 
     job1 = service.create_job(engine, "preview", "source", None, {"path": "", "skip_processed": True})
     service.start_job(engine, job1["id"])
     preview_job.run_preview_job(engine, job1)
-    folder_gif = source["root"] / folder_gif_relative_path("clips")
-    assert folder_gif.exists()
-    first_mtime = folder_gif.stat().st_mtime_ns
+    folder_preview = source["root"] / folder_mp4_relative_path("clips")
+    assert folder_preview.exists()
+    first_mtime = folder_preview.stat().st_mtime_ns
 
-    # A fresh scan now sees the GIF in the technical folder and keeps the flag.
+    # A fresh scan now sees the preview in the technical folder and keeps the flag.
     scan_source(engine, source["id"], source["root"])
     with engine.connect() as conn:
         flag = conn.execute(text("SELECT has_folder_preview FROM directories WHERE relative_path = 'clips'")).scalar()
     assert flag == 1
 
-    # Even if the flag was lost, the existing GIF is adopted, not re-rendered.
+    # Even if the flag was lost, the existing preview is adopted, not re-rendered.
     with engine.begin() as conn:
         conn.execute(text("UPDATE directories SET has_folder_preview = 0"))
     job2 = service.create_job(engine, "preview", "source", None, {"path": "", "skip_processed": True})
@@ -782,7 +762,7 @@ def test_preview_job_skip_processed_leaves_existing_folder_previews_alone(engine
     assert status == "completed"
     assert "0 folder preview(s) updated" in message
     assert "already present" in message
-    assert folder_gif.stat().st_mtime_ns == first_mtime
+    assert folder_preview.stat().st_mtime_ns == first_mtime
     with engine.connect() as conn:
         flag = conn.execute(text("SELECT has_folder_preview FROM directories WHERE relative_path = 'clips'")).scalar()
     assert flag == 1
@@ -792,7 +772,7 @@ def test_preview_job_skip_processed_leaves_existing_folder_previews_alone(engine
     status, message = preview_job.run_preview_job(engine, job3)
 
     assert status == "completed"
-    assert folder_gif.stat().st_mtime_ns != first_mtime
+    assert folder_preview.stat().st_mtime_ns != first_mtime
 
 
 def test_preview_job_excludes_test_artifacts(engine, source):
@@ -849,7 +829,7 @@ def test_preview_job_items_and_events_identify_file_by_path(engine, source):
 def test_preview_job_logs_per_stage_progress_events(engine, source):
     """User request: a slow preview sat silent between "started" and
     "completed" with no way to tell which stage (probing, frame extraction,
-    GIF rendering, collage rendering) was actually taking the time. Each
+    animation rendering, collage rendering) was actually taking the time. Each
     stage now logs its own `job_item_progress` event, in order, between the
     two."""
     video_path = source["root"] / "clips" / "movie.mp4"
@@ -886,7 +866,7 @@ def test_preview_job_logs_per_stage_progress_events(engine, source):
 def test_preview_job_directory_scope_generates_all_across_multiple_batches(engine, source):
     """`parallel_workers=2` against 5 candidate files forces the
     directory-scope loop through three flushed batches (2 + 2 + 1) instead
-    of one -- every file must still get its collage/GIF and be counted
+    of one -- every file must still get its collage/animation and be counted
     exactly once regardless of the batch boundaries."""
     performance_settings.update_settings(engine, {"parallel_workers": 2})
     for i in range(5):
@@ -912,7 +892,6 @@ def test_preview_job_directory_scope_generates_all_across_multiple_batches(engin
 def test_preview_settings_singleton_roundtrip(engine):
     defaults = preview_settings.get_settings(engine)
     assert defaults["gif_max_width"] == preview_settings.DEFAULT_GIF_MAX_WIDTH
-    assert defaults["gif_colors"] == preview_settings.DEFAULT_GIF_COLORS
     assert defaults["animated_source_mode"] == preview_settings.DEFAULT_ANIMATED_SOURCE_MODE
     assert defaults["animated_segment_seconds"] == preview_settings.DEFAULT_ANIMATED_SEGMENT_SECONDS
     assert defaults["animated_transition"] == preview_settings.DEFAULT_ANIMATED_TRANSITION
@@ -925,7 +904,6 @@ def test_preview_settings_singleton_roundtrip(engine):
             "collage_timestamp_size": 0,
             "folder_preview_frame_count": 6,
             "gif_max_width": 320,
-            "gif_colors": 32,
             "animated_source_mode": "clip",
             "animated_segment_seconds": 0.8,
             "animated_transition": "crossfade",
@@ -934,7 +912,6 @@ def test_preview_settings_singleton_roundtrip(engine):
     )
     assert updated["folder_preview_frame_count"] == 6
     assert updated["gif_max_width"] == 320
-    assert updated["gif_colors"] == 32
     assert updated["animated_source_mode"] == "clip"
     assert updated["animated_segment_seconds"] == 0.8
     assert updated["animated_transition"] == "crossfade"

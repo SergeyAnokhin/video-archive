@@ -1,5 +1,5 @@
-"""Optional local on-disk cache of preview assets (the per-file GIF / JPEG
-collage and the per-folder GIF) read from a remote source.
+"""Optional local on-disk cache of preview assets (the per-file animation /
+JPEG collage and the per-folder animation) read from a remote source.
 
 Why: on an SMB source every preview a browser asks for is a network round
 trip queued behind the single SMB connection (`app/sources/smb_backend.py`).
@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 import shutil
 import threading
 import time
@@ -167,6 +168,23 @@ def clear() -> int:
     return count
 
 
+_RANGE_RE = re.compile(r"bytes=(\d+)-(\d*)$")
+
+
+def asset_response(data: bytes, media_type: str, headers: dict, range_header: str | None) -> Response:
+    """`data` as the browser asked for it. `<video>` requests ranges: Safari
+    plays nothing without them, and Chrome keeps a partial answer in its cache
+    only when it carries an `ETag`."""
+    headers = {**headers, "Accept-Ranges": "bytes", "ETag": f'"{hashlib.sha1(data).hexdigest()}"'}
+    match = _RANGE_RE.match(range_header or "")
+    if match is None or int(match[1]) >= len(data):
+        return Response(content=data, media_type=media_type, headers=headers)
+    start = int(match[1])
+    end = min(int(match[2]) if match[2] else len(data) - 1, len(data) - 1)
+    headers["Content-Range"] = f"bytes {start}-{end}/{len(data)}"
+    return Response(content=data[start : end + 1], status_code=206, media_type=media_type, headers=headers)
+
+
 def serve_preview_asset(
     engine,
     source_row,
@@ -176,8 +194,9 @@ def serve_preview_asset(
     version: str | None,
     refresh: str | None,
     not_found_message: str,
+    range_header: str | None = None,
 ) -> Response:
-    """Shared body of the three preview endpoints: local cache (if enabled and
+    """Shared body of the preview endpoints: local cache (if enabled and
     the URL is versioned) -> source read -> fill cache. A missing asset is a
     404; every other failure is a retryable 503 (see `http_error_for_source_failure`)."""
     headers = preview_cache_headers(version)
@@ -191,7 +210,7 @@ def serve_preview_asset(
     if use_cache:
         cached = get(key, max_age)
         if cached is not None:
-            return Response(content=cached, media_type=media_type, headers=headers)
+            return asset_response(cached, media_type, headers, range_header)
 
     # Built only now, after the cache had its chance: a cache hit never touches
     # the source (for SMB, even constructing the backend queues on its lock).
@@ -203,4 +222,4 @@ def serve_preview_asset(
 
     if use_cache:
         put(key, data, max_bytes, max_age)
-    return Response(content=data, media_type=media_type, headers=headers)
+    return asset_response(data, media_type, headers, range_header)

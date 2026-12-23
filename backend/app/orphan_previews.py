@@ -2,9 +2,8 @@
 longer referenced by any video row known in that directory (user request:
 folders occasionally accumulate stray collages after a video was renamed,
 moved, or deleted outside the app). Scoped to a single, non-recursive
-directory -- the animated-GIF preview cache under `.video-archive/previews/`
-is a separate, whole-cache-scoped concern (`app/preview_assets.py`) and is
-out of scope here.
+directory -- the animated previews under `.video-archive/previews/`
+are a separate, whole-cache-scoped concern (`app/preview_assets.py`), out of scope here.
 """
 
 from __future__ import annotations
@@ -15,7 +14,7 @@ from pathlib import PurePosixPath
 from sqlalchemy import text
 
 from app import file_ops
-from app.media import preview_gif_relative_path, sibling_relative_path, variant_base_stem
+from app.media import animated_preview_relative_paths, sibling_relative_path, variant_base_stem
 
 logger = logging.getLogger(__name__)
 
@@ -85,7 +84,7 @@ def delete_orphaned_previews(
     the on-disk file and leaving that row behind would keep it showing up in
     the directory listing (and its now-gone thumbnail/stream would 404), so
     any matching row (plus its `file_tags`/`file_similarity_signatures` and
-    GIF preview asset, mirroring `file_ops.delete_file()`) is cleaned up too."""
+    animated preview, mirroring `file_ops.delete_file()`) is cleaned up too."""
     orphans = find_orphaned_previews(engine, access, directory_id, directory_relative_path)
 
     deleted_count = 0
@@ -103,9 +102,9 @@ def delete_orphaned_previews(
                 {"dir_id": directory_id, "rel": rel_path},
             ).fetchone()
             if row is not None:
-                gif_rel = preview_gif_relative_path(rel_path)
-                if access.exists(gif_rel):
-                    access.remote_remove(gif_rel)
+                for animated_rel in animated_preview_relative_paths(rel_path):
+                    if access.exists(animated_rel):
+                        access.remote_remove(animated_rel)
                 file_ops.delete_file_rows(conn, row.id)
 
     return deleted_count

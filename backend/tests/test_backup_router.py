@@ -195,10 +195,15 @@ def test_backup_settings_get_put(tmp_path, monkeypatch):
         r = client.get("/api/backup-settings")
         assert r.status_code == 200
         assert r.json()["retention_count"] == 5
+        assert r.json()["auto_backup_interval_days"] == 7
 
-        r = client.put("/api/backup-settings", json={"retention_count": 3})
+        r = client.put("/api/backup-settings", json={"retention_count": 3, "auto_backup_interval_days": 1})
         assert r.status_code == 200
         assert r.json()["retention_count"] == 3
+        assert r.json()["auto_backup_interval_days"] == 1
+
+        r = client.put("/api/backup-settings", json={"retention_count": 3, "auto_backup_interval_days": -1})
+        assert r.status_code == 422
 
 
 def test_maintenance_job_triggers_over_http(tmp_path, monkeypatch):

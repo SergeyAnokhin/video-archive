@@ -8,7 +8,9 @@ up in a collage cell or sent separately — aspect ratio is always preserved.
 
 The collage here is a plain, uniform grid (no enlarged tiles, no caption):
 tagging only needs the model to see the frames, unlike preview collages
-which are a user-facing visual artifact (Specification §9.2).
+which are a user-facing visual artifact (Specification §9.2). The exception is
+a video that would have to be downloaded in full just to sample it: its ready
+preview collage is sent instead (`load_ready_collage()`).
 """
 
 from __future__ import annotations
@@ -22,11 +24,15 @@ import numpy as np
 from PIL import Image
 
 from app import conversion
+from app.media import sibling_relative_path
 from app.preview_frames import extract_frame_image, fill_missing_frames
 from app.sampling import sample_interior_timestamps
 from app.tagging_settings import DEFAULT_IMAGE_RESOLUTION
 
 JPEG_QUALITY = 85
+# Longest side of a preview collage sent to a model. `image_resolution` is the
+# size of one frame, so it does not apply to a canvas that holds many of them.
+READY_COLLAGE_MAX_DIMENSION = 1536
 
 
 class TaggingInputError(Exception):
@@ -106,6 +112,26 @@ def build_tagging_images(
     while len(padded) < cell_count:
         padded.append(images[len(padded) % len(images)])
     return [_compose_grid(padded[:cell_count], rows, cols, image_resolution)]
+
+
+def load_ready_collage(access, file_row) -> list[bytes] | None:
+    """The preview collage of a video that `access` cannot read in place, as
+    the one image to send: about a megabyte to read instead of the whole
+    video. It has its own frames and grid, so the frame count and "combine"
+    settings do not apply to it. `None` -> sample the video itself."""
+    if not file_row.is_video_supported or not file_row.has_preview_asset:
+        return None
+    if access.reads_in_place(file_row.relative_path):
+        return None
+    collage_rel = sibling_relative_path(file_row.relative_path, f"{Path(file_row.relative_path).stem}.jpg")
+    if not access.exists(collage_rel):
+        return None
+    image = cv2.imdecode(np.frombuffer(access.read_bytes(collage_rel), dtype=np.uint8), cv2.IMREAD_COLOR)
+    if image is None:
+        return None
+    if max(image.shape[:2]) > READY_COLLAGE_MAX_DIMENSION:
+        image = _resize_max_dim(image, READY_COLLAGE_MAX_DIMENSION)
+    return [_encode_jpeg(image)]
 
 
 def load_image(image_path: Path) -> list:

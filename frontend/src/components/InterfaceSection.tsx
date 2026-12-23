@@ -6,7 +6,9 @@ import { useInterfaceSettings } from '../context/InterfaceSettingsContext'
 import { THEME_PRESETS } from '../types/api'
 import { THEME_ICON } from '../themeIcons'
 import type { SearchLimits } from '../types/api'
+import { fileAnimatedUrls } from '../utils/previewUrl'
 import { loadPreviewSampleFileIds } from '../utils/recentlyViewed'
+import { AnimatedPreview } from './AnimatedPreview'
 import {
   FOLDER_LABEL_SIZE_DEFAULT,
   FOLDER_LABEL_SIZE_MAX,
@@ -54,15 +56,11 @@ function PreviewProfileEditor({
       {sampleFileIds.length > 0 && (
         <div className="settings-modal__preview-sample-row">
           {sampleFileIds.map((id) => (
-            <img
+            <AnimatedPreview
               key={id}
-              src={`/api/files/${id}/preview.gif`}
-              alt=""
+              urls={fileAnimatedUrls({ id })}
               className="settings-modal__preview-sample"
               style={{ filter: filterCss }}
-              onError={(event) => {
-                event.currentTarget.style.visibility = 'hidden'
-              }}
             />
           ))}
         </div>

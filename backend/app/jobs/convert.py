@@ -294,7 +294,7 @@ def _encode_and_validate(
         preset=params["preset"],
         clip_start=clip_start,
         clip_duration=clip_duration,
-        metadata_args=_marker_args(marker_context, params, effective_hw),
+        metadata_args=_marker_args(marker_context, params, effective_hw, source_info),
     )
     progress(f"Probed source in {time.monotonic() - t0:.2f}s")
     # Source resolution/size up front (user request): so the log identifies
@@ -391,7 +391,7 @@ def _encode_and_validate(
             preset=params["preset"],
             clip_start=clip_start,
             clip_duration=clip_duration,
-            metadata_args=_marker_args(marker_context, params, "off"),
+            metadata_args=_marker_args(marker_context, params, "off", source_info),
         )
         progress(f"ffmpeg command (software fallback): {_format_command_for_log(args)}")
         ok, error = conversion.run_ffmpeg(
@@ -407,8 +407,11 @@ def _encode_and_validate(
     progress(f"Encoded in {time.monotonic() - t0:.2f}s")
 
     t0 = time.monotonic()
+    if not clip and conversion.video_duration(source_info) is None:
+        warn("The source does not report its length, so the output could not be checked for completeness.")
     valid, reason = conversion.validate_converted_output(
-        temp_path, video_codec=params["video_codec"], container=params["container"]
+        temp_path, video_codec=params["video_codec"], container=params["container"],
+        source_info=None if clip else source_info,
     )
     if not valid:
         # Validation failed: discard the temp output only. The source has
@@ -456,15 +459,21 @@ def _encode_and_validate(
     }
 
 
-def _marker_args(marker_context: dict | None, params: dict, effective_hw: str) -> list[str] | None:
+def _marker_args(
+    marker_context: dict | None, params: dict, effective_hw: str, source_info: dict | None
+) -> list[str] | None:
     """`-metadata` arguments for the conversion marker, built for the encoder
     that actually runs (`effective_hw` may differ from the profile's request
-    after an availability check or the software retry)."""
+    after an availability check or the software retry), plus the source's own
+    recording date."""
     if not marker_context:
         return None
     encoder = conversion.resolve_encoder(params["video_codec"], effective_hw)
     marker = conversion_marker.build_marker(marker_context["profile_name"], params, encoder=encoder)
-    return conversion_marker.metadata_args(marker, marker_context.get("tags_value")) or None
+    return [
+        *conversion_marker.metadata_args(marker, marker_context.get("tags_value")),
+        *conversion.source_date_args(source_info),
+    ]
 
 
 def _marker_context(engine, file_row, profile: dict) -> dict:
@@ -495,6 +504,7 @@ def _replace_production(
 
         final_name = f"{stem}.{params['container']}"
         final_rel = sibling_relative_path(file_row.relative_path, final_name)
+        source_modified_at = access.stat_rel(file_row.relative_path).modified_at
         # The original is not erased: it moves into the source's trash (30 days,
         # restorable with a side-by-side comparison) right before the converted
         # file takes its place, and goes back if that fails.
@@ -503,7 +513,9 @@ def _replace_production(
             replaced_by_relative_path=final_rel,
         )
         try:
-            access.commit_new_file(temp_path, final_rel, allow_direct=allow_direct)
+            access.commit_new_file(
+                temp_path, final_rel, allow_direct=allow_direct, modified_at=source_modified_at
+            )
         except BaseException:
             trash.undo_stash(access, trash_id, file_row.relative_path)
             raise
@@ -588,10 +600,13 @@ def _replace_test_mode(
         # bytes never changed, so there is nothing to re-upload for an SMB
         # source.
         original_marked_rel = sibling_relative_path(file_row.relative_path, f"{stem}.original.{original_ext}")
+        source_modified_at = access.stat_rel(file_row.relative_path).modified_at
         access.remote_rename(file_row.relative_path, original_marked_rel, allow_direct=allow_direct)
         new_output_name = f"{stem}.{params['container']}"
         new_output_rel = sibling_relative_path(file_row.relative_path, new_output_name)
-        access.commit_new_file(temp_path, new_output_rel, allow_direct=allow_direct)
+        access.commit_new_file(
+            temp_path, new_output_rel, allow_direct=allow_direct, modified_at=source_modified_at
+        )
         service.log_event(
             engine, job_id, file_row.id, "info", "job_item_progress",
             f"Kept original as {stem}.original.{original_ext}, wrote {new_output_name}",

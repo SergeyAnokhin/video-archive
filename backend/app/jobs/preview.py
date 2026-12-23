@@ -3,23 +3,23 @@
 Handles both scopes:
 
 - **directory** (recursive): generates a `<name>.jpg` collage next to the
-  video (plus a companion animated GIF stored in the source's own technical
-  folder, `app/media.py`'s `PREVIEW_GIF_DIR`, user request) for every
+  video (plus a companion animated MP4 stored in the source's own technical
+  folder, `app/media.py`'s `ANIMATED_PREVIEW_DIR`, user request) for every
   supported video under the subtree (skip-processed rule, always excluding
   test-mode artifacts), then
-  refreshes `folder-preview.gif` for the target directory and every
+  refreshes `folder-preview.mp4` for the target directory and every
   descendant directory that contains at least one supported video or
-  standalone image (Specification §9.5) — an animated GIF cycling
+  standalone image (Specification §9.5) — a loop cycling
   through frames drawn from different videos/images/subfolders for diversity
   (`preview.diverse_video_frame_plan()`, user request), not a static
   collage.
-- **file**: generates a `<name>.jpg` collage plus GIF for one video; always
+- **file**: generates a `<name>.jpg` collage plus MP4 for one video; always
   regenerates (no skip-processed toggle — this is an explicit single-file
   action, not a bulk job).
 
-The layout preset (grid, canvas size in pixels -- whose shape the GIFs
-share) and global settings (folder-preview frame count, GIF max width/color
-count, animated-preview source mode/segment duration/transition — user
+The layout preset (grid, canvas size in pixels -- whose shape the animated
+previews share) and global settings (folder-preview frame count, animated-preview
+max width, source mode/segment duration/transition — user
 request) are resolved once at launch and reused
 for the whole job (Job Model "Preview Jobs" — "use preview settings
 snapshot at launch time").
@@ -48,7 +48,15 @@ from app import (
 )
 from app.jobs import service
 from app.jobs.copy_progress import make_copy_progress_reporter
-from app.media import folder_gif_relative_path, is_test_artifact, preview_gif_relative_path, sibling_relative_path
+from app.media import (
+    animated_preview_relative_paths,
+    folder_gif_relative_path,
+    folder_mp4_relative_path,
+    is_test_artifact,
+    preview_gif_relative_path,
+    preview_mp4_relative_path,
+    sibling_relative_path,
+)
 from app.sources import SourceAccess, get_source_access
 
 
@@ -133,6 +141,13 @@ def _try_store_similarity_signature(engine, job_id: str, file_id: str, images: l
         )
 
 
+def _commit_animated(access: SourceAccess, local_mp4: Path, mp4_rel: str, gif_rel: str) -> None:
+    """Stores a freshly made animated preview and drops the GIF it replaces."""
+    access.commit_new_file(local_mp4, mp4_rel)
+    if access.exists(gif_rel):
+        access.remote_remove(gif_rel)
+
+
 def _generate_one_file(
     engine,
     job_id: str,
@@ -164,16 +179,16 @@ def _generate_one_file(
         # `commit_new_file`, a no-op move for `local` sources since
         # `local_copy()` already yields the real on-disk path there, an
         # upload for `smb`) -- it's a static asset meant to persist on the
-        # source. The GIF goes through the same `commit_new_file` into the
+        # source. The animation goes through the same `commit_new_file` into the
         # source's technical folder instead (`app/media.py`'s
-        # `preview_gif_relative_path()`), off to the side since it's a UI
+        # `preview_mp4_relative_path()`), off to the side since it's a UI
         # asset rather than archived library content.
         local_dest = video_path.with_suffix(".jpg")
-        with tempfile.TemporaryDirectory(prefix="va_preview_out_") as gif_stage_dir:
-            local_gif = Path(gif_stage_dir) / f"{video_path.stem}.preview.gif"
+        with tempfile.TemporaryDirectory(prefix="va_preview_out_") as stage_dir:
+            local_mp4 = Path(stage_dir) / "preview.mp4"
             info, images = preview.generate_file_preview(
-                video_path, local_dest, layout=layout, gif_dest_path=local_gif,
-                gif_max_width=settings["gif_max_width"], gif_colors=settings["gif_colors"],
+                video_path, local_dest, layout=layout, animated_dest_path=local_mp4,
+                animated_max_width=settings["gif_max_width"],
                 animated_source_mode=settings["animated_source_mode"],
                 animated_segment_seconds=settings["animated_segment_seconds"],
                 animated_transition=settings["animated_transition"],
@@ -184,8 +199,8 @@ def _generate_one_file(
             )
             dest_rel = sibling_relative_path(file_row.relative_path, local_dest.name)
             access.commit_new_file(local_dest, dest_rel)
-            if local_gif.exists():
-                access.commit_new_file(local_gif, preview_gif_relative_path(file_row.relative_path))
+            if local_mp4.exists():
+                _commit_animated(access, local_mp4, *animated_preview_relative_paths(file_row.relative_path))
         _try_store_similarity_signature(engine, job_id, file_row.id, images)
     return dest_rel, info
 
@@ -351,12 +366,12 @@ def _run_directory_scope(
     def next_item():
         nonlocal skipped
         for row in candidates_iter:
-            # Checks the collage and GIF files themselves, not just the DB
+            # Checks the collage and animation files themselves, not just the DB
             # flag, in both directions: a missing on-source file makes
             # regeneration self-healing instead of permanently skipping a
             # file whose preview is actually gone (it can be deleted
             # directly on the source, a later-restored metadata snapshot may
-            # predate it, or -- as with the flat-to-hierarchical GIF path
+            # predate it, or -- as with the flat-to-hierarchical preview path
             # migration -- the naming scheme changed under it), while a
             # present on-source file that the DB doesn't know about yet
             # (e.g. an interrupted prior run, or files copied in alongside
@@ -364,11 +379,13 @@ def _run_directory_scope(
             # the DB flag instead of paying to regenerate an asset that
             # already exists (user report). Both assets are required to
             # skip, since `_process_preview_file()` always (re)generates the
-            # collage and GIF together -- a file missing either one gets
-            # both regenerated.
+            # collage and animation together -- a file missing either one gets
+            # both regenerated. An animation still in the GIF format counts.
             collage_rel = sibling_relative_path(row.relative_path, f"{Path(row.file_name).stem}.jpg")
-            gif_rel = preview_gif_relative_path(row.relative_path)
-            if skip_processed and access.exists(collage_rel) and access.exists(gif_rel):
+            if skip_processed and access.exists(collage_rel) and (
+                access.exists(preview_mp4_relative_path(row.relative_path))
+                or access.exists(preview_gif_relative_path(row.relative_path))
+            ):
                 if not row.has_preview_asset:
                     _mark_file_previewed(engine, row.id, None)
                 item_id = service.create_job_item(engine, job["id"], file_id=row.id, step_name="preview_file")
@@ -430,11 +447,11 @@ def _generate_folder_previews(
     settings: dict,
     skip_processed: bool = False,
 ) -> tuple[int, int, str | None]:
-    """Refresh folder-preview.gif for the target directory and every
+    """Refresh the folder preview for the target directory and every
     descendant directory that contains at least one supported video or
     standalone image (Specification §9.5; image-only folders, user request
     -- previously skipped entirely since candidate selection was video-only).
-    With `skip_processed`, a directory whose GIF already exists on the source
+    With `skip_processed`, a directory whose preview already exists on the source
     is left alone (and its DB flag adopted if missing), the same rule as for
     per-file previews -- otherwise every run re-rendered every folder.
     Returns `(updated_count, skipped_count, stop_status)`, where
@@ -455,28 +472,28 @@ def _generate_folder_previews(
     animated_source_mode = settings["animated_source_mode"]
     animated_segment_seconds = settings["animated_segment_seconds"]
     animated_transition = settings["animated_transition"]
-    gif_max_width = settings["gif_max_width"]
+    max_width = settings["gif_max_width"]
     frame_seek_mode = settings["frame_seek_mode"]
     updated = 0
     skipped = 0
 
     # Once per sweep, not once per directory (post-V1, user request "make it
     # visible when hardware acceleration is actually used").
-    hw_backend = hardware_decode.decode_backend()
+    hw_backend = hardware_decode.decode_backend() if animated_source_mode == "clip" else None
     if hw_backend:
         service.log_event(
             engine, job["id"], None, "info", "job_item_progress",
-            f"🚀 Hardware decode active ({hw_backend.upper()}) for folder-preview frame extraction",
+            f"🚀 Hardware decode active ({hw_backend.upper()}) for folder-preview clip segments",
         )
 
     # A video nested several levels deep is a candidate for every ancestor
-    # directory's own folder-preview.gif, so materialized local copies and
+    # directory's own folder preview, so materialized local copies and
     # extracted segments are cached across the whole sweep (post-V1, user
     # request) instead of being re-downloaded (SMB: a full network transfer
     # per ancestor level) and re-decoded from scratch at every level. Cached
-    # frames are shrunk to the GIF's own target width before caching
+    # frames are shrunk to the preview's own target width before caching
     # (`preview_frames.shrink_frame()`) so the in-memory cache stays roughly
-    # GIF-sized per frame instead of holding full source-resolution frames
+    # preview-sized per frame instead of holding full source-resolution frames
     # for the whole sweep's duration. `job_stack` -- not a per-directory one
     # -- keeps materialized local copies alive (SMB: on local disk) for the
     # whole sweep too, the deliberate memory/disk-for-time trade-off here.
@@ -525,7 +542,7 @@ def _generate_folder_previews(
                         segment_seconds=animated_segment_seconds, seek_mode=frame_seek_mode,
                     )
                 segments_cache[key] = [
-                    [preview_frames.shrink_frame(frame, gif_max_width) for frame in segment]
+                    [preview_frames.shrink_frame(frame, max_width) for frame in segment]
                     for segment in raw_segments
                 ]
             return segments_cache[key]
@@ -560,7 +577,9 @@ def _generate_folder_previews(
             if not candidate_rels:
                 continue
 
-            if skip_processed and access.exists(folder_gif_relative_path(directory.relative_path)):
+            mp4_rel = folder_mp4_relative_path(directory.relative_path)
+            gif_rel = folder_gif_relative_path(directory.relative_path)
+            if skip_processed and (access.exists(mp4_rel) or access.exists(gif_rel)):
                 if not directory.has_folder_preview:
                     _mark_folder_previewed(engine, directory.id)
                 service.log_event(
@@ -583,7 +602,6 @@ def _generate_folder_previews(
                 continue
 
             path_counts = Counter(plan)
-            dest_name = "folder-preview.gif"
             dir_label = directory.relative_path or "(root)"
 
             service.log_event(
@@ -611,20 +629,19 @@ def _generate_folder_previews(
                 )
 
                 t0 = time.monotonic()
-                with tempfile.TemporaryDirectory(prefix="va_preview_out_") as gif_stage_dir:
-                    local_dest = Path(gif_stage_dir) / dest_name
-                    preview_render.render_gif(
-                        images, local_dest, aspect_ratio,
-                        max_width=gif_max_width, colors=settings["gif_colors"],
+                with tempfile.TemporaryDirectory(prefix="va_preview_out_") as stage_dir:
+                    local_dest = Path(stage_dir) / "preview.mp4"
+                    preview_render.render_animation(
+                        images, local_dest, aspect_ratio, max_width=max_width,
                         segment_seconds=animated_segment_seconds, transition=animated_transition,
                         segment_sizes=segment_sizes,
                     )
                     if not local_dest.exists():
                         raise preview.PreviewError("Could not extract any frames for the folder preview.")
-                    access.commit_new_file(local_dest, folder_gif_relative_path(directory.relative_path))
+                    _commit_animated(access, local_dest, mp4_rel, gif_rel)
                     service.log_event(
                         engine, job["id"], None, "info", "job_item_progress",
-                        f"Rendered folder preview GIF for {dir_label} in {time.monotonic() - t0:.2f}s",
+                        f"Rendered folder preview for {dir_label} in {time.monotonic() - t0:.2f}s",
                     )
                 _mark_folder_previewed(engine, directory.id)
                 service.log_event(

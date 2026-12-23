@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import logging
 import time
+from collections.abc import Callable
 from math import gcd
 from pathlib import PurePosixPath
 
 from typing import Literal
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import text
 
@@ -22,6 +23,7 @@ from app.media import (
     compute_variant_tags,
     file_row_to_dict,
     preview_gif_relative_path,
+    preview_mp4_relative_path,
     resolve_variant_preview_flags,
     variant_base_stem,
 )
@@ -114,8 +116,8 @@ def list_files(
             clauses.append("is_video_supported = 1")
 
         if search:
-            clauses.append("file_name LIKE :search")
-            params["search"] = f"%{search}%"
+            clauses.append("instr(casefold(file_name), :search) > 0")
+            params["search"] = search.casefold()
 
         if tag_search and tag_search.strip():
             clauses.append(
@@ -475,27 +477,45 @@ def get_image_thumbnail(file_id: str, v: str | None = Query(default=None), r: st
     return image_thumbs.serve_image_thumbnail(get_engine(), row, version=v, refresh=r)
 
 
-@router.get("/files/{file_id}/preview.gif")
-def get_file_preview_gif(file_id: str, v: str | None = Query(default=None), r: str | None = Query(default=None)):
-    """Animated GIF companion to the JPEG collage (user request), used for
-    grid/list-view hover previews. Lives in the source's own technical
-    folder, same as the collage (`app/media.py`'s `preview_gif_relative_path`)."""
+def _serve_animated_preview(
+    file_id: str, path_for: Callable[[str], str], media_type: str, v: str | None, r: str | None,
+    range_header: str | None = None,
+):
     with get_engine().connect() as conn:
         row = _preview_lookup(conn, file_id)
         if row is None:
             raise _file_not_found_error(file_id)
         source_row = _preview_source_row(conn, row)
 
-    gif_rel = preview_gif_relative_path(source_row.relative_path)
     return preview_cache.serve_preview_asset(
         get_engine(),
         row,
-        rel_path=gif_rel,
-        media_type="image/gif",
+        rel_path=path_for(source_row.relative_path),
+        media_type=media_type,
         version=v,
         refresh=r,
-        not_found_message="No GIF preview for this file.",
+        not_found_message="No animated preview in this format for this file.",
+        range_header=range_header,
     )
+
+
+@router.get("/files/{file_id}/preview.mp4")
+def get_file_preview_mp4(
+    file_id: str, request: Request, v: str | None = Query(default=None), r: str | None = Query(default=None)
+):
+    """Animated companion to the JPEG collage (user request), shown on library
+    tiles. Lives in the source's own technical folder (`app/media.py`'s
+    `preview_mp4_relative_path`)."""
+    return _serve_animated_preview(
+        file_id, preview_mp4_relative_path, "video/mp4", v, r, request.headers.get("range")
+    )
+
+
+@router.get("/files/{file_id}/preview.gif")
+def get_file_preview_gif(file_id: str, v: str | None = Query(default=None), r: str | None = Query(default=None)):
+    """The same for a preview made while animated previews were GIFs; the
+    frontend asks for it when there is no MP4."""
+    return _serve_animated_preview(file_id, preview_gif_relative_path, "image/gif", v, r)
 
 
 @router.get("/files/{file_id}/similar")

@@ -1154,4 +1154,10 @@ MIGRATIONS: dict[int, list[str]] = {
     65: [
         "ALTER TABLE preview_settings ADD COLUMN collage_timestamp_size INTEGER NOT NULL DEFAULT 28",
     ],
+    # Automatic backup: days between two backups (0 = off), and when each
+    # source was last backed up. See `app/jobs/backup.py`.
+    66: [
+        "ALTER TABLE backup_settings ADD COLUMN auto_backup_interval_days INTEGER NOT NULL DEFAULT 7",
+        "ALTER TABLE sources ADD COLUMN last_backup_at TEXT",
+    ],
 }

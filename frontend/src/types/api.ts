@@ -420,7 +420,6 @@ export type FrameSeekMode = 'keyframe' | 'accurate'
 export interface PreviewSettings {
   folder_preview_frame_count: number
   gif_max_width: number
-  gif_colors: number
   animated_source_mode: AnimatedSourceMode
   animated_segment_seconds: number
   animated_transition: AnimatedTransition
@@ -753,6 +752,8 @@ export interface BackupSummary {
 
 export interface BackupSettings {
   retention_count: number
+  /** Days between automatic backups; 0 = off. */
+  auto_backup_interval_days: number
   updated_at: string
 }
 

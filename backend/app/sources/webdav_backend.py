@@ -279,7 +279,9 @@ class WebDAVBackend:
                 continue
             resp.raise_for_status()
 
-    def commit_new_file(self, local_path: Path, dest_rel_path: str, *, allow_direct: bool = False) -> None:
+    def commit_new_file(
+        self, local_path: Path, dest_rel_path: str, *, allow_direct: bool = False, mtime: float | None = None
+    ) -> None:
         parent = str(PurePosixPath(dest_rel_path).parent)
         if parent not in ("", "."):
             self._ensure_collection(parent)
@@ -292,7 +294,10 @@ class WebDAVBackend:
                         break
                     yield chunk
 
-        resp = self._request("PUT", self._url(dest_rel_path), content=_chunks())
+        # WebDAV has no standard way to set a file's date; this header is the
+        # Nextcloud/ownCloud convention, ignored by servers that lack it.
+        headers = {"X-OC-Mtime": str(int(mtime))} if mtime is not None else None
+        resp = self._request("PUT", self._url(dest_rel_path), content=_chunks(), headers=headers)
         resp.raise_for_status()
         if local_path.exists():
             local_path.unlink()

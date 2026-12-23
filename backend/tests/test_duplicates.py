@@ -15,7 +15,7 @@ from fastapi.testclient import TestClient
 from PIL import Image, ImageDraw
 from sqlalchemy import text
 
-from app import duplicates, trash
+from app import duplicates, preview_render, trash
 from app.jobs import service
 from app.jobs.duplicates import run_duplicates_job
 from app.scan import scan_source
@@ -124,7 +124,21 @@ def test_signature_from_image_reports_upright_size_and_rejects_garbage():
 
 def test_signature_from_gif_samples_at_most_the_frame_cap():
     hashes = duplicates.signature_from_gif(gif_bytes(list(range(30))))
-    assert len(hashes) == duplicates.GIF_MAX_FRAMES
+    assert len(hashes) == duplicates.ANIMATED_MAX_FRAMES
+
+
+def test_signature_from_mp4_matches_the_same_animation_as_a_gif(tmp_path):
+    gif_path, mp4_path = tmp_path / "a.gif", tmp_path / "a.mp4"
+    gif_path.write_bytes(gif_bytes(list(range(12)), size=(320, 240)))
+    preview_render.convert_gif_to_mp4(gif_path, mp4_path)
+
+    from_gif = duplicates.signature_from_gif(gif_path.read_bytes())
+    from_mp4 = duplicates.signature_from_mp4(mp4_path.read_bytes())
+
+    assert len(from_mp4) == duplicates.ANIMATED_MAX_FRAMES
+    distances = [(int(a, 16) ^ int(b, 16)).bit_count() for a, b in zip(from_gif, from_mp4)]
+    assert duplicates.similarity_percent(sum(distances) / len(distances)) >= 90
+    assert duplicates.signature_from_mp4(b"not a video") is None
 
 
 # --- the job ---------------------------------------------------------------

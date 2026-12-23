@@ -4,7 +4,7 @@ or WebDAV share) be configured once and switched between without losing each
 one's own data. `PUT /source` (see `app/routers/source.py`) still owns configuring a
 new/existing source's connection details; this router covers listing what's
 saved, activating one of them, forgetting one, and clearing the active
-source's animated preview GIFs.
+source's animated previews.
 """
 
 from __future__ import annotations
@@ -109,7 +109,7 @@ def clear_source_preview_cache(source_id: str):
             detail={
                 "error": {
                     "code": "not_active_source",
-                    "message": "Only the active source's preview GIFs can be cleared.",
+                    "message": "Only the active source's previews can be cleared.",
                 }
             },
         )

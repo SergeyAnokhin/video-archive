@@ -1,17 +1,22 @@
-"""PIL rendering of the two preview artifacts: the JPEG collage
-(`render_collage()`) written next to its video, and the small looping animated
-GIF (`render_gif()`) used for grid/list-view hover thumbnails.
+"""Rendering of the two preview artifacts: the JPEG collage
+(`render_collage()`) written next to its video, and the small looping MP4
+(`render_animation()`) shown on library tiles.
 
 Takes already-extracted frames (`app/preview_frames.py`) and already-assigned
-tiles (`app/preview.py`); does no ffmpeg work and no frame selection of its own.
+tiles (`app/preview.py`); does no frame selection of its own, and uses ffmpeg
+only to encode the MP4.
 """
 
 from __future__ import annotations
 
+import subprocess
+from collections.abc import Iterable, Iterator
 from pathlib import Path
 
 import cv2
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
+
+from app import conversion
 
 JPEG_QUALITY = 85
 MARGIN_PX = 6
@@ -25,14 +30,16 @@ CAPTION_PADDING_PX = 12
 CAPTION_COLOR = (255, 255, 255)
 CAPTION_STROKE_COLOR = (0, 0, 0)
 
-GIF_MAX_WIDTH = 640
-GIF_DEFAULT_COLORS = 64
+ANIMATED_MAX_WIDTH = 640
+# Constant H.264 quality: about a seventh of the size of the 64-color GIF it
+# replaced, with no banding or dithering.
+ANIMATED_CRF = 26
+ANIMATED_FPS = 25
 # Default "how long each position is shown" (Preview Settings
 # `animated_segment_seconds`, user request): still-frame hold time in
 # "frame" mode, sampled-clip length in "clip" mode. Matches the fixed hold
 # time the animated preview used before this was configurable.
-GIF_DEFAULT_SEGMENT_SECONDS = 0.45
-GIF_MIN_FRAME_DURATION_MS = 20
+ANIMATED_DEFAULT_SEGMENT_SECONDS = 0.45
 # "clip" source mode: frames-per-second sampled from the short video segment
 # at each position, and a hard cap on how many frames one segment can
 # contribute (guards against a pathologically long `segment_seconds`).
@@ -42,7 +49,7 @@ CLIP_MAX_FRAMES = 24
 # request): a fixed number of alpha-blended frames inserted between
 # consecutive segments, each held briefly, instead of a hard cut.
 CROSSFADE_STEPS = 5
-CROSSFADE_FRAME_DURATION_MS = 40
+CROSSFADE_FRAME_SECONDS = 0.04
 
 def _cover_resize(image: Image.Image, target_w: int, target_h: int) -> Image.Image:
     """Resize+center-crop to fill the target box without distortion (like
@@ -149,60 +156,64 @@ def render_collage(
     dest_path.parent.mkdir(parents=True, exist_ok=True)
     canvas.convert("RGB").save(dest_path, format="JPEG", quality=quality)
 
-# --- animated GIF preview ---------------------------------------------------
+
+# --- animated preview -------------------------------------------------------
 
 
-_GIF_PALETTE_THUMB_SIZE = 32
+def _write_mp4(input_args: list[str], dest_path: Path, filters: list[str], frames: Iterable[bytes] = ()) -> None:
+    """Encodes `input_args` (a file, or raw `frames` piped to stdin) as a small
+    muted H.264 loop any browser can play inline."""
+    dest_path.parent.mkdir(parents=True, exist_ok=True)
+    args = [
+        conversion.ffmpeg_path() or "ffmpeg", "-y", "-loglevel", "error", *input_args,
+        # The matrix is stated both to the converter and in the file, so the
+        # colours do not depend on what a player assumes for a small picture.
+        "-vf", ",".join([*filters, "scale=out_color_matrix=bt709:out_range=tv", "format=yuv420p"]),
+        "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
+        "-an", "-c:v", "libx264", "-preset", "medium", "-crf", str(ANIMATED_CRF), "-movflags", "+faststart",
+        str(dest_path),
+    ]
+    process = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    try:
+        for frame in frames:
+            process.stdin.write(frame)
+    except OSError:
+        pass  # ffmpeg quit early: its own message below says why
+    _, stderr = process.communicate()
+    if process.returncode != 0:
+        dest_path.unlink(missing_ok=True)
+        message = stderr.decode("utf-8", errors="replace").strip()
+        raise RuntimeError(f"Could not encode the animated preview: {message[-500:] or process.returncode}")
 
 
-def _build_shared_gif_palette(frames: list, colors: int):
-    """One `colors`-color palette shared by every output frame (user
-    request, chat 2026-07-25 -- slow preview generation): built from a small
-    thumbnail of each frame pasted into one strip, so quantizing it costs
-    roughly one frame's worth of work regardless of how many frames the GIF
-    actually has, instead of a full-resolution ADAPTIVE search per frame."""
-    strip = Image.new(
-        "RGB", (_GIF_PALETTE_THUMB_SIZE * len(frames), _GIF_PALETTE_THUMB_SIZE)
-    )
-    for index, frame in enumerate(frames):
-        thumb = frame.resize((_GIF_PALETTE_THUMB_SIZE, _GIF_PALETTE_THUMB_SIZE), Image.BILINEAR)
-        strip.paste(thumb, (index * _GIF_PALETTE_THUMB_SIZE, 0))
-    return strip.quantize(colors=colors)
-
-
-def render_gif(
+def render_animation(
     images: list,
     dest_path: Path,
     aspect_ratio: float,
     *,
-    max_width: int = GIF_MAX_WIDTH,
-    colors: int = GIF_DEFAULT_COLORS,
-    segment_seconds: float = GIF_DEFAULT_SEGMENT_SECONDS,
+    max_width: int = ANIMATED_MAX_WIDTH,
+    segment_seconds: float = ANIMATED_DEFAULT_SEGMENT_SECONDS,
     transition: str = "cut",
     segment_sizes: list[int] | None = None,
 ) -> None:
-    """Compose frames into a small looping GIF for grid/list-view hover
-    previews — a lighter, lower-fidelity companion to the JPEG collage.
-    Each frame is cover-cropped to `aspect_ratio` (user request), same as
-    the collage's tiles, so a native-ratio source video never appears
-    letterboxed inside the fixed-ratio preview slot. `max_width`/`colors`
-    (user request — GIFs previously matched the collage's fidelity despite
-    only ever being shown in a small hover thumbnail) are configurable via
-    `preview_settings.py`'s `gif_max_width`/`gif_colors`; a smaller palette
-    shrinks file size at the cost of banding, which is an acceptable
-    trade-off at this size.
+    """Compose frames into a small looping MP4 for library tiles — a lighter,
+    lower-fidelity companion to the JPEG collage. Each frame is cover-cropped
+    to `aspect_ratio` (user request), same as the collage's tiles, so a
+    native-ratio source video never appears letterboxed inside the
+    fixed-ratio preview slot. `max_width` comes from `preview_settings.py`'s
+    `gif_max_width`.
 
     `images` is a flat, already-ordered list of frames; `segment_sizes`
     (user request, animated-preview source mode) optionally groups them into
     consecutive "positions" -- e.g. a burst of frames sampled from one short
     clip in "clip" mode -- so each position's frames together fill
     `segment_seconds` regardless of how many frames represent it. When
-    omitted, every image is its own one-frame segment ("frame" mode, and the
-    prior single-still-per-position behavior). `transition="crossfade"`
-    inserts a few alpha-blended frames between consecutive positions instead
-    of a hard cut."""
-    target_w = max_width
-    target_h = max(1, round(target_w / aspect_ratio))
+    omitted, every image is its own one-frame segment ("frame" mode).
+    `transition="crossfade"` inserts a few alpha-blended frames between
+    consecutive positions instead of a hard cut."""
+    # H.264 with 4:2:0 colour needs even sides.
+    target_w = max(2, max_width // 2 * 2)
+    target_h = max(2, round(target_w / aspect_ratio / 2) * 2)
     fitted_frames = []
     for image_bgr in images:
         if image_bgr is None:
@@ -225,34 +236,35 @@ def render_gif(
     if not segments:
         return
 
-    output_frames = []
-    durations = []
-    for index, segment in enumerate(segments):
-        per_frame_ms = max(GIF_MIN_FRAME_DURATION_MS, round(segment_seconds * 1000 / len(segment)))
-        for frame in segment:
-            output_frames.append(frame)
-            durations.append(per_frame_ms)
-        if transition == "crossfade" and index < len(segments) - 1:
-            last_frame = segment[-1]
-            next_frame = segments[index + 1][0]
-            for step in range(1, CROSSFADE_STEPS + 1):
-                alpha = step / (CROSSFADE_STEPS + 1)
-                output_frames.append(Image.blend(last_frame, next_frame, alpha))
-                durations.append(CROSSFADE_FRAME_DURATION_MS)
+    def timed_frames() -> Iterator[tuple[Image.Image, float]]:
+        for index, segment in enumerate(segments):
+            for frame in segment:
+                yield frame, segment_seconds / len(segment)
+            if transition == "crossfade" and index < len(segments) - 1:
+                for step in range(1, CROSSFADE_STEPS + 1):
+                    alpha = step / (CROSSFADE_STEPS + 1)
+                    yield Image.blend(segment[-1], segments[index + 1][0], alpha), CROSSFADE_FRAME_SECONDS
 
-    # One shared palette built from all frames (previously: a separate
-    # ADAPTIVE palette computed per frame -- expensive at 100+ frames and
-    # prone to visible color flicker between frames since each one picked
-    # its own best-fit colors independently).
-    shared_palette = _build_shared_gif_palette(output_frames, colors)
-    palette_frames = [frame.quantize(palette=shared_palette, dither=Image.FLOYDSTEINBERG) for frame in output_frames]
+    def constant_rate_frames() -> Iterator[bytes]:
+        # The end of each frame is rounded, not its length, so the error never
+        # adds up over a long loop. A repeated frame costs next to nothing.
+        elapsed = 0.0
+        written = 0
+        for frame, seconds in timed_frames():
+            elapsed += seconds
+            repeats = max(round(elapsed * ANIMATED_FPS), 1) - written
+            if repeats > 0:
+                written += repeats
+                data = frame.tobytes()
+                for _ in range(repeats):
+                    yield data
 
-    dest_path.parent.mkdir(parents=True, exist_ok=True)
-    palette_frames[0].save(
-        dest_path,
-        format="GIF",
-        save_all=True,
-        append_images=palette_frames[1:],
-        duration=durations,
-        loop=0,
+    _write_mp4(
+        ["-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{target_w}x{target_h}", "-r", str(ANIMATED_FPS), "-i", "-"],
+        dest_path, [], constant_rate_frames(),
     )
+
+
+def convert_gif_to_mp4(gif_path: Path, dest_path: Path) -> None:
+    """A GIF preview as the MP4 `render_animation()` would write."""
+    _write_mp4(["-i", str(gif_path)], dest_path, [f"fps={ANIMATED_FPS}", "crop=trunc(iw/2)*2:trunc(ih/2)*2"])

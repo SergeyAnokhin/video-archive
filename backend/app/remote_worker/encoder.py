@@ -84,12 +84,25 @@ def _resolution(info: dict | None) -> str:
     return f"{info['width']}x{info['height']}"
 
 
-def _marker_args(job: EncodeJob, effective_hw: str) -> list[str] | None:
+def keep_source_date(job: EncodeJob, log: Callable[[str, str], None]) -> None:
+    """Gives the output the source's own file date (it travels with the rename
+    into place), so an archive sorted by date stays in order."""
+    try:
+        source = job.source.stat()
+        os.utime(job.output, ns=(source.st_atime_ns, source.st_mtime_ns))
+    except OSError as exc:
+        log("warning", f"⚠️ Could not keep the source's file date: {exc}")
+
+
+def _marker_args(job: EncodeJob, effective_hw: str, source_info: dict) -> list[str] | None:
     if not job.marker:
         return None
     encoder = conversion.resolve_encoder(job.params["video_codec"], effective_hw)
     marker = conversion_marker.build_marker(job.marker["profile_name"], job.params, encoder=encoder)
-    return conversion_marker.metadata_args(marker, job.marker.get("tags_value")) or None
+    return [
+        *conversion_marker.metadata_args(marker, job.marker.get("tags_value")),
+        *conversion.source_date_args(source_info),
+    ]
 
 
 def run_encode(
@@ -164,7 +177,7 @@ def run_encode(
             preset=params["preset"],
             clip_start=clip_start,
             clip_duration=clip_duration,
-            metadata_args=_marker_args(job, hw),
+            metadata_args=_marker_args(job, hw, source_info),
         )
 
     args = build(effective_hw, True)
@@ -224,8 +237,14 @@ def run_encode(
     log("info", f"Encoded in {time.monotonic() - t0:.2f}s")
 
     t0 = time.monotonic()
+    if not job.clip and conversion.video_duration(source_info) is None:
+        log(
+            "warning",
+            "⚠️ The source does not report its length, so the output could not be checked for completeness.",
+        )
     valid, reason = conversion.validate_converted_output(
-        job.output, video_codec=params["video_codec"], container=params["container"]
+        job.output, video_codec=params["video_codec"], container=params["container"],
+        source_info=None if job.clip else source_info,
     )
     if not valid:
         discard_output()
@@ -256,6 +275,7 @@ def run_encode(
                 result={"reduction_percent": reduction, "source_probe": source_info},
             )
 
+    keep_source_date(job, log)
     return {
         "duration": duration,
         "source_size": source_size,

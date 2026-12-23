@@ -3,7 +3,7 @@
 Domain logic extracted from `routers/files.py` so the router stays thin
 (architecture convention: routers validate + delegate). Both operations also
 remove/relocate the file's sibling preview assets (the `<name>.jpg` collage
-next to the video and the flattened GIF in `.video-archive/previews/`) via
+next to the video and the animation in `.video-archive/previews/`) via
 the `app/sources/` layer, so they work for `local` and `smb` sources alike.
 """
 
@@ -23,8 +23,9 @@ from app.media import (
     TRASH_COLLAGE_NAME,
     TRASH_DIR,
     TRASH_GIF_NAME,
+    TRASH_MP4_NAME,
     TRASH_META_NAME,
-    preview_gif_relative_path,
+    animated_preview_relative_paths,
 )
 from app.sources import get_source_access
 
@@ -116,7 +117,7 @@ def delete_file_rows(conn, file_id: str) -> None:
 
 
 def _remove_from_source(access, row_rel_path: str, extension: str) -> None:
-    """Removes a file plus its sibling preview assets (collage `.jpg`, GIF)
+    """Removes a file plus its preview assets (collage `.jpg`, animation)
     from the source; files that are already gone are skipped."""
     if access.exists(row_rel_path):
         access.remote_remove(row_rel_path)
@@ -126,9 +127,9 @@ def _remove_from_source(access, row_rel_path: str, extension: str) -> None:
         if access.exists(jpg_rel):
             access.remote_remove(jpg_rel)
 
-    gif_rel = preview_gif_relative_path(row_rel_path)
-    if access.exists(gif_rel):
-        access.remote_remove(gif_rel)
+    for animated_rel in animated_preview_relative_paths(row_rel_path):
+        if access.exists(animated_rel):
+            access.remote_remove(animated_rel)
 
 
 TRASH_ID_TIME_FORMAT = "%Y%m%dT%H%M%SZ"
@@ -158,7 +159,7 @@ def move_to_trash(
     (`delete_file_rows()`). A file already gone from the source is simply not
     moved. Returns the trash entry (`trash.list_trashed()` shape).
 
-    `with_previews=False` leaves the sibling collage/GIF where they are (a
+    `with_previews=False` leaves the collage/animation where they are (a
     converted file keeps the same stem, so they still belong to it);
     `extra_meta` adds fields to the entry (`reason`, `replaced_by_relative_path`)."""
     path = PurePosixPath(relative_path)
@@ -188,9 +189,9 @@ def move_to_trash(
         jpg_rel = str(path.with_suffix(".jpg"))
         if access.exists(jpg_rel):
             access.remote_rename(jpg_rel, f"{trash_dir}/{TRASH_COLLAGE_NAME}")
-    gif_rel = preview_gif_relative_path(relative_path)
-    if access.exists(gif_rel):
-        access.remote_rename(gif_rel, f"{trash_dir}/{TRASH_GIF_NAME}")
+    for animated_rel, name in zip(animated_preview_relative_paths(relative_path), (TRASH_MP4_NAME, TRASH_GIF_NAME)):
+        if access.exists(animated_rel):
+            access.remote_rename(animated_rel, f"{trash_dir}/{name}")
 
     return entry
 
@@ -243,7 +244,7 @@ def _free_indexed_name(conn, access, row, target_directory: str) -> str:
     file: `clip.mp4` -> `clip_1.mp4`, and a file that already carries an index
     continues it (`clip_1.mp4` -> `clip_2.mp4`, then `_3`, ...). A name is
     taken when a library row or a file on disk (scanned or not) holds it, or
-    when its sibling collage `.jpg` / GIF preview would collide."""
+    when its collage `.jpg` / animated preview would collide."""
     stem = PurePosixPath(row.file_name).stem
     suffix = PurePosixPath(row.file_name).suffix
     match = _INDEX_SUFFIX.match(stem)
@@ -257,7 +258,7 @@ def _free_indexed_name(conn, access, row, target_directory: str) -> str:
             text("SELECT 1 FROM files WHERE source_id = :sid AND relative_path = :path"),
             {"sid": row.source_id, "path": rel},
         ).fetchone() is not None
-        taken = taken or access.exists(rel) or access.exists(preview_gif_relative_path(rel))
+        taken = taken or any(access.exists(path) for path in (rel, *animated_preview_relative_paths(rel)))
         if not taken and has_collage:
             taken = access.exists(str(PurePosixPath(rel).with_suffix(".jpg")))
         if not taken:
@@ -330,11 +331,12 @@ def move_file(engine, file_id: str, target_directory: str, on_conflict: OnConfli
             if access.exists(old_jpg_rel):
                 access.remote_rename(old_jpg_rel, new_jpg_rel)
 
-        old_gif_rel = preview_gif_relative_path(row.relative_path)
-        new_gif_rel = preview_gif_relative_path(new_rel)
-        if access.exists(old_gif_rel):
-            access.ensure_dir(str(PurePosixPath(new_gif_rel).parent))
-            access.remote_rename(old_gif_rel, new_gif_rel)
+        for old_animated_rel, new_animated_rel in zip(
+            animated_preview_relative_paths(row.relative_path), animated_preview_relative_paths(new_rel)
+        ):
+            if access.exists(old_animated_rel):
+                access.ensure_dir(str(PurePosixPath(new_animated_rel).parent))
+                access.remote_rename(old_animated_rel, new_animated_rel)
 
         conn.execute(
             text(

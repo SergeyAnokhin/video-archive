@@ -11,6 +11,13 @@ function postJob(url: string, body?: unknown): Promise<{ id: string }> {
   return api<{ id: string }>(url, { method: 'POST', body })
 }
 
+const AUTO_BACKUP_INTERVALS: Record<number, string> = {
+  0: 'autoBackupOff',
+  1: 'autoBackupDaily',
+  7: 'autoBackupWeekly',
+  30: 'autoBackupMonthly',
+}
+
 export function BackupMaintenanceSection() {
   const { t } = useTranslation()
   const { jobs, refresh: refreshJobs } = useJobs()
@@ -136,11 +143,16 @@ export function BackupMaintenanceSection() {
     }
   }
 
-  async function handleRetentionChange(value: number) {
-    setSettings((prev) => (prev ? { ...prev, retention_count: value } : prev))
+  async function updateSettings(patch: Partial<BackupSettings>) {
+    if (!settings) return
+    const next = { ...settings, ...patch }
+    setSettings(next)
     const saved = await tryApi<BackupSettings>('/api/backup-settings', {
       method: 'PUT',
-      body: { retention_count: value },
+      body: {
+        retention_count: next.retention_count,
+        auto_backup_interval_days: next.auto_backup_interval_days,
+      },
     })
     if (saved) setSettings(saved)
   }
@@ -232,16 +244,38 @@ export function BackupMaintenanceSection() {
       </label>
 
       {settings && (
-        <label className="settings-modal__label">
-          {t('backupMaintenance.retentionCount')}
-          <input
-            className="settings-modal__input"
-            type="number"
-            min={1}
-            value={settings.retention_count}
-            onChange={(event) => void handleRetentionChange(Number(event.target.value))}
-          />
-        </label>
+        <>
+          <label className="settings-modal__label">
+            {t('backupMaintenance.autoBackup')}
+            <select
+              className="settings-modal__input"
+              value={settings.auto_backup_interval_days}
+              onChange={(event) => void updateSettings({ auto_backup_interval_days: Number(event.target.value) })}
+            >
+              {Object.entries(AUTO_BACKUP_INTERVALS).map(([days, labelKey]) => (
+                <option key={days} value={days}>
+                  {t(`backupMaintenance.${labelKey}`)}
+                </option>
+              ))}
+              {!(settings.auto_backup_interval_days in AUTO_BACKUP_INTERVALS) && (
+                <option value={settings.auto_backup_interval_days}>
+                  {t('backupMaintenance.autoBackupCustom', { days: settings.auto_backup_interval_days })}
+                </option>
+              )}
+            </select>
+          </label>
+          <p className="settings-modal__hint">{t('backupMaintenance.autoBackupHint')}</p>
+          <label className="settings-modal__label">
+            {t('backupMaintenance.retentionCount')}
+            <input
+              className="settings-modal__input"
+              type="number"
+              min={1}
+              value={settings.retention_count}
+              onChange={(event) => void updateSettings({ retention_count: Number(event.target.value) })}
+            />
+          </label>
+        </>
       )}
 
       {error && <p className="settings-modal__hint settings-modal__hint--error">{error}</p>}

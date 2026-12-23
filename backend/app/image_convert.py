@@ -152,7 +152,7 @@ def replace_file(engine, access, file_row, *, max_dimension: int | None, quality
                 f"The result ({result['size_bytes']} B) is not smaller than the original ({source_size} B) "
                 f"by the required {min_size_reduction_percent:g}%; the original was left untouched.",
             )
-        access.commit_new_file(temp_path, final_rel)
+        access.commit_new_file(temp_path, final_rel, modified_at=access.stat_rel(rel).modified_at)
         if final_rel != rel:
             access.remote_remove(rel)
 

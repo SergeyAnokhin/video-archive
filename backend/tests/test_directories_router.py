@@ -289,6 +289,16 @@ def test_search_directories_matches_name_substring(engine, source):
         assert res.json()["directories"] == []
 
 
+def test_search_directories_ignores_letter_case_in_any_alphabet(engine, source):
+    _insert_dir(engine, source["id"], "", "Root", None)
+    _insert_dir(engine, source["id"], "Отпуск", "Отпуск", "")
+
+    with TestClient(app) as client:
+        for query in ("отпуск", "ОТП"):
+            res = client.get("/api/directories/search", params={"q": query})
+            assert [e["path"] for e in res.json()["directories"]] == ["Отпуск"]
+
+
 def test_directory_children_variant_borrows_original_has_preview_asset(engine, source):
     """A variant-sweep output never gets its own preview generated
     (Specification §8.3); the listing should report `has_preview_asset` as

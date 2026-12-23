@@ -28,7 +28,7 @@ from app import (
     tags as tags_service,
 )
 from app.jobs import convert, preview as preview_job, service, tag as tag_job
-from app.media import preview_gif_relative_path
+from app.media import preview_mp4_relative_path
 from app.scan import scan_source_access
 from app.sources import get_source_access
 from app.sources.webdav_backend import WebDAVBackend, test_connection as webdav_test_connection
@@ -129,6 +129,16 @@ def test_commit_new_file_uploads_and_cleans_up_local_temp(fake_webdav, tmp_path)
 
     assert fake_webdav.read("clips/output.mp4") == b"encoded-bytes"
     assert not local_file.exists()
+
+
+def test_commit_new_file_passes_the_file_date_on(fake_webdav, tmp_path):
+    backend = _backend(fake_webdav)
+    local_file = tmp_path / "output.mp4"
+    local_file.write_bytes(b"encoded-bytes")
+
+    backend.commit_new_file(local_file, "clips/output.mp4", mtime=1563099630.0)
+
+    assert backend.stat_rel("clips/output.mp4").modified_at == "2019-07-14T10:20:30+00:00"
 
 
 def test_commit_new_file_creates_missing_parent_directories(fake_webdav, tmp_path):
@@ -305,7 +315,7 @@ def test_preview_file_over_webdav(engine, webdav_source, tmp_path):
 
     assert status == "completed"
     assert webdav_source["fs"].exists("clips/movie.jpg")
-    assert webdav_source["fs"].exists(preview_gif_relative_path("clips/movie.mp4"))
+    assert webdav_source["fs"].exists(preview_mp4_relative_path("clips/movie.mp4"))
 
 
 @pytest.mark.skipif(not ffmpeg_available, reason="ffmpeg/ffprobe not on PATH")

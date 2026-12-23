@@ -53,7 +53,7 @@ To actually move the backend to the other node deliberately (not automatic):
 
 1. In the app, run a metadata **backup** (Settings → Backups) — it lands in the source's own `.video-archive/backups/`, not on the PVC.
 2. Delete the stranded PVC/PV: `kubectl -n video-archive delete pvc video-archive-state` (delete the pod too so the new one rebinds); a fresh PV is created on whichever node the soft preference (or manual `kubectl cordon` on the node you want to avoid) picks.
-3. In the app, reconnect the source — the automatic restore-from-backup recovers tags/settings; detection models redownload on demand. Preview GIFs need neither: they already lived on the source, not the PVC, so they're untouched by the whole PVC/pod loss.
+3. In the app, reconnect the source — the automatic restore-from-backup recovers tags/settings; detection models redownload on demand. Animated previews need neither: they already lived on the source, not the PVC, so they're untouched by the whole PVC/pod loss.
 
 **Why not real live failover?** That would need the state to *not* be node-local — e.g. RWX/shared storage via the SMB CSI driver. But this app's state includes a SQLite DB, and SQLite's file locking is unsafe on CIFS/SMB — so moving the PVC to RWX storage isn't a safe option without first moving the DB off SQLite or onto something replicated. Out of scope unless you want that bigger redesign.
 

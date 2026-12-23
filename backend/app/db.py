@@ -29,6 +29,10 @@ SCHEMA_VERSION = max(MIGRATIONS)
 _engine: Engine | None = None
 
 
+def _casefold(value: str | None) -> str | None:
+    return value.casefold() if value is not None else None
+
+
 def get_engine() -> Engine:
     global _engine
     if _engine is None:
@@ -48,6 +52,9 @@ def get_engine() -> Engine:
             cursor.execute("PRAGMA journal_mode=WAL")
             cursor.execute("PRAGMA busy_timeout=5000")
             cursor.close()
+            # SQLite's own LIKE/LOWER() only fold ASCII letters, so name
+            # search needs this to find "Отпуск" by "отпуск".
+            dbapi_connection.create_function("casefold", 1, _casefold, deterministic=True)
 
     return _engine
 

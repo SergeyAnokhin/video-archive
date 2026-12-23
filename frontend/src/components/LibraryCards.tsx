@@ -3,9 +3,9 @@ import { Archive, Check, CheckCircle2, Clock, File as FileIcon, Film, Folder, Im
 import type { DirectoryEntry, FileEntry, VariantTag } from '../types/api'
 import { formatDuration, formatSize } from '../utils/format'
 import type { ConvertState } from '../utils/largestFiles'
-import { useRetryingImage } from '../hooks/useRetryingImage'
 import { withHotkey } from '../utils/hotkeys'
-import { fileCollageUrl, fileGifUrl, fileThumbUrl, folderGifUrl } from '../utils/previewUrl'
+import { fileAnimatedUrls, fileCollageUrl, fileThumbUrl, folderAnimatedUrls } from '../utils/previewUrl'
+import { AnimatedPreview, RetryingImage } from './AnimatedPreview'
 import { TagBadge } from './TagBadge'
 import './LibraryView.css'
 
@@ -55,7 +55,6 @@ export function FolderCard({
   const showConversionDot = Boolean(status && !status.conversion_complete)
   const showPreviewDot = Boolean(status && !status.preview_complete)
   const showThumbnail = dir.has_folder_preview
-  const folderGif = useRetryingImage(folderGifUrl(dir))
   const hasBody = Boolean(status || (dir.top_tags && dir.top_tags.length > 0))
 
   return (
@@ -84,12 +83,10 @@ export function FolderCard({
       <div className="library-card__thumb-frame" title={dir.name}>
         <div className="library-card__thumb">
           {showThumbnail ? (
-            <img
-              src={folderGif.src}
-              alt=""
+            <AnimatedPreview
+              urls={folderAnimatedUrls(dir)}
               className="library-card__thumb-img"
-              loading="lazy"
-              onError={folderGif.onError}
+              fallback={<Folder size={28} />}
             />
           ) : (
             <Folder size={28} />
@@ -235,14 +232,6 @@ export function FileCard({
   convertedCheck,
 }: FileCardProps) {
   const { t } = useTranslation()
-  // Each thumbnail source retries on its own before the card falls back to the
-  // next one (GIF -> static collage -> icon); see `useRetryingImage`.
-  const gif = useRetryingImage(fileGifUrl(file))
-  const collage = useRetryingImage(fileCollageUrl(file))
-  // Small cached thumbnail first; the whole original only if that fails.
-  const imageThumb = useRetryingImage(fileThumbUrl(file))
-  const image = useRetryingImage(`/api/files/${file.id}/stream`)
-  const thumb = gif.failed ? collage : gif
   const showConversionDot = file.is_video_supported && !file.converted_at
   const showPreviewDot = file.is_video_supported && !file.has_preview_asset
   const showThumbnail = file.is_video_supported && file.has_preview_asset
@@ -270,34 +259,35 @@ export function FileCard({
             }
           }}
         >
-          {file.is_image_supported && !imageThumb.failed ? (
-            <img
-              src={imageThumb.src}
-              alt=""
+          {/* Each source retries on its own before the card falls back to the
+              next one; see `useRetryingImage`. */}
+          {file.is_image_supported ? (
+            // Small cached thumbnail first; the whole original only if that fails.
+            <RetryingImage
+              url={fileThumbUrl(file)}
               className="library-card__thumb-img"
-              loading="lazy"
-              onError={imageThumb.onError}
+              fallback={
+                <RetryingImage
+                  url={`/api/files/${file.id}/stream`}
+                  className="library-card__thumb-img"
+                  fallback={<ImageIcon size={28} />}
+                />
+              }
             />
-          ) : file.is_image_supported && !image.failed ? (
-            <img
-              src={image.src}
-              alt=""
+          ) : showThumbnail ? (
+            <AnimatedPreview
+              urls={fileAnimatedUrls(file)}
               className="library-card__thumb-img"
-              loading="lazy"
-              onError={image.onError}
-            />
-          ) : showThumbnail && !(gif.failed && collage.failed) ? (
-            <img
-              src={thumb.src}
-              alt=""
-              className="library-card__thumb-img"
-              loading="lazy"
-              onError={thumb.onError}
+              fallback={
+                <RetryingImage
+                  url={fileCollageUrl(file)}
+                  className="library-card__thumb-img"
+                  fallback={<Film size={28} />}
+                />
+              }
             />
           ) : file.is_video_supported ? (
             <Film size={28} />
-          ) : file.is_image_supported ? (
-            <ImageIcon size={28} />
           ) : (
             <FileIcon size={28} />
           )}

@@ -1227,10 +1227,7 @@ export function LibraryView({
           sortBy={sortBy}
           reloadTick={reloadTick}
           onSearch={onSearch}
-          onOpenDirectory={(dirPath) => {
-            onClearSearch()
-            onNavigate(dirPath)
-          }}
+          onOpenDirectory={onNavigate}
           onPlayFile={(file) => {
             if (file.is_video_supported) {
               recordRecentlyViewed(file.id)

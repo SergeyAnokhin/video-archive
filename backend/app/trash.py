@@ -3,7 +3,7 @@ of erasing it (so the UI never has to ask "are you sure?").
 
 A trashed file is *moved* (a rename on the source, no copy) into
 `.video-archive/trash/<trash id>/` -- the technical folder the scanner never
-walks -- together with its preview assets (collage `.jpg`, animated GIF), so
+walks -- together with its preview assets (collage `.jpg`, animated MP4/GIF), so
 a restore brings the previews back too. Its `files` row, tags and similarity
 data are dropped like in any delete, so a restored file is re-read from the
 source and comes back without tags.
@@ -45,7 +45,8 @@ from app.media import (
     TRASH_DIR,
     TRASH_GIF_NAME,
     TRASH_META_NAME,
-    preview_gif_relative_path,
+    TRASH_MP4_NAME,
+    animated_preview_relative_paths,
 )
 from app.sources import get_source_access
 
@@ -137,7 +138,7 @@ def stash_converted_original(
     access, *, relative_path: str, size_bytes: int | None, replaced_by_relative_path: str
 ) -> str:
     """Moves the original of a finished conversion into the trash (the video
-    only: its collage/GIF keep their place, the converted file has the same
+    only: its previews keep their place, the converted file has the same
     stem) so the result can be undone for `RETENTION_DAYS`. Call it right
     before the converted file takes its place; on any failure no trash entry is
     left behind and the original stays where it is. Returns the trash id."""
@@ -197,7 +198,7 @@ def _file_path(trash_id: str, meta: dict) -> str:
 
 
 def preview(engine, trash_id: str) -> tuple[bytes, str] | None:
-    """The best thumbnail a trashed entry has: its collage, else its GIF, else
+    """The best still a trashed entry has: its collage, else its GIF, else
     the file itself when it is a (reasonably small) image. `None` for none."""
     _, access = _active_access(engine)
     if access is None:
@@ -334,11 +335,12 @@ def restore_file(engine, trash_id: str, on_conflict: OnConflict = "ask") -> dict
     collage_target = str(PurePosixPath(dest).with_suffix(".jpg"))
     if access.exists(collage) and not access.exists(collage_target):
         access.remote_rename(collage, collage_target)
-    gif = f"{trash_dir}/{TRASH_GIF_NAME}"
-    gif_target = preview_gif_relative_path(dest)
-    if access.exists(gif) and not access.exists(gif_target):
-        access.ensure_dir(str(PurePosixPath(gif_target).parent))
-        access.remote_rename(gif, gif_target)
+    animated_targets = animated_preview_relative_paths(dest)
+    if not any(access.exists(target) for target in animated_targets):
+        for name, animated_target in zip((TRASH_MP4_NAME, TRASH_GIF_NAME), animated_targets):
+            if access.exists(f"{trash_dir}/{name}"):
+                access.ensure_dir(str(PurePosixPath(animated_target).parent))
+                access.remote_rename(f"{trash_dir}/{name}", animated_target)
 
     _erase_trash_folder(access, trash_dir)
     directory_refresh.refresh_directory(engine, source.id, access, parent)

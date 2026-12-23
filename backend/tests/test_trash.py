@@ -141,31 +141,33 @@ def test_trash_endpoints(engine, source):
         assert client.delete("/api/trash").json() == {"deleted": 0}
 
 
-def _video_with_previews(engine, source) -> str:
+def _video_with_previews(engine, source, extension: str = "mp4") -> str:
     root = source["root"]
     (root / "cams").mkdir(exist_ok=True)
     (root / "cams" / "v.mp4").write_bytes(b"video-bytes")
     (root / "cams" / "v.jpg").write_bytes(b"collage")
     (root / ".video-archive" / "previews" / "cams").mkdir(parents=True)
-    (root / ".video-archive" / "previews" / "cams" / "v.gif").write_bytes(b"gif")
+    (root / ".video-archive" / "previews" / "cams" / f"v.{extension}").write_bytes(b"animation")
     scan_source(engine, source["id"], root)
     return _file_id(engine, "cams/v.mp4")
 
 
-def test_previews_travel_with_the_file_and_come_back(engine, source):
+@pytest.mark.parametrize("extension", ["mp4", "gif"])
+def test_previews_travel_with_the_file_and_come_back(engine, source, extension):
     root = source["root"]
-    entry = trash.trash_file(engine, _video_with_previews(engine, source))
+    animated = root / ".video-archive" / "previews" / "cams" / f"v.{extension}"
+    entry = trash.trash_file(engine, _video_with_previews(engine, source, extension))
 
     assert not (root / "cams" / "v.jpg").exists()
-    assert not (root / ".video-archive" / "previews" / "cams" / "v.gif").exists()
+    assert not animated.exists()
     folder = root / ".video-archive" / "trash" / entry["id"]
-    assert sorted(p.name for p in folder.iterdir()) == ["__collage.jpg", "__meta.json", "__preview.gif", "v.mp4"]
+    assert sorted(p.name for p in folder.iterdir()) == ["__collage.jpg", "__meta.json", f"__preview.{extension}", "v.mp4"]
 
     trash.restore_file(engine, entry["id"])
 
     assert (root / "cams" / "v.mp4").read_bytes() == b"video-bytes"
     assert (root / "cams" / "v.jpg").read_bytes() == b"collage"
-    assert (root / ".video-archive" / "previews" / "cams" / "v.gif").read_bytes() == b"gif"
+    assert animated.read_bytes() == b"animation"
     with engine.connect() as conn:
         row = conn.execute(text("SELECT has_preview_asset FROM files WHERE relative_path = 'cams/v.mp4'")).fetchone()
     assert row.has_preview_asset == 1

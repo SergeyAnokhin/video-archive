@@ -31,9 +31,9 @@ from app import (
     tags as tags_service,
 )
 from app.jobs import convert, preview as preview_job, service, tag as tag_job
-from app.media import preview_gif_relative_path
+from app.media import preview_mp4_relative_path
 from app.scan import scan_source_access
-from app.sources import get_source_access, smb_backend, smb_stats
+from app.sources import SourceAccess, get_source_access, smb_backend, smb_stats
 from app.sources.smb_backend import SMBBackend, test_connection as smb_test_connection
 
 from .conftest import make_video
@@ -78,6 +78,33 @@ def test_retry_on_connection_error(fake_smb):
     # re-registers the session and retries once, transparently to the caller.
     entries = backend.scandir("clips")
     assert {e.name for e in entries} == {"movie.mp4"}
+
+
+def test_commit_new_file_keeps_the_given_file_date(fake_smb, tmp_path):
+    fake_smb.dirs.add("clips")
+    access = SourceAccess(SMBBackend("testnas", 445, "testshare", "user", "pass"), "smb")
+    local_file = tmp_path / "output.mp4"
+    local_file.write_bytes(b"encoded-bytes")
+
+    access.commit_new_file(local_file, "clips/output.mp4", modified_at="2019-07-14T10:20:30+00:00")
+
+    assert access.stat_rel("clips/output.mp4").modified_at == "2019-07-14T10:20:30+00:00"
+
+
+def test_commit_new_file_succeeds_when_the_file_date_cannot_be_set(fake_smb, tmp_path, monkeypatch):
+    fake_smb.dirs.add("clips")
+
+    def refuse(*args, **kwargs):
+        raise SMBException("access denied")
+
+    monkeypatch.setattr(smb_backend.smbclient, "utime", refuse)
+    backend = SMBBackend("testnas", 445, "testshare", "user", "pass")
+    local_file = tmp_path / "output.mp4"
+    local_file.write_bytes(b"encoded-bytes")
+
+    backend.commit_new_file(local_file, "clips/output.mp4", mtime=1563099630.0)
+
+    assert fake_smb.read("clips/output.mp4") == b"encoded-bytes"
 
 
 def test_remote_mkdir_and_rmdir(fake_smb):
@@ -657,10 +684,10 @@ def test_preview_file_over_smb(engine, smb_source, tmp_path):
 
     assert status == "completed"
     # The collage is uploaded back to the SMB source next to the video (user
-    # request); the GIF is uploaded the same way into the source's own
+    # request); the MP4 is uploaded the same way into the source's own
     # technical folder (`app/media.py`).
     assert smb_source["fs"].exists("clips/movie.jpg")
-    assert smb_source["fs"].exists(preview_gif_relative_path("clips/movie.mp4"))
+    assert smb_source["fs"].exists(preview_mp4_relative_path("clips/movie.mp4"))
 
 
 @pytest.mark.skipif(not ffmpeg_available, reason="ffmpeg/ffprobe not on PATH")

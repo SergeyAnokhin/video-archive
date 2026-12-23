@@ -105,11 +105,45 @@ def probe_media(path: Path) -> dict | None:
         "video_codec_name": video_stream.get("codec_name") if video_stream else None,
         "format_name": fmt.get("format_name"),
         "duration": float(fmt["duration"]) if fmt.get("duration") else None,
+        # The video stream's own length: the container's is that of its longest
+        # stream, which can be the audio (see `video_duration()`).
+        "video_duration": _stream_duration(video_stream),
         "bit_rate": int(bit_rate) if bit_rate else None,
         # Container-level metadata (carries the conversion marker, see
         # `app/conversion_marker.py`).
         "tags": fmt.get("tags") or {},
     }
+
+
+def _stream_duration(stream: dict | None) -> float | None:
+    """A stream's length in seconds; Matroska/WebM report it as a
+    `DURATION` tag (`HH:MM:SS.fraction`) instead of a field."""
+    if not stream:
+        return None
+    try:
+        if stream.get("duration"):
+            return float(stream["duration"])
+    except ValueError:
+        pass
+    for key, value in (stream.get("tags") or {}).items():
+        if key.lower().startswith("duration"):
+            return _parse_ffmpeg_out_time(value)
+    return None
+
+
+def video_duration(info: dict | None) -> float | None:
+    """How long the picture lasts, `None` when the file does not say."""
+    info = info or {}
+    return info.get("video_duration") or info.get("duration")
+
+
+def source_date_args(source_info: dict | None) -> list[str]:
+    """`-metadata` arguments that carry over the source's `creation_time`
+    (when the video was shot): ffmpeg drops it from every file it writes."""
+    for key, value in ((source_info or {}).get("tags") or {}).items():
+        if key.lower() == "creation_time" and value:
+            return ["-metadata", f"creation_time={value}"]
+    return []
 
 
 def effective_max_dimension(source_info: dict | None, configured_max: int | None) -> int | None:
@@ -379,10 +413,23 @@ def run_ffmpeg(
     return True, ""
 
 
-def validate_converted_output(path: Path, *, video_codec: str, container: str) -> tuple[bool, str]:
+# How much shorter than its source a full encode may be before it counts as cut
+# off: container headers round, and a last frame's length is a guess.
+MAX_SHORTFALL_SECONDS = 2.0
+MAX_SHORTFALL_RATIO = 0.005
+
+
+def validate_converted_output(
+    path: Path, *, video_codec: str, container: str, source_info: dict | None = None
+) -> tuple[bool, str]:
     """Lightweight validation pass (Specification §8.1): existence, non-zero
     size, ffprobe-recognized media, expected video stream, and expected
     container/codec combination. Deliberately avoids full decode playback.
+
+    `source_info` (the source's `probe_media()`, for an encode of the whole
+    file) adds a length check: ffmpeg exits successfully after encoding only
+    the readable part of a damaged or half-copied source, and that output must
+    never replace the original.
     """
     if not path.exists():
         return False, "Output file does not exist."
@@ -404,6 +451,15 @@ def validate_converted_output(path: Path, *, video_codec: str, container: str) -
             f"Output video codec ({info['video_codec_name']}) does not match "
             f"expected codec ({expected_codec_name})."
         )
+
+    source_seconds = video_duration(source_info)
+    if source_seconds:
+        output_seconds = video_duration(info) or 0.0
+        if source_seconds - output_seconds > max(MAX_SHORTFALL_SECONDS, source_seconds * MAX_SHORTFALL_RATIO):
+            return False, (
+                f"Output is shorter than the source ({output_seconds:.1f}s instead of {source_seconds:.1f}s): "
+                "the source file is probably damaged or incomplete."
+            )
 
     return True, ""
 

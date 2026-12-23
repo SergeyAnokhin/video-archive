@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 
 from sqlalchemy import text
 
-from app.media import folder_gif_relative_path
+from app.media import folder_gif_relative_path, folder_mp4_relative_path
 from app.scan import discover_filesystem, upsert_directory, upsert_file
 from app.sources import SourceAccess
 from app.sources.local_backend import LocalBackend
@@ -143,21 +143,21 @@ def test_upsert_file_clears_cached_media_info_when_file_changed(engine, source):
 # --- folder-preview detection ------------------------------------------------
 
 
-def _write_folder_gif(root, directory_rel):
-    gif = root / folder_gif_relative_path(directory_rel)
-    gif.parent.mkdir(parents=True, exist_ok=True)
-    gif.write_bytes(b"gif")
+def _write_folder_preview(root, directory_rel, path_for=folder_mp4_relative_path):
+    preview = root / path_for(directory_rel)
+    preview.parent.mkdir(parents=True, exist_ok=True)
+    preview.write_bytes(b"preview")
 
 
 def test_discover_detects_folder_previews_in_technical_folder(tmp_path):
-    """A folder's GIF lives under `.video-archive/previews/<dir>/`, which the
+    """A folder's preview (MP4, or an older GIF) lives under `.video-archive/previews/<dir>/`, which the
     main walk never enters -- a scan/rescan must still see it, or the DB flag
     is reset and the UI loses the thumbnail (user report: previews generated
     on another backend instance vanished locally)."""
     for rel in ("a", "a/b", "c"):
         (tmp_path / rel).mkdir(parents=True, exist_ok=True)
-    _write_folder_gif(tmp_path, "")
-    _write_folder_gif(tmp_path, "a/b")
+    _write_folder_preview(tmp_path, "", folder_gif_relative_path)
+    _write_folder_preview(tmp_path, "a/b")
 
     dirs, _files = _discover(tmp_path)
 
@@ -169,8 +169,8 @@ def test_discover_detects_folder_previews_in_technical_folder(tmp_path):
 def test_discover_folder_previews_respects_subtree(tmp_path):
     (tmp_path / "a" / "b").mkdir(parents=True)
     (tmp_path / "c").mkdir()
-    _write_folder_gif(tmp_path, "a/b")
-    _write_folder_gif(tmp_path, "c")
+    _write_folder_preview(tmp_path, "a/b")
+    _write_folder_preview(tmp_path, "c")
 
     access = SourceAccess(LocalBackend(tmp_path), "local")
     dirs, _files = discover_filesystem(access, "a")

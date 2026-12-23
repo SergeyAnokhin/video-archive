@@ -318,18 +318,6 @@ export function PreviewSettingsSection() {
                 onChange={(event) => void updateSettings({ gif_max_width: Number(event.target.value) })}
               />
             </label>
-
-            <label className="settings-modal__label">
-              {t('previewSettings.gifColors')}
-              <input
-                type="number"
-                min={8}
-                max={256}
-                className="settings-modal__input"
-                value={settings.gif_colors}
-                onChange={(event) => void updateSettings({ gif_colors: Number(event.target.value) })}
-              />
-            </label>
           </div>
 
           <div className="settings-modal__row">

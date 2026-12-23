@@ -8,11 +8,12 @@ from __future__ import annotations
 import uuid
 from datetime import datetime, timezone
 
+import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import text
 
 from app.main import app
-from app.media import preview_gif_relative_path
+from app.media import preview_mp4_relative_path
 
 
 def _now() -> str:
@@ -155,7 +156,8 @@ def test_delete_file_also_removes_preview_assets(engine, source):
     (source["root"] / "clip.jpg").write_bytes(b"jpg")
     previews_dir = source["root"] / ".video-archive" / "previews"
     previews_dir.mkdir(parents=True)
-    (previews_dir / "clip.gif").write_bytes(b"gif")
+    for name in ("clip.mp4", "clip.gif"):
+        (previews_dir / name).write_bytes(b"animation")
     file_id = _insert_file(engine, source["id"], root_id, "clip.mp4", "clip.mp4")
 
     with TestClient(app) as client:
@@ -163,7 +165,7 @@ def test_delete_file_also_removes_preview_assets(engine, source):
         assert res.status_code == 200
 
     assert not (source["root"] / "clip.jpg").exists()
-    assert not (previews_dir / "clip.gif").exists()
+    assert not any(previews_dir.glob("clip.*"))
 
 
 def test_delete_file_not_found(engine, source):
@@ -481,7 +483,8 @@ def test_move_file_updates_path_and_directory(engine, source):
         assert row.directory_id == dest_id
 
 
-def test_move_file_also_moves_preview_assets(engine, source):
+@pytest.mark.parametrize("extension", ["mp4", "gif"])
+def test_move_file_also_moves_preview_assets(engine, source, extension):
     root_id = _insert_directory(engine, source["id"], "", None)
     _insert_directory(engine, source["id"], "dest", "")
     (source["root"] / "dest").mkdir()
@@ -489,7 +492,7 @@ def test_move_file_also_moves_preview_assets(engine, source):
     (source["root"] / "clip.jpg").write_bytes(b"jpg")
     previews_dir = source["root"] / ".video-archive" / "previews"
     previews_dir.mkdir(parents=True)
-    (previews_dir / "clip.gif").write_bytes(b"gif")
+    (previews_dir / f"clip.{extension}").write_bytes(b"animation")
     file_id = _insert_file(engine, source["id"], root_id, "clip.mp4", "clip.mp4")
 
     with TestClient(app) as client:
@@ -497,7 +500,7 @@ def test_move_file_also_moves_preview_assets(engine, source):
         assert res.status_code == 200
 
     assert (source["root"] / "dest" / "clip.jpg").exists()
-    assert (previews_dir / "dest" / "clip.gif").exists()
+    assert (previews_dir / "dest" / f"clip.{extension}").exists()
 
 
 def test_move_file_rejects_destination_collision(engine, source):
@@ -717,15 +720,15 @@ def test_move_file_rejects_unknown_directory(engine, source):
 
 def test_variant_preview_falls_back_to_original_asset(engine, source):
     # A variant-sweep output never gets its own preview generated
-    # (Specification §8.3), so it must reuse the original's `.jpg`/`.gif`
+    # (Specification §8.3), so it must reuse the original's `.jpg`/`.mp4`
     # instead of showing a broken thumbnail.
     root_id = _insert_directory(engine, source["id"], "", None)
     (source["root"] / "clip.mp4").write_bytes(b"data")
     collage_path = source["root"] / "clip.jpg"
     collage_path.write_bytes(b"jpg-bytes")
-    gif_path = source["root"] / preview_gif_relative_path("clip.mp4")
-    gif_path.parent.mkdir(parents=True, exist_ok=True)
-    gif_path.write_bytes(b"gif-bytes")
+    animated_path = source["root"] / preview_mp4_relative_path("clip.mp4")
+    animated_path.parent.mkdir(parents=True, exist_ok=True)
+    animated_path.write_bytes(b"mp4-bytes")
     _insert_file(engine, source["id"], root_id, "clip.mp4", "clip.mp4")
     variant_id = _insert_file(engine, source["id"], root_id, "clip.variant-crf28.mp4", "clip.variant-crf28.mp4")
     with engine.begin() as conn:
@@ -740,9 +743,9 @@ def test_variant_preview_falls_back_to_original_asset(engine, source):
         assert jpg.status_code == 200
         assert jpg.content == b"jpg-bytes"
 
-        gif = client.get(f"/api/files/{variant_id}/preview.gif")
-        assert gif.status_code == 200
-        assert gif.content == b"gif-bytes"
+        animated = client.get(f"/api/files/{variant_id}/preview.mp4")
+        assert animated.status_code == 200
+        assert animated.content == b"mp4-bytes"
 
 
 def _insert_tag_assignment(engine, file_id: str, tag_key: str) -> None:
@@ -786,6 +789,23 @@ def test_list_files_tag_search_matches_tag_key_substring(engine, source):
 
         res = client.get("/api/files", params={"tag_search": "nothing"})
         assert res.json()["files"] == []
+
+
+def test_list_files_search_ignores_letter_case_in_any_alphabet(engine, source):
+    root_id = _insert_directory(engine, source["id"], "", None)
+    trip_id = _insert_file(engine, source["id"], root_id, "Отпуск_2019.mp4", "Отпуск_2019.mp4")
+    _insert_file(engine, source["id"], root_id, "Дача.mp4", "Дача.mp4")
+    beach_id = _insert_file(engine, source["id"], root_id, "Beach.mp4", "Beach.mp4")
+
+    with TestClient(app) as client:
+        def search(value):
+            return [f["id"] for f in client.get("/api/files", params={"search": value}).json()["files"]]
+
+        assert search("отпуск") == search("ОТПУСК") == [trip_id]
+        assert search("beach") == [beach_id]
+        # Plain text, not a pattern: "_" is not "any character".
+        assert search("Отпуск_") == [trip_id]
+        assert search("Дач_") == []
 
 
 def test_file_listing_flags_variant_and_original_markers(engine, source):

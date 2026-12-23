@@ -14,7 +14,7 @@ from app.remote_worker.paths import PathRejected, require_temp_output_name, reso
 from app.remote_worker.security import is_allowed_address, parse_networks, token_matches
 from app.remote_worker.server import WorkerConfig, create_app
 
-from .conftest import make_video
+from .conftest import SHOT_AT, SHOT_AT_TIMESTAMP, make_dated_video, make_truncated_video, make_video
 
 needs_ffmpeg = pytest.mark.skipif(
     shutil.which("ffmpeg") is None or shutil.which("ffprobe") is None, reason="ffmpeg/ffprobe not on PATH"
@@ -174,6 +174,33 @@ def test_encode_task_writes_a_temp_output_then_commit_moves_it_into_place(worker
     assert done.status_code == 200
     assert not (root / "clips" / ".clip.convert-0a1b2c3d.mp4").exists()
     assert (root / "clips" / "clip.mp4").stat().st_size == snap["result"]["output_size"]
+
+
+@needs_ffmpeg
+@pytest.mark.parametrize("kind", ["encode", "remux"])
+def test_the_output_keeps_the_recording_date(worker, kind):
+    client, root = worker
+    make_dated_video(root / "clips" / "clip.mp4")
+    remux = {"marker_text": "v=1;profile=P", "tags_value": None} if kind == "remux" else None
+    created = client.post("/v1/tasks", headers=AUTH, json=_task_body(kind=kind, remux=remux))
+    snap = _wait(client, created.json()["task_id"])
+
+    assert snap["state"] == "done", snap
+    assert snap["result"]["output_probe"]["tags"]["creation_time"] == SHOT_AT
+    client.post(f"/v1/tasks/{snap['task_id']}/commit", headers=AUTH, json={"target_rel": "clips/clip.mp4"})
+    assert (root / "clips" / "clip.mp4").stat().st_mtime == SHOT_AT_TIMESTAMP
+
+
+@needs_ffmpeg
+def test_a_cut_off_source_fails_and_removes_the_output(worker):
+    client, root = worker
+    make_truncated_video(root / "clips" / "clip.mp4")
+    created = client.post("/v1/tasks", headers=AUTH, json=_task_body())
+    snap = _wait(client, created.json()["task_id"])
+
+    assert snap["state"] == "failed" and snap["error_code"] == "validation_failed"
+    assert "shorter than the source" in snap["error"]
+    assert not list((root / "clips").glob(".clip.convert-*"))
 
 
 @needs_ffmpeg

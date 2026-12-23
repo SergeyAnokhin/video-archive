@@ -9,7 +9,7 @@ Two independent signals are combined into one list of pairs:
   samples (start / middle / end), read with ranged reads so a big video is
   never downloaded;
 - **similar files** -- a 256-bit dHash per image, and per video one dHash for
-  each of up to `GIF_MAX_FRAMES` frames of its animated GIF preview (the frames
+  each of up to `ANIMATED_MAX_FRAMES` frames of its animated preview (the frames
   the preview job already picked, so nothing is decoded from the video and no
   bytes of the video itself travel over SMB). A resized or re-encoded copy
   keeps nearly the same gradients, so the Hamming distance stays small; two
@@ -28,9 +28,12 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import tempfile
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from pathlib import Path
 
+import cv2
 import numpy as np
 from PIL import Image, ImageOps, ImageSequence
 from sqlalchemy import text
@@ -39,7 +42,7 @@ from app.media import ORIGINAL_MARKER, TUNE_PREVIEW_PREFIX, VARIANT_MARKER
 
 HASH_BITS = 256
 _HASH_BYTES = HASH_BITS // 8
-GIF_MAX_FRAMES = 12
+ANIMATED_MAX_FRAMES = 12
 DURATION_TOLERANCE = 0.03  # relative, of the longer of the two
 MIN_STORED_SIMILARITY = 70  # percent; pairs below it are never stored
 MAX_STORED_PAIRS = 20000
@@ -82,11 +85,11 @@ def _spread(total: int, wanted: int) -> list[int]:
 
 
 def signature_from_gif(data: bytes) -> list[str] | None:
-    """dHashes of up to `GIF_MAX_FRAMES` evenly spaced frames of an animated
+    """dHashes of up to `ANIMATED_MAX_FRAMES` evenly spaced frames of an animated
     GIF (a still GIF yields one). `None` when the bytes are not a readable GIF."""
     try:
         with Image.open(io.BytesIO(data)) as gif:
-            wanted = set(_spread(getattr(gif, "n_frames", 1), GIF_MAX_FRAMES))
+            wanted = set(_spread(getattr(gif, "n_frames", 1), ANIMATED_MAX_FRAMES))
             last = max(wanted)
             hashes: list[str] = []
             for index, frame in enumerate(ImageSequence.Iterator(gif)):
@@ -96,6 +99,27 @@ def signature_from_gif(data: bytes) -> list[str] | None:
                     break
     except Exception:  # noqa: BLE001 - a corrupt preview just has no signature
         return None
+    return hashes or None
+
+
+def signature_from_mp4(data: bytes) -> list[str] | None:
+    """`signature_from_gif()` for an MP4 preview."""
+    hashes: list[str] = []
+    with tempfile.TemporaryDirectory(prefix="va_signature_") as work_dir:
+        path = Path(work_dir) / "preview.mp4"
+        path.write_bytes(data)
+        capture = cv2.VideoCapture(str(path))
+        try:
+            wanted = set(_spread(int(capture.get(cv2.CAP_PROP_FRAME_COUNT)), ANIMATED_MAX_FRAMES))
+            for index in range(max(wanted, default=-1) + 1):
+                if not capture.grab():
+                    break
+                if index in wanted:
+                    ok, frame = capture.retrieve()
+                    if ok:
+                        hashes.append(_dhash(Image.fromarray(cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY))))
+        finally:
+            capture.release()
     return hashes or None
 
 

@@ -35,6 +35,7 @@ path exactly like `local_copy()` falls back to downloading.
 
 from __future__ import annotations
 
+import logging
 import os
 import shutil
 import tempfile
@@ -53,6 +54,8 @@ from smbprotocol.exceptions import SMBException
 from app.sources import smb_stats, windows_unc
 from app.sources.entries import Entry, EntryStat
 from app.sources.errors import SourceBusyError, is_definitive_error
+
+logger = logging.getLogger(__name__)
 
 _RETRYABLE = (SMBException, ConnectionError, TimeoutError, OSError)
 # 4 MiB (user request, chat 2026-07-25 -- slow preview generation on a
@@ -528,9 +531,13 @@ class SMBBackend:
         finally:
             shutil.rmtree(tmp_dir, ignore_errors=True)
 
-    def commit_new_file(self, local_path: Path, dest_rel_path: str, *, allow_direct: bool = False) -> None:
+    def commit_new_file(
+        self, local_path: Path, dest_rel_path: str, *, allow_direct: bool = False, mtime: float | None = None
+    ) -> None:
         if allow_direct and self._direct_available():
             try:
+                if mtime is not None:
+                    os.utime(local_path, (mtime, mtime))  # travels with the rename
                 os.replace(local_path, self._unc(dest_rel_path))
                 return
             except OSError:
@@ -549,6 +556,12 @@ class SMBBackend:
                 _copy_and_count(local_f, remote_f)
 
         self._with_retry(_upload)
+        if mtime is not None:
+            try:
+                self._with_retry(smbclient.utime, self._unc(dest_rel_path), times=(mtime, mtime))
+            except _RETRYABLE:
+                # The file itself is in place: a missing date must not undo that.
+                logger.warning("Could not set the file date of %s", dest_rel_path, exc_info=True)
         if local_path.exists():
             local_path.unlink()
 

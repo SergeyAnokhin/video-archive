@@ -61,13 +61,20 @@ def _tag_one_file(
         raise RuntimeError("Source file no longer exists on the source.")
 
     is_video = bool(file_row.is_video_supported)
-    with access.local_copy(file_row.relative_path) as local_path:
-        images = tagging.build_tagging_images_for_file(
-            local_path, is_video,
-            settings["sample_frame_count"], settings["combine_into_collage"], settings["image_resolution"],
+    images = tagging.load_ready_collage(access, file_row)
+    if images is None:
+        with access.local_copy(file_row.relative_path) as local_path:
+            images = tagging.build_tagging_images_for_file(
+                local_path, is_video,
+                settings["sample_frame_count"], settings["combine_into_collage"], settings["image_resolution"],
+            )
+            if not is_video:
+                _try_store_similarity_signature_for_image(engine, job_id, file_row.id, local_path)
+    elif job_id is not None:
+        service.log_event(
+            engine, job_id, file_row.id, "info", "job_item_progress",
+            "Using the preview collage, so the video is not copied from the source",
         )
-        if not is_video:
-            _try_store_similarity_signature_for_image(engine, job_id, file_row.id, local_path)
     display_names = prompt_labels(vocabulary)
     scores, used_entry = registry.score_tags_with_fallback(
         engine, entries, images, display_names, dead_entries, job_id=job_id

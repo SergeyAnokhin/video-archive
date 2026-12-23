@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import PurePosixPath
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel
 from sqlalchemy import text
 
@@ -14,6 +14,7 @@ from app.media import (
     compute_variant_tags,
     file_row_to_dict,
     folder_gif_relative_path,
+    folder_mp4_relative_path,
     resolve_variant_preview_flags,
 )
 from app.source_access import get_active_source_or_404
@@ -150,10 +151,10 @@ def search_directories(
         rows = conn.execute(
             text(
                 "SELECT relative_path, name, has_folder_preview, folder_preview_generated_at, is_favorite FROM directories "
-                "WHERE source_id = :sid AND relative_path != '' AND LOWER(name) LIKE :q "
+                "WHERE source_id = :sid AND relative_path != '' AND instr(casefold(name), :q) > 0 "
                 "ORDER BY relative_path COLLATE NOCASE LIMIT :limit OFFSET :offset"
             ),
-            {"sid": source.id, "q": f"%{q.strip().lower()}%", "limit": limit, "offset": offset},
+            {"sid": source.id, "q": q.strip().casefold(), "limit": limit, "offset": offset},
         ).all()
 
     return {
@@ -281,23 +282,38 @@ def delete_orphaned_previews(body: DeleteOrphanedPreviewsRequest):
     return {"deleted_count": deleted_count}
 
 
-@router.get("/directories/preview.gif")
-def get_directory_preview_gif(
-    path: str = Query(default=""), v: str | None = Query(default=None), r: str | None = Query(default=None)
+def _serve_folder_preview(
+    rel_path: str, media_type: str, v: str | None, r: str | None, range_header: str | None = None
 ):
     engine = get_engine()
     with engine.connect() as conn:
         source = get_active_source_or_404(conn)
 
-    # Lives in the source's own technical folder, same as the collage
-    # (`app/media.py`'s `folder_gif_relative_path`).
-    gif_rel = folder_gif_relative_path(path)
     return preview_cache.serve_preview_asset(
         engine,
         source,
-        rel_path=gif_rel,
-        media_type="image/gif",
+        rel_path=rel_path,
+        media_type=media_type,
         version=v,
         refresh=r,
-        not_found_message="No folder preview for this directory.",
+        not_found_message="No folder preview in this format for this directory.",
+        range_header=range_header,
     )
+
+
+@router.get("/directories/preview.mp4")
+def get_directory_preview_mp4(
+    request: Request,
+    path: str = Query(default=""), v: str | None = Query(default=None), r: str | None = Query(default=None),
+):
+    # Lives in the source's own technical folder (`app/media.py`'s
+    # `folder_mp4_relative_path`).
+    return _serve_folder_preview(folder_mp4_relative_path(path), "video/mp4", v, r, request.headers.get("range"))
+
+
+@router.get("/directories/preview.gif")
+def get_directory_preview_gif(
+    path: str = Query(default=""), v: str | None = Query(default=None), r: str | None = Query(default=None)
+):
+    """A preview made while animated previews were GIFs (see the file one)."""
+    return _serve_folder_preview(folder_gif_relative_path(path), "image/gif", v, r)

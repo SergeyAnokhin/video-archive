@@ -5,7 +5,7 @@ browsable).
 The plan is recomputed at run time from the directory's direct video/image
 files in the DB (same set `GET /directories/children` lists), so a restart or
 resume simply re-derives what is still in place. Each move goes through
-`file_ops.move_file()`, which carries the collage `.jpg`, the preview GIF and
+`file_ops.move_file()`, which carries the collage `.jpg`, the animated preview and
 the DB row (tags and all) along. A name collision at the destination skips
 that file and leaves the original untouched.
 """

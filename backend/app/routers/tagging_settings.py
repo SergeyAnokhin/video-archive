@@ -60,7 +60,7 @@ def preview_tagging_images(body: TaggingPreviewRequest):
         row = conn.execute(
             text(
                 """
-                SELECT f.relative_path, s.*
+                SELECT f.relative_path, f.is_video_supported, f.has_preview_asset, s.*
                 FROM files f
                 JOIN sources s ON s.id = f.source_id
                 WHERE f.id = :id AND s.is_active = 1
@@ -76,10 +76,12 @@ def preview_tagging_images(body: TaggingPreviewRequest):
 
     access = get_source_access(row)
     try:
-        with access.local_copy(row.relative_path) as video_path:
-            images = tagging.build_tagging_images(
-                video_path, body.sample_frame_count, body.combine_into_collage, body.image_resolution
-            )
+        images = tagging.load_ready_collage(access, row)
+        if images is None:
+            with access.local_copy(row.relative_path) as video_path:
+                images = tagging.build_tagging_images(
+                    video_path, body.sample_frame_count, body.combine_into_collage, body.image_resolution
+                )
     except tagging.TaggingInputError as exc:
         raise HTTPException(
             status_code=400, detail={"error": {"code": "tagging_preview_failed", "message": str(exc)}}
@@ -91,4 +93,4 @@ def preview_tagging_images(body: TaggingPreviewRequest):
         data_url = "data:image/jpeg;base64," + base64.b64encode(image_bytes).decode("ascii")
         result.append({"data_url": data_url, "width": width, "height": height})
 
-    return {"images": result, "combine_into_collage": body.combine_into_collage}
+    return {"images": result, "combine_into_collage": body.combine_into_collage or len(images) == 1}

@@ -65,7 +65,11 @@ Real-world library content in this app is frequently Cyrillic-named (camera/fold
 
 ### Screenshots time out on the library grid
 
-Browser-pane screenshots (`computer {action: "screenshot"}`/`zoom`) reliably time out (~30s) whenever the library grid is showing animated GIF thumbnails — the constantly-repainting GIFs keep the renderer busy enough that the capture never completes. Don't retry the screenshot; verify through `read_page`'s accessibility tree instead (it works fine throughout), or click the top bar's "Hide previews" eye-toggle first if a pixel screenshot is genuinely required. Related cold-start pitfall: the frontend renders before the backend finishes starting (Backend status shows HTTP 502 for the first seconds), and once the backend comes up the stored interface settings apply (the UI language can visibly switch, e.g. RU → EN) and the library tree/grid pops in — both shift layout and invalidate previously-read element refs, so re-read the page right before clicking rather than reusing refs from before the backend was up.
+Browser-pane screenshots (`computer {action: "screenshot"}`/`zoom`) reliably time out (~30s) whenever the library grid is showing animated GIF thumbnails (previews of earlier versions; MP4 ones are fine) — the constantly repainting GIFs keep the renderer busy enough that the capture never completes. Don't retry the screenshot; verify through `read_page`'s accessibility tree instead (it works fine throughout), or click the top bar's "Hide previews" eye-toggle first if a pixel screenshot is genuinely required. Related cold-start pitfall: the frontend renders before the backend finishes starting (Backend status shows HTTP 502 for the first seconds), and once the backend comes up the stored interface settings apply (the UI language can visibly switch, e.g. RU → EN) and the library tree/grid pops in — both shift layout and invalidate previously-read element refs, so re-read the page right before clicking rather than reusing refs from before the backend was up.
+
+### Animated previews stay empty in a hidden pane
+
+`AnimatedPreview` waits for `IntersectionObserver`, which does not fire in a hidden Browser pane until a frame is rendered: the `<video>` tags have no `src` until the first `computer {action: "screenshot"}`. Take one (also after each scroll) before inspecting them.
 
 ### Settings/dialog inputs have no distinguishing selector
 

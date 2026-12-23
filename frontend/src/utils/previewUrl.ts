@@ -34,8 +34,8 @@ function folderKey(path: string): string {
   return `d:${path}`
 }
 
-// Forces the browser to re-fetch these files' collages/GIFs and these
-// folders' GIFs on their next render.
+// Forces the browser to re-fetch the previews of these files and folders on
+// their next render.
 export function refreshPreviewCache(target: { fileIds?: string[]; folderPaths?: string[] }) {
   const current = loadTokens()
   const token = Date.now().toString(36)
@@ -84,14 +84,20 @@ export function fileThumbUrl(file: { id: string; modified_at?: string | null; si
   )
 }
 
-export function fileGifUrl(file: { id: string; preview_generated_at?: string | null }): string {
-  return withVersion(`/api/files/${file.id}/preview.gif`, file.preview_generated_at, fileKey(file.id))
+// Animated previews: `[mp4, gif]`. New ones are MP4; one made by an older
+// version is still a GIF, which `AnimatedPreview` tries second.
+export function fileAnimatedUrls(file: { id: string; preview_generated_at?: string | null }): [string, string] {
+  const url = (extension: string) =>
+    withVersion(`/api/files/${file.id}/preview.${extension}`, file.preview_generated_at, fileKey(file.id))
+  return [url('mp4'), url('gif')]
 }
 
-export function folderGifUrl(dir: { path: string; folder_preview_generated_at?: string | null }): string {
-  return withVersion(
-    `/api/directories/preview.gif?path=${encodeURIComponent(dir.path)}`,
-    dir.folder_preview_generated_at,
-    folderKey(dir.path),
-  )
+export function folderAnimatedUrls(dir: { path: string; folder_preview_generated_at?: string | null }): [string, string] {
+  const url = (extension: string) =>
+    withVersion(
+      `/api/directories/preview.${extension}?path=${encodeURIComponent(dir.path)}`,
+      dir.folder_preview_generated_at,
+      folderKey(dir.path),
+    )
+  return [url('mp4'), url('gif')]
 }

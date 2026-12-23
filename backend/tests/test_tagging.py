@@ -22,6 +22,7 @@ from app.jobs import tag as tag_job
 from app.providers import registry
 from app.providers.base import ProviderError, build_prompt, parse_scores
 from app.scan import scan_source
+from app.sources import SourceAccess, get_source_access
 
 from .conftest import make_image, make_video
 
@@ -651,6 +652,57 @@ def _enable_openrouter(engine):
         engine, {"provider_type": "openrouter", "display_name": "openrouter", "enabled": True, "api_key": "sk-test"}
     )
     tagging_settings.update_settings(engine, {"top_tag_count": 2})
+
+
+def _file_with_collage(engine, source, collage_size: tuple[int, int]):
+    """An unreadable "video", so a test passes only if nothing samples it."""
+    video = source["root"] / "clips" / "movie.mp4"
+    video.parent.mkdir(parents=True)
+    video.write_bytes(b"not a video")
+    make_image(video.with_suffix(".jpg"), size=collage_size)
+    scan_source(engine, source["id"], source["root"])
+    with engine.begin() as conn:
+        conn.execute(text("UPDATE files SET has_preview_asset = 1 WHERE relative_path = 'clips/movie.mp4'"))
+        return conn.execute(text("SELECT * FROM files WHERE relative_path = 'clips/movie.mp4'")).fetchone()
+
+
+def _source_access(engine):
+    with engine.connect() as conn:
+        return get_source_access(conn.execute(text("SELECT * FROM sources WHERE is_active = 1")).fetchone())
+
+
+def test_ready_collage_is_used_only_when_the_video_would_be_downloaded(engine, source, monkeypatch):
+    row = _file_with_collage(engine, source, (2048, 1024))
+    access = _source_access(engine)
+    assert tagging.load_ready_collage(access, row) is None  # readable in place
+
+    monkeypatch.setattr(SourceAccess, "reads_in_place", lambda self, rel_path: False)
+    images = tagging.load_ready_collage(access, row)
+    assert len(images) == 1
+    assert cv2.imdecode(np.frombuffer(images[0], dtype=np.uint8), cv2.IMREAD_COLOR).shape[:2] == (768, 1536)
+
+    (source["root"] / "clips" / "movie.jpg").unlink()
+    assert tagging.load_ready_collage(access, row) is None
+
+
+def test_tag_job_uses_the_collage_instead_of_downloading_the_video(engine, source, stub_provider, monkeypatch):
+    _enable_openrouter(engine)
+    tags_service.create_tag(engine, {"display_name": "Beach"})
+    row = _file_with_collage(engine, source, (640, 320))
+    monkeypatch.setattr(SourceAccess, "reads_in_place", lambda self, rel_path: False)
+
+    def no_download(self, rel_path, **_kwargs):
+        raise AssertionError(f"downloaded {rel_path}")
+
+    monkeypatch.setattr(SourceAccess, "local_copy", no_download)
+
+    job = service.create_job(engine, "tag", "file", row.id, {"file_id": row.id})
+    service.start_job(engine, job["id"])
+    status, message = tag_job.run_tag_job(engine, job)
+
+    assert status == "completed", message
+    with engine.connect() as conn:
+        assert conn.execute(text("SELECT COUNT(*) FROM file_tags")).scalar() == 1
 
 
 @pytest.mark.skipif(ffmpeg_missing, reason="ffmpeg/ffprobe not on PATH")

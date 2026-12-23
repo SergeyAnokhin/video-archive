@@ -28,7 +28,7 @@ Needs Node, Python, ffmpeg on `PATH`, and access to the same video folder. It pr
 | Who may call | Client address must be allowed (default: loopback + private/CGNAT ranges; `--allow-from 10.0.0.5,192.168.1.0/24` or `any`) **and** the bearer token must match. A rejected address is logged with the exact `--allow-from` to add — behind Kubernetes the worker usually sees the node's address, not the pod's. |
 | Paths | Only `a/b/c.mp4`-style relative paths; absolute, `..`, drive letters, backslashes are refused. An encode may only write a hidden `.<name>.convert-<8 hex>.<ext>`, so it cannot overwrite a video. |
 | Right folder? | The backend sends the source's size; the worker refuses on mismatch (`source_mismatch`) and the backend stops using that worker for that source for 10 min. Settings → *Check connection* compares sample files and shows ✅/❌. |
-| Safe replace | Unchanged: the worker validates the output and applies the minimum size reduction; the original is only replaced by the atomic commit after both pass. A conversion marker already in the source is detected before encoding. |
+| Safe replace | Unchanged: the worker validates the output (including its length against the source), keeps the source's dates and applies the minimum size reduction — with its own copy of the code, so update a worker together with the backend; the original is only replaced by the atomic commit after both pass. A conversion marker already in the source is detected before encoding. |
 | Not restored | The list lives in table `remote_workers` (not in any backup/export table set); tokens in git-ignored `remote_workers.env` (not `secrets.env`, which a backup can carry). |
 
 ## What is offloaded, and fallbacks

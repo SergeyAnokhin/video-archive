@@ -18,11 +18,13 @@ from PIL import Image
 from app import detection, hardware_decode
 from app.conversion import build_ffmpeg_command, effective_max_dimension, encode_variant_suffix
 from app.media import (
-    PREVIEW_GIF_DIR,
+    ANIMATED_PREVIEW_DIR,
+    animated_preview_relative_paths,
     compute_variant_tags,
+    folder_mp4_relative_path,
     is_test_artifact,
     parse_variant_suffix,
-    preview_gif_relative_path,
+    preview_mp4_relative_path,
     sibling_relative_path,
     variant_base_stem,
 )
@@ -48,16 +50,17 @@ def test_sibling_relative_path():
     assert "\\" not in sibling_relative_path("a/b/clip.mp4", "clip.jpg")
 
 
-def test_preview_gif_relative_path():
-    # Mirrored under PREVIEW_GIF_DIR at the same subfolder depth as the
-    # source video (same layout folder previews already use).
-    assert (
-        preview_gif_relative_path("Foscam/2026/05/06/alarm.mp4")
-        == f"{PREVIEW_GIF_DIR}/Foscam/2026/05/06/alarm.gif"
+def test_animated_preview_relative_paths():
+    # Mirrored under ANIMATED_PREVIEW_DIR at the same subfolder depth as the
+    # source video (same layout folder previews use); current format first.
+    assert animated_preview_relative_paths("Foscam/2026/05/06/alarm.mov") == (
+        f"{ANIMATED_PREVIEW_DIR}/Foscam/2026/05/06/alarm.mp4",
+        f"{ANIMATED_PREVIEW_DIR}/Foscam/2026/05/06/alarm.gif",
     )
-    assert preview_gif_relative_path("clip.mp4") == f"{PREVIEW_GIF_DIR}/clip.gif"
     # Two different source files never collide.
-    assert preview_gif_relative_path("a/clip.mp4") != preview_gif_relative_path("b/clip.mp4")
+    assert preview_mp4_relative_path("a/clip.mp4") != preview_mp4_relative_path("b/clip.mp4")
+    assert folder_mp4_relative_path("") == f"{ANIMATED_PREVIEW_DIR}/folder-preview.mp4"
+    assert folder_mp4_relative_path("a/b") == f"{ANIMATED_PREVIEW_DIR}/a/b/folder-preview.mp4"
 
 
 def test_variant_base_stem():
@@ -335,12 +338,12 @@ def test_select_frames_for_tiles_column_flow_orders_by_column():
     assert [by_pos[(0, 0)], by_pos[(1, 0)], by_pos[(0, 1)], by_pos[(1, 1)]] == [0, 1, 2, 3]
 
 
-# --- preview: folder GIF diversity plan -----------------------------------
+# --- preview: folder preview diversity plan -----------------------------------
 
 
 def test_diverse_video_frame_plan_alternates_two_videos():
     # Two videos, 4 frames requested: 2 from each, alternating (not blocked)
-    # so the GIF visibly cycles between sources (user request).
+    # so the loop visibly cycles between sources (user request).
     plan = diverse_video_frame_plan(["a.mp4", "b.mp4"], 4)
     assert plan == ["a.mp4", "b.mp4", "a.mp4", "b.mp4"]
 
